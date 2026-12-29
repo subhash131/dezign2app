@@ -12,6 +12,7 @@ import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import type { LangGraphMemoryConfig, BackendNode } from "@/types/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useStudioPersistenceActions } from "../../context/StudioPersistenceContext";
 import { useShallow } from "zustand/react/shallow";
 import {
   Database,
@@ -63,9 +64,13 @@ export function MemoryTabContent({
 
   const nodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
-  const addNode = useBackendCanvasStore((s) => s.addNode);
-  const updateNode = useBackendCanvasStore((s) => s.updateNode);
-  const addEdge = useBackendCanvasStore((s) => s.addEdge);
+  const studioPersistence = useStudioPersistenceActions();
+  const storeAddNode = useBackendCanvasStore((s) => s.addNode);
+  const storeUpdateNode = useBackendCanvasStore((s) => s.updateNode);
+  const storeAddEdge = useBackendCanvasStore((s) => s.addEdge);
+  const addNode = studioPersistence?.addNode ?? storeAddNode;
+  const updateNode = studioPersistence?.updateNode ?? storeUpdateNode;
+  const addEdge = studioPersistence?.addEdge ?? storeAddEdge;
 
   const postgresDatabaseNodes = useMemo(
     () => nodes.filter((n) => n?.type === "database" && n.data?.dbEngine === "postgres"),

@@ -33,6 +33,10 @@ import { toast } from "sonner";
 export interface UseLangGraphCanvasStateProps {
   node: BackendNode;
   updateNode: (id: string, changes: Partial<BackendNode>) => void;
+  persistDiff?: (
+    prevData: BackendNode["data"],
+    nextData: BackendNode["data"],
+  ) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -202,6 +206,7 @@ export function extractConfiguredEndpointInputs(
 export function useLangGraphCanvasState({
   node,
   updateNode,
+  persistDiff,
   onClose,
 }: UseLangGraphCanvasStateProps) {
   const data = node.data;
@@ -743,6 +748,7 @@ export function useLangGraphCanvasState({
   const { saveStatus, handleSave } = useCanvasPersistence({
     node,
     updateNode,
+    persistDiff,
     onClose,
     nodes,
     edges,

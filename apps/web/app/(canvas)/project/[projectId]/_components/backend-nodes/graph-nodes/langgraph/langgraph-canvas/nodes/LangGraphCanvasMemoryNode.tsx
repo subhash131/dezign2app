@@ -24,6 +24,7 @@ import type { MemoryNode, LangGraphCanvasNode } from "@workspace/canvas";
 import { LANGGRAPH_CANVAS_NODE_MEMORY } from "../constants";
 import { LocalInput } from "../../../common";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useStudioPersistenceActions } from "../context/StudioPersistenceContext";
 import {
   checkCheckpointerTablesStatus,
   provisionCheckpointerTables,
@@ -45,9 +46,13 @@ export const LangGraphCanvasMemoryNode = ({
   const { setNodes } = useReactFlow<LangGraphCanvasNode>();
   const allCanvasNodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
-  const addNode = useBackendCanvasStore((s) => s.addNode);
-  const updateNode = useBackendCanvasStore((s) => s.updateNode);
-  const addEdge = useBackendCanvasStore((s) => s.addEdge);
+  const studioPersistence = useStudioPersistenceActions();
+  const storeAddNode = useBackendCanvasStore((s) => s.addNode);
+  const storeUpdateNode = useBackendCanvasStore((s) => s.updateNode);
+  const storeAddEdge = useBackendCanvasStore((s) => s.addEdge);
+  const addNode = studioPersistence?.addNode ?? storeAddNode;
+  const updateNode = studioPersistence?.updateNode ?? storeUpdateNode;
+  const addEdge = studioPersistence?.addEdge ?? storeAddEdge;
 
   const postgresNodes = React.useMemo(
     () => allCanvasNodes.filter((n) => n?.type === "database" && n.data?.dbEngine === "postgres"),

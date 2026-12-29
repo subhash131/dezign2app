@@ -1,48 +1,96 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
+import {
+  langgraphAgentFieldsValidator,
+  langgraphEdgeFieldsValidator,
+  langgraphGraphFieldsValidator,
+  langgraphResourceFieldsValidator,
+  langgraphScalarValidator,
+  langgraphStepFieldsValidator,
+  langgraphToolFieldsValidator,
+} from "./validators/langgraph";
 
 export const langgraphTables = {
-  // 1. Granular LangGraph Pipeline Steps
+  // 1. Graph-level configuration per LangGraph node
+  langgraph_graphs: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    ...langgraphGraphFieldsValidator,
+    updatedAt: v.number(),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"]),
+
+  // 2. Normalized LangGraph Tool definitions & pipelines
+  langgraph_tools: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    ...langgraphToolFieldsValidator,
+    updatedAt: v.number(),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"])
+    .index("by_project_node_tool", ["projectId", "nodeId", "toolId"]),
+
+  // 3. Normalized LangGraph Agent definitions
+  langgraph_agents: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    ...langgraphAgentFieldsValidator,
+    updatedAt: v.number(),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"])
+    .index("by_project_node_agent", ["projectId", "nodeId", "agentId"]),
+
+  // 4. Normalized LangGraph Studio resource & reference nodes
+  langgraph_resources: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.string(),
+    ...langgraphResourceFieldsValidator,
+    updatedAt: v.number(),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_node", ["projectId", "nodeId"])
+    .index("by_project_node_kind", ["projectId", "nodeId", "kind"])
+    .index("by_project_node_resource", ["projectId", "nodeId", "resourceId"]),
+
+  // 5. Granular LangGraph Pipeline Steps
   canvas_backend_langgraph_steps: defineTable({
     projectId: v.id("projects"),
     nodeId: v.string(), // Parent LangGraph Canvas Node ID
-    stepId: v.string(), // Step ID e.g. "classify", "agent_llm"
-    name: v.string(),
-    type: v.string(), // "llm_call" | "tool_node" | "human_gate" | "interrupt" | "vector_search" | etc.
-    modelConfig: v.optional(v.any()),
-    humanGateConfig: v.optional(v.any()),
-    interruptConfig: v.optional(v.any()),
-    vectorSearchConfig: v.optional(v.any()),
-    customCode: v.optional(v.any()),
-    tools: v.optional(v.array(v.string())),
-    retryPolicy: v.optional(v.any()),
+    ...langgraphStepFieldsValidator,
+    updatedAt: v.optional(v.number()),
   })
     .index("by_project", ["projectId"])
     .index("by_project_node", ["projectId", "nodeId"])
-    .index("by_node_step", ["nodeId", "stepId"]),
+    .index("by_project_node_step", ["projectId", "nodeId", "stepId"]),
 
-  // 2. LangGraph Graph Topology Edges & Routers
+  // 6. LangGraph Graph Topology Edges & Routers
   canvas_backend_langgraph_edges: defineTable({
     projectId: v.id("projects"),
     nodeId: v.string(), // Parent LangGraph Canvas Node ID
-    edgeId: v.string(),
-    source: v.string(), // Step ID or "START"
-    targets: v.array(v.object({ id: v.string(), kind: v.string() })),
-    condition: v.optional(v.any()),
-    isDefault: v.optional(v.boolean()),
-    sendConfig: v.optional(v.any()),
+    ...langgraphEdgeFieldsValidator,
+    updatedAt: v.optional(v.number()),
   })
     .index("by_project", ["projectId"])
     .index("by_project_node", ["projectId", "nodeId"])
-    .index("by_node_edge", ["nodeId", "edgeId"]),
+    .index("by_project_node_edge", ["projectId", "nodeId", "edgeId"]),
 
-  // 3. Thread Execution Checkpoints (Hydration/Dehydration)
+  // 7. Thread Execution Checkpoints (Hydration/Dehydration)
   langgraph_checkpoints: defineTable({
     projectId: v.optional(v.id("projects")),
     threadId: v.string(), // Session/User Thread ID
     checkpointId: v.string(),
     status: v.string(), // "RUNNING" | "INTERRUPTED" | "COMPLETED" | "FAILED" | "TIMED_OUT"
-    stateSnapshot: v.any(), // Hydrated state (messages, summary, channels)
+    stateSnapshot: v.record(
+      v.string(),
+      v.union(
+        langgraphScalarValidator,
+        v.array(langgraphScalarValidator),
+        v.record(v.string(), langgraphScalarValidator),
+      ),
+    ), // Hydrated state (messages, summary, channels)
     waitingPortId: v.optional(v.string()),
     updatedAt: v.number(),
   })
@@ -50,7 +98,7 @@ export const langgraphTables = {
     .index("by_status", ["status"])
     .index("by_project", ["projectId"]),
 
-  // 4. Single-Use Cryptographic Resume Tokens
+  // 8. Single-Use Cryptographic Resume Tokens
   langgraph_resume_tokens: defineTable({
     threadId: v.string(),
     resumeToken: v.string(), // 256-bit CSPRNG token string

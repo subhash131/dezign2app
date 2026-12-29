@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { baseNodeDataSchema } from "../base";
+import { customTypeItemSchema } from "../typesNode/item";
 import { graphEdgeSchema } from "./conditionsAndEdges";
 import {
   toolDefinitionSchema,
@@ -18,8 +19,61 @@ import {
 } from "./stepsAndChannels";
 import { validateLangGraphTopology } from "./topologyValidator";
 
-export const langgraphDataSchema = baseNodeDataSchema
-  .extend({
+export const customTransformerNodeSchemaItemSchema = z.object({
+  id: z.string().optional(),
+  name: z.string(),
+  type: z.string(),
+  required: z.boolean().optional(),
+  description: z.string().optional(),
+});
+
+export const customTransformerNodeDefSchema = z.object({
+  id: z.string(),
+  label: z.string().optional(),
+  functionName: z.string().optional(),
+  scope: z.enum(["global", "local"]).optional(),
+  isGlobal: z.boolean().optional(),
+  code: z.string().optional(),
+  inputSchema: z.array(customTransformerNodeSchemaItemSchema).optional(),
+  returnSchema: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        type: z.string(),
+        required: z.boolean(),
+        description: z.string().optional(),
+      }),
+    )
+    .optional(),
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
+});
+
+export const customTransformerRefNodeDefSchema = z.object({
+  id: z.string(),
+  label: z.string().optional(),
+  transformerRef: z.string().optional(),
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
+});
+
+export const customTypesNodeDefSchema = z.object({
+  id: z.string(),
+  label: z.string().optional(),
+  typesId: z.string().optional(),
+  types: z.array(customTypeItemSchema).optional(),
+  rawTypeScript: z.string().optional(),
+  definitionMode: z.enum(["visual", "raw"]).optional(),
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
+});
+
+export const customTypesRefNodeDefSchema = z.object({
+  id: z.string(),
+  label: z.string().optional(),
+  typesRef: z.string().optional(),
+  position: z.object({ x: z.number(), y: z.number() }).optional(),
+});
+
+export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
     version: z.number().default(2),
     recursionLimit: z.number().default(25),
     stepTimeoutMs: z.number().default(30000),
@@ -210,12 +264,24 @@ export const langgraphDataSchema = baseNodeDataSchema
       )
       .optional()
       .default([]),
-    customTransformerNodes: z.array(z.any()).optional().default([]),
-    customTransformerRefNodes: z.array(z.any()).optional().default([]),
-    transformerDefinitions: z.array(z.any()).optional().default([]),
-    customTypesNodes: z.array(z.any()).optional().default([]),
-    customTypesRefNodes: z.array(z.any()).optional().default([]),
-    typesDefinitions: z.array(z.any()).optional().default([]),
+    customTransformerNodes: z
+      .array(customTransformerNodeDefSchema)
+      .optional()
+      .default([]),
+    customTransformerRefNodes: z
+      .array(customTransformerRefNodeDefSchema)
+      .optional()
+      .default([]),
+    transformerDefinitions: z
+      .array(customTransformerNodeDefSchema)
+      .optional()
+      .default([]),
+    customTypesNodes: z.array(customTypesNodeDefSchema).optional().default([]),
+    customTypesRefNodes: z
+      .array(customTypesRefNodeDefSchema)
+      .optional()
+      .default([]),
+    typesDefinitions: z.array(customTypesNodeDefSchema).optional().default([]),
     startNodePosition: z.object({ x: z.number(), y: z.number() }).optional(),
     stateNodePosition: z.object({ x: z.number(), y: z.number() }).optional(),
     checkpointerNodePosition: z
@@ -233,8 +299,11 @@ export const langgraphDataSchema = baseNodeDataSchema
       )
       .optional()
       .default([]),
-  })
-  .superRefine(validateLangGraphTopology);
+  });
+
+export const langgraphDataSchema = langgraphDataBaseSchema.superRefine(
+  validateLangGraphTopology,
+);
 
 export type LangGraphNodeData = z.infer<typeof langgraphDataSchema>;
 

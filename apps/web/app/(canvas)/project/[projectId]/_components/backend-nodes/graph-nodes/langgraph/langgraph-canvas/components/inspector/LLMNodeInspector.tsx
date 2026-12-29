@@ -20,6 +20,9 @@ import {
   SelectSeparator,
 } from "@workspace/ui/components/select";
 import type { LangGraphLLMNodeData } from "@workspace/canvas";
+import type { BackendNode } from "@/types/canvas";
+
+type NodeEnvVarList = NonNullable<BackendNode["data"]["envVars"]>;
 import { LocalInput, LocalTextarea } from "../../../../common";
 import { LLM_PROVIDER_PRESETS } from "./constants";
 import {
@@ -28,6 +31,7 @@ import {
   fetchLocalEnvVariable,
 } from "@/lib/utils/localEnvSync";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useStudioPersistenceActions } from "../../context/StudioPersistenceContext";
 import { toast } from "sonner";
 
 interface LLMNodeInspectorProps {
@@ -41,10 +45,15 @@ export function LLMNodeInspector({
   onDeleteStep,
   onUpdateLLM,
 }: LLMNodeInspectorProps) {
+  const studioPersistence = useStudioPersistenceActions();
   const activeProviderKey = selectedLLMData.provider || "openai";
   const activePreset =
     LLM_PROVIDER_PRESETS[activeProviderKey] || LLM_PROVIDER_PRESETS.custom;
   const currentModels = activePreset?.models || [];
+  const selectedLlmKey =
+    typeof selectedLLMData.id === "string"
+      ? selectedLLMData.id
+      : selectedLLMData.llmId;
 
   const isModelInPresets = currentModels.includes(selectedLLMData.model || "");
   const [isCustomModel, setIsCustomModel] = useState(
@@ -60,8 +69,7 @@ export function LLMNodeInspector({
     }
   }, [
     selectedLLMData.provider,
-    (selectedLLMData as any).id,
-    (selectedLLMData as any).llmId,
+    selectedLlmKey,
     currentModels,
   ]);
 
@@ -98,22 +106,33 @@ export function LLMNodeInspector({
         (n) =>
           n.type === "langgraph" &&
           (n.data?.customLlmNodes || []).some(
-            (llm: any) => llm.id === (selectedLLMData as any).id,
+            (llm) => llm.id === selectedLlmKey,
           ),
       ) || allCanvasNodes.find((n) => n.type === "langgraph");
 
-    if (parentLangGraphNode) {
-      const existingVars = parentLangGraphNode.data?.envVars || [];
-      if (!existingVars.some((v: any) => v.name === envVarName)) {
-        store.updateNode(parentLangGraphNode.id, {
+    const applyEnvVarUpdate = (targetNodeId: string, nextVars: NodeEnvVarList) => {
+      if (studioPersistence) {
+        studioPersistence.patchNodeEnvVars(targetNodeId, nextVars);
+        return;
+      }
+      const targetNode = store.nodes.find((n) => n.id === targetNodeId);
+      if (targetNode) {
+        store.updateNode(targetNodeId, {
           data: {
-            ...parentLangGraphNode.data,
-            envVars: [
-              ...existingVars,
-              { id: `env-${Date.now()}`, name: envVarName },
-            ],
+            ...targetNode.data,
+            envVars: nextVars,
           },
         });
+      }
+    };
+
+    if (parentLangGraphNode) {
+      const existingVars: NodeEnvVarList = parentLangGraphNode.data?.envVars || [];
+      if (!existingVars.some((v) => v.name === envVarName)) {
+        applyEnvVarUpdate(parentLangGraphNode.id, [
+          ...existingVars,
+          { id: `env-${Date.now()}`, name: envVarName },
+        ]);
       }
 
       const allEdges = store.edges;
@@ -130,20 +149,15 @@ export function LLMNodeInspector({
           edge.source === parentLangGraphNode.id ? edge.target : edge.source;
         const serviceNode = allCanvasNodes.find((n) => n.id === serviceNodeId);
         if (serviceNode && serviceNode.type === "service") {
-          const srvVars = serviceNode.data?.envVars || [];
-          if (!srvVars.some((v: any) => v.name === envVarName)) {
-            store.updateNode(serviceNode.id, {
-              data: {
-                ...serviceNode.data,
-                envVars: [
-                  ...srvVars,
-                  {
-                    id: `env-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                    name: envVarName,
-                  },
-                ],
+          const srvVars: NodeEnvVarList = serviceNode.data?.envVars || [];
+          if (!srvVars.some((v) => v.name === envVarName)) {
+            applyEnvVarUpdate(serviceNode.id, [
+              ...srvVars,
+              {
+                id: `env-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                name: envVarName,
               },
-            });
+            ]);
           }
         }
       }

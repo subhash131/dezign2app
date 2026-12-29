@@ -298,6 +298,7 @@ function toEndpoint(
 export async function fetchMcpCanvasElements(
   projectId: string,
   authToken?: string,
+  view?: "all" | "graph" | "schema",
 ): Promise<CanvasElements> {
   const convexUrl = process.env.CONVEX_URL;
   if (!convexUrl) throw new Error("CONVEX_URL environment variable is not set.");
@@ -316,15 +317,18 @@ export async function fetchMcpCanvasElements(
     raw = await client.query(api.canvas.getBackendElementsByApiKey, {
       apiKey: token,
       projectId,
+      ...(view ? { view } : {}),
     });
   } else if (token && token.includes(".")) {
     client.setAuth(token);
     raw = await client.query(api.canvas.getBackendElements, {
       projectId,
+      ...(view ? { view } : {}),
     });
   } else if (process.env.ALLOW_UNAUTHENTICATED === "true") {
     raw = await client.query(api.canvas.getBackendElements, {
       projectId,
+      ...(view ? { view } : {}),
     });
   } else {
     throw new Error(
@@ -797,7 +801,11 @@ export function registerMcpTools(server: McpServer, opts: RegisterMcpToolsOption
       return mcpText(projectId.error, true);
     }
     try {
-      const elements = await fetchMcpCanvasElements(projectId, boundAuthToken);
+      const elements = await fetchMcpCanvasElements(
+        projectId,
+        boundAuthToken,
+        "graph",
+      );
       const graph = buildGraph(elements);
       const maxDepth = args.depth ?? 2;
       const seeds = findNodesByKeyword(graph, args.topic);
@@ -870,7 +878,11 @@ export function registerMcpTools(server: McpServer, opts: RegisterMcpToolsOption
       return mcpText(projectId.error, true);
     }
     try {
-      const elements = await fetchMcpCanvasElements(projectId, boundAuthToken);
+      const elements = await fetchMcpCanvasElements(
+        projectId,
+        boundAuthToken,
+        "graph",
+      );
       const graph = buildGraph(elements);
 
       let candidates = Array.from(graph.nodes.values());

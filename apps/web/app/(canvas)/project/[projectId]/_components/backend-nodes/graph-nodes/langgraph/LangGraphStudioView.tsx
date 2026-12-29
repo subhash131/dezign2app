@@ -1,5 +1,8 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { useMutation } from "convex/react";
+import { api } from "@workspace/backend/_generated/api";
+import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   ReactFlow,
   MiniMap,
@@ -36,6 +39,12 @@ import {
   type OpenStudioInspectorFn,
 } from "./langgraph-canvas/nodes/shared/StudioNodePrimitives";
 import { useLangGraphCanvasState } from "./langgraph-canvas/hooks/useLangGraphCanvasState";
+import { useLangGraphGranularPersistence } from "./langgraph-canvas/hooks/useLangGraphGranularPersistence";
+import { useProvisionCheckpointerToConvex } from "./langgraph-canvas/hooks/useProvisionCheckpointerToConvex";
+import {
+  StudioPersistenceProvider,
+  type StudioPersistenceActions,
+} from "./langgraph-canvas/context/StudioPersistenceContext";
 import { LangGraphCanvasHeader } from "./langgraph-canvas/components/LangGraphCanvasHeader";
 import { ToolsSidebar } from "./langgraph-canvas/components/ToolsSidebar";
 import { InspectorSidebar } from "./langgraph-canvas/components/InspectorSidebar";
@@ -126,6 +135,23 @@ export function LangGraphStudioView({
   }, []);
 
   const updateNode = useBackendCanvasStore((s) => s.updateNode);
+  const patchNodeData = useMutation(api.canvas.patchNodeData);
+  const persistDiff = useLangGraphGranularPersistence(projectId, node.id);
+  const {
+    addNodeAndPersist,
+    updateNodeAndPersist,
+    addEdgeAndPersist,
+    patchNodeEnvVars,
+  } = useProvisionCheckpointerToConvex(projectId);
+  const studioPersistenceValue = useMemo<StudioPersistenceActions>(
+    () => ({
+      addNode: addNodeAndPersist,
+      updateNode: updateNodeAndPersist,
+      addEdge: addEdgeAndPersist,
+      patchNodeEnvVars,
+    }),
+    [addNodeAndPersist, addEdgeAndPersist, patchNodeEnvVars, updateNodeAndPersist],
+  );
   const connectedRoutes = useConnectedRoutes(node.id);
   const allTestCases = useSimulationStore((state) => state.testCases);
   const graphTestCases = useMemo(
@@ -201,7 +227,7 @@ export function LangGraphStudioView({
     setShowCompileModal,
     suggestedParams,
     handleRefreshInputs,
-  } = useLangGraphCanvasState({ node, updateNode, onClose });
+  } = useLangGraphCanvasState({ node, updateNode, persistDiff, onClose });
 
   const [outputMode, setOutputMode] = useState<"app" | "package">("app");
 
@@ -416,9 +442,9 @@ export function LangGraphStudioView({
       const result = provisionDatabaseAndCheckpointerTables({
         nodes: store.nodes,
         edges: store.edges,
-        addNode: store.addNode,
-        updateNode: store.updateNode,
-        addEdge: store.addEdge,
+        addNode: addNodeAndPersist,
+        updateNode: updateNodeAndPersist,
+        addEdge: addEdgeAndPersist,
         checkpointerType: currentEngine,
       });
 
@@ -436,9 +462,9 @@ export function LangGraphStudioView({
       checkpointerType: currentEngine,
       nodes: store.nodes,
       edges: store.edges,
-      addNode: store.addNode,
-      updateNode: store.updateNode,
-      addEdge: store.addEdge,
+      addNode: addNodeAndPersist,
+      updateNode: updateNodeAndPersist,
+      addEdge: addEdgeAndPersist,
     });
 
     if (created > 0) {
@@ -853,8 +879,9 @@ export function LangGraphStudioView({
   );
 
   return (
-    <div
-      className="flex flex-col h-screen w-screen bg-background text-foreground outline-none overflow-hidden"
+    <StudioPersistenceProvider value={studioPersistenceValue}>
+      <div
+        className="flex flex-col h-screen w-screen bg-background text-foreground outline-none overflow-hidden"
       tabIndex={0}
       onKeyDown={(e) => {
         const activeEl =
@@ -911,9 +938,16 @@ export function LangGraphStudioView({
       {/* Header */}
       <LangGraphCanvasHeader
         label={node.data.label}
-        onUpdateLabel={(newLabel) =>
-          updateNode(node.id, { data: { ...node.data, label: newLabel } })
-        }
+        onUpdateLabel={(newLabel) => {
+          updateNode(node.id, { data: { ...node.data, label: newLabel } });
+          if (projectId) {
+            void patchNodeData({
+              projectId: projectId as Id<"projects">,
+              nodeId: node.id,
+              patch: { label: newLabel },
+            });
+          }
+        }}
         onSave={handleSave}
         onClose={onClose}
         onAutoLayout={(dir) => handleLayout(dir || "LR")}
@@ -1182,6 +1216,7 @@ export function LangGraphStudioView({
           outputMode,
         ])}
       />
-    </div>
+      </div>
+    </StudioPersistenceProvider>
   );
 }

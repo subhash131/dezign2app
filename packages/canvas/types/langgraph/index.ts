@@ -6,3 +6,4 @@ export * from "./middleware";
 export * from "./agent";
 export * from "./node-data";
 export * from "./canvas-nodes";
+export * from "./bundle";

@@ -24,6 +24,10 @@ async function deepCopyProjectData(
     testCases,
     transformerTestCases,
     frontendRecords,
+    langgraphGraphs,
+    langgraphTools,
+    langgraphAgents,
+    langgraphResources,
     langgraphSteps,
     langgraphEdges,
     reqs,
@@ -59,6 +63,22 @@ async function deepCopyProjectData(
       .collect(),
     ctx.db
       .query("canvas_frontend_records")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("langgraph_graphs")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("langgraph_tools")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("langgraph_agents")
+      .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
+      .collect(),
+    ctx.db
+      .query("langgraph_resources")
       .withIndex("by_project", (q) => q.eq("projectId", sourceProjectId))
       .collect(),
     ctx.db
@@ -134,6 +154,34 @@ async function deepCopyProjectData(
       const { _id, _creationTime, projectId, ...recordRest } = r;
       return ctx.db.insert("canvas_frontend_records", {
         ...recordRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...langgraphGraphs.map((g) => {
+      const { _id, _creationTime, projectId, ...graphRest } = g;
+      return ctx.db.insert("langgraph_graphs", {
+        ...graphRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...langgraphTools.map((t) => {
+      const { _id, _creationTime, projectId, ...toolRest } = t;
+      return ctx.db.insert("langgraph_tools", {
+        ...toolRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...langgraphAgents.map((a) => {
+      const { _id, _creationTime, projectId, ...agentRest } = a;
+      return ctx.db.insert("langgraph_agents", {
+        ...agentRest,
+        projectId: targetProjectId,
+      });
+    }),
+    ...langgraphResources.map((resRow) => {
+      const { _id, _creationTime, projectId, ...resRest } = resRow;
+      return ctx.db.insert("langgraph_resources", {
+        ...resRest,
         projectId: targetProjectId,
       });
     }),
@@ -542,22 +590,23 @@ export const removeProject = mutation({
       await ctx.db.delete(tc._id);
     }
 
-    // Cascade-delete: canvas backend langgraph steps
-    const langgraphSteps = await ctx.db
-      .query("canvas_backend_langgraph_steps")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-    for (const step of langgraphSteps) {
-      await ctx.db.delete(step._id);
-    }
-
-    // Cascade-delete: canvas backend langgraph edges
-    const langgraphEdges = await ctx.db
-      .query("canvas_backend_langgraph_edges")
-      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
-      .collect();
-    for (const lgEdge of langgraphEdges) {
-      await ctx.db.delete(lgEdge._id);
+    // Cascade-delete: normalized LangGraph Studio tables
+    const langgraphTablesToClean = [
+      "langgraph_graphs",
+      "langgraph_tools",
+      "langgraph_agents",
+      "langgraph_resources",
+      "canvas_backend_langgraph_steps",
+      "canvas_backend_langgraph_edges",
+    ] as const;
+    for (const table of langgraphTablesToClean) {
+      const rows = await ctx.db
+        .query(table)
+        .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+        .collect();
+      for (const row of rows) {
+        await ctx.db.delete(row._id);
+      }
     }
 
     // Cascade-delete: langgraph thread checkpoints

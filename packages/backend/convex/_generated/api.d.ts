@@ -23,6 +23,8 @@ import type * as canvas_edges from "../canvas/edges.js";
 import type * as canvas_elements from "../canvas/elements.js";
 import type * as canvas_entities from "../canvas/entities.js";
 import type * as canvas_frontend from "../canvas/frontend.js";
+import type * as canvas_langgraphConversion from "../canvas/langgraphConversion.js";
+import type * as canvas_langgraphSyncPayload from "../canvas/langgraphSyncPayload.js";
 import type * as canvas_nodes from "../canvas/nodes.js";
 import type * as canvas_snapshotHelpers from "../canvas/snapshotHelpers.js";
 import type * as canvas_studio from "../canvas/studio.js";
@@ -83,6 +85,8 @@ declare const fullApi: ApiFromModules<{
   "canvas/elements": typeof canvas_elements;
   "canvas/entities": typeof canvas_entities;
   "canvas/frontend": typeof canvas_frontend;
+  "canvas/langgraphConversion": typeof canvas_langgraphConversion;
+  "canvas/langgraphSyncPayload": typeof canvas_langgraphSyncPayload;
   "canvas/nodes": typeof canvas_nodes;
   "canvas/snapshotHelpers": typeof canvas_snapshotHelpers;
   "canvas/studio": typeof canvas_studio;

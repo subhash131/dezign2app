@@ -9,6 +9,10 @@ import type {
 } from "@workspace/canvas/types";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import {
+  extractBundleFromLegacyLangGraphDoc,
+  insertLangGraphBundleIntoDb,
+} from "./langgraphConversion";
 
 export type WireSnapshotNode = {
   nodeId: string;
@@ -64,6 +68,36 @@ export type WireSnapshotStudioNode = Omit<
   "_id" | "_creationTime" | "projectId"
 >;
 
+export type WireSnapshotLangGraphGraph = Omit<
+  Doc<"langgraph_graphs">,
+  "_id" | "_creationTime" | "projectId"
+>;
+
+export type WireSnapshotLangGraphTool = Omit<
+  Doc<"langgraph_tools">,
+  "_id" | "_creationTime" | "projectId"
+>;
+
+export type WireSnapshotLangGraphAgent = Omit<
+  Doc<"langgraph_agents">,
+  "_id" | "_creationTime" | "projectId"
+>;
+
+export type WireSnapshotLangGraphResource = Omit<
+  Doc<"langgraph_resources">,
+  "_id" | "_creationTime" | "projectId"
+>;
+
+export type WireSnapshotLangGraphStep = Omit<
+  Doc<"canvas_backend_langgraph_steps">,
+  "_id" | "_creationTime" | "projectId"
+>;
+
+export type WireSnapshotLangGraphEdge = Omit<
+  Doc<"canvas_backend_langgraph_edges">,
+  "_id" | "_creationTime" | "projectId"
+>;
+
 export type WireSnapshot = {
   nodes: WireSnapshotNode[];
   edges: WireSnapshotEdge[];
@@ -73,6 +107,12 @@ export type WireSnapshot = {
   testCases: WireSnapshotTestCase[];
   studioDocuments?: WireSnapshotStudioDocument[];
   studioNodes?: WireSnapshotStudioNode[];
+  langgraphGraphs?: WireSnapshotLangGraphGraph[];
+  langgraphTools?: WireSnapshotLangGraphTool[];
+  langgraphAgents?: WireSnapshotLangGraphAgent[];
+  langgraphResources?: WireSnapshotLangGraphResource[];
+  langgraphSteps?: WireSnapshotLangGraphStep[];
+  langgraphEdges?: WireSnapshotLangGraphEdge[];
 };
 
 export type AiCheckpointChangeSummary = {
@@ -158,6 +198,40 @@ export async function collectCanvasSnapshot(
     .withIndex("by_project", (q) => q.eq("projectId", projectId))
     .collect();
 
+  const [
+    rawLanggraphGraphs,
+    rawLanggraphTools,
+    rawLanggraphAgents,
+    rawLanggraphResources,
+    rawLanggraphSteps,
+    rawLanggraphEdges,
+  ] = await Promise.all([
+    ctx.db
+      .query("langgraph_graphs")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("langgraph_tools")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("langgraph_agents")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("langgraph_resources")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_backend_langgraph_steps")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+    ctx.db
+      .query("canvas_backend_langgraph_edges")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+  ]);
+
   return {
     nodes: rawNodes.map((n) => ({
       nodeId: n.nodeId,
@@ -205,6 +279,54 @@ export async function collectCanvasSnapshot(
       return fields;
     }),
     studioNodes: rawStudioNodes.map((row): WireSnapshotStudioNode => {
+      const { _id, _creationTime, projectId: _pid, ...fields } = row;
+      void _id;
+      void _creationTime;
+      void _pid;
+      return fields;
+    }),
+    langgraphGraphs: rawLanggraphGraphs.map(
+      (row): WireSnapshotLangGraphGraph => {
+        const { _id, _creationTime, projectId: _pid, ...fields } = row;
+        void _id;
+        void _creationTime;
+        void _pid;
+        return fields;
+      },
+    ),
+    langgraphTools: rawLanggraphTools.map((row): WireSnapshotLangGraphTool => {
+      const { _id, _creationTime, projectId: _pid, ...fields } = row;
+      void _id;
+      void _creationTime;
+      void _pid;
+      return fields;
+    }),
+    langgraphAgents: rawLanggraphAgents.map(
+      (row): WireSnapshotLangGraphAgent => {
+        const { _id, _creationTime, projectId: _pid, ...fields } = row;
+        void _id;
+        void _creationTime;
+        void _pid;
+        return fields;
+      },
+    ),
+    langgraphResources: rawLanggraphResources.map(
+      (row): WireSnapshotLangGraphResource => {
+        const { _id, _creationTime, projectId: _pid, ...fields } = row;
+        void _id;
+        void _creationTime;
+        void _pid;
+        return fields;
+      },
+    ),
+    langgraphSteps: rawLanggraphSteps.map((row): WireSnapshotLangGraphStep => {
+      const { _id, _creationTime, projectId: _pid, ...fields } = row;
+      void _id;
+      void _creationTime;
+      void _pid;
+      return fields;
+    }),
+    langgraphEdges: rawLanggraphEdges.map((row): WireSnapshotLangGraphEdge => {
       const { _id, _creationTime, projectId: _pid, ...fields } = row;
       void _id;
       void _creationTime;
@@ -273,6 +395,32 @@ export async function applyCanvasSnapshot(
   }
 
   for (const node of snapshot.nodes || []) {
+    if (
+      node.type === "langgraph" &&
+      snapshot.langgraphGraphs === undefined
+    ) {
+      const inserted = await ctx.db.insert("canvas_backend_nodes", {
+        projectId,
+        nodeId: node.nodeId,
+        type: node.type,
+        position: node.position,
+        data: node.data,
+        fractionalIndex: node.fractionalIndex,
+      });
+      const insertedDoc = await ctx.db.get(inserted);
+      if (insertedDoc) {
+        const extracted = extractBundleFromLegacyLangGraphDoc(
+          node.nodeId,
+          insertedDoc.data,
+        );
+        if (extracted) {
+          await insertLangGraphBundleIntoDb(ctx, projectId, extracted.bundle);
+          await ctx.db.patch(inserted, { data: extracted.slimData });
+        }
+      }
+      continue;
+    }
+
     await ctx.db.insert("canvas_backend_nodes", {
       projectId,
       nodeId: node.nodeId,
@@ -373,6 +521,77 @@ export async function applyCanvasSnapshot(
         updatedAt: Math.max(now, row.updatedAt ?? 0),
       });
       restoredStudioNodesCount++;
+    }
+  }
+
+  const hasNormalizedLangGraphSnapshot =
+    snapshot.langgraphGraphs !== undefined ||
+    snapshot.langgraphTools !== undefined ||
+    snapshot.langgraphAgents !== undefined ||
+    snapshot.langgraphResources !== undefined ||
+    snapshot.langgraphSteps !== undefined ||
+    snapshot.langgraphEdges !== undefined;
+
+  if (hasNormalizedLangGraphSnapshot) {
+    const langgraphTablesToClear = [
+      "langgraph_graphs",
+      "langgraph_tools",
+      "langgraph_agents",
+      "langgraph_resources",
+      "canvas_backend_langgraph_steps",
+      "canvas_backend_langgraph_edges",
+    ] as const;
+    for (const table of langgraphTablesToClear) {
+      const existingRows = await ctx.db
+        .query(table)
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect();
+      for (const row of existingRows) {
+        await ctx.db.delete(row._id);
+      }
+    }
+
+    for (const row of snapshot.langgraphGraphs ?? []) {
+      await ctx.db.insert("langgraph_graphs", {
+        ...row,
+        projectId,
+        updatedAt: Math.max(now, row.updatedAt ?? 0),
+      });
+    }
+    for (const row of snapshot.langgraphTools ?? []) {
+      await ctx.db.insert("langgraph_tools", {
+        ...row,
+        projectId,
+        updatedAt: Math.max(now, row.updatedAt ?? 0),
+      });
+    }
+    for (const row of snapshot.langgraphAgents ?? []) {
+      await ctx.db.insert("langgraph_agents", {
+        ...row,
+        projectId,
+        updatedAt: Math.max(now, row.updatedAt ?? 0),
+      });
+    }
+    for (const row of snapshot.langgraphResources ?? []) {
+      await ctx.db.insert("langgraph_resources", {
+        ...row,
+        projectId,
+        updatedAt: Math.max(now, row.updatedAt ?? 0),
+      });
+    }
+    for (const row of snapshot.langgraphSteps ?? []) {
+      await ctx.db.insert("canvas_backend_langgraph_steps", {
+        ...row,
+        projectId,
+        updatedAt: Math.max(now, row.updatedAt ?? 0),
+      });
+    }
+    for (const row of snapshot.langgraphEdges ?? []) {
+      await ctx.db.insert("canvas_backend_langgraph_edges", {
+        ...row,
+        projectId,
+        updatedAt: Math.max(now, row.updatedAt ?? 0),
+      });
     }
   }
 
@@ -619,6 +838,12 @@ export function computeDetailedCanvasDiff(
     testCases: Array<{ testCaseId: string; data: unknown }>;
     studioDocuments?: WireSnapshotStudioDocument[];
     studioNodes?: WireSnapshotStudioNode[];
+    langgraphGraphs?: WireSnapshotLangGraphGraph[];
+    langgraphTools?: WireSnapshotLangGraphTool[];
+    langgraphAgents?: WireSnapshotLangGraphAgent[];
+    langgraphResources?: WireSnapshotLangGraphResource[];
+    langgraphSteps?: WireSnapshotLangGraphStep[];
+    langgraphEdges?: WireSnapshotLangGraphEdge[];
   },
 ): {
   summary: AiCheckpointChangeSummary;
@@ -997,6 +1222,127 @@ export function computeDetailedCanvasDiff(
       }
     }
   }
+
+  // Diff normalized LangGraph Studio tables
+  const diffLangGraphCollection = <
+    T extends { nodeId: string; updatedAt?: number },
+  >(
+    beforeItems: readonly T[] | undefined,
+    afterItems: readonly T[] | undefined,
+    subType: string,
+    getKey: (item: T) => string,
+    getLabel: (item: T) => string,
+  ) => {
+    if (beforeItems === undefined && afterItems === undefined) return;
+    const beforeMap = new Map((beforeItems ?? []).map((i) => [getKey(i), i]));
+    const afterMap = new Map((afterItems ?? []).map((i) => [getKey(i), i]));
+
+    for (const [key, curr] of afterMap) {
+      const prev = beforeMap.get(key);
+      const currComp = stripUpdatedAt(curr);
+      const prevComp = prev ? stripUpdatedAt(prev) : undefined;
+      if (!prevComp) {
+        studioChanged++;
+        studioTouchedNodeIds.add(curr.nodeId);
+        if (changeDetails.length < MAX_DETAILS) {
+          changeDetails.push({
+            kind: "studio",
+            targetId: key,
+            label: getLabel(curr),
+            subType,
+            action: "added",
+            entries: [
+              { path: subType, now: formatDiffValuePreview(currComp) },
+            ],
+          });
+        }
+      } else if (JSON.stringify(prevComp) !== JSON.stringify(currComp)) {
+        studioChanged++;
+        studioTouchedNodeIds.add(curr.nodeId);
+        if (changeDetails.length < MAX_DETAILS) {
+          const entries: AiCheckpointChangeEntry[] = [];
+          collectValueDiffEntries(prevComp, currComp, "", entries, 0, 12);
+          if (entries.length > 0) {
+            changeDetails.push({
+              kind: "studio",
+              targetId: key,
+              label: getLabel(curr),
+              subType,
+              action: "modified",
+              entries,
+            });
+          }
+        }
+      }
+    }
+
+    for (const [key, prev] of beforeMap) {
+      if (afterMap.has(key)) continue;
+      studioChanged++;
+      studioTouchedNodeIds.add(prev.nodeId);
+      if (changeDetails.length < MAX_DETAILS) {
+        changeDetails.push({
+          kind: "studio",
+          targetId: key,
+          label: getLabel(prev),
+          subType,
+          action: "deleted",
+          entries: [
+            {
+              path: subType,
+              previous: formatDiffValuePreview(stripUpdatedAt(prev)),
+            },
+          ],
+        });
+      }
+    }
+  };
+
+  diffLangGraphCollection(
+    before.langgraphGraphs,
+    after.langgraphGraphs,
+    "langgraphGraph",
+    (g) => g.nodeId,
+    (g) => {
+      const parent = afterNodesMap.get(g.nodeId) ?? beforeNodesMap.get(g.nodeId);
+      return parent ? readNodeDisplayLabel(parent) : g.nodeId;
+    },
+  );
+  diffLangGraphCollection(
+    before.langgraphTools,
+    after.langgraphTools,
+    "langgraphTool",
+    (t) => `${t.nodeId}::${t.toolId}`,
+    (t) => t.name || t.label || t.toolId,
+  );
+  diffLangGraphCollection(
+    before.langgraphAgents,
+    after.langgraphAgents,
+    "langgraphAgent",
+    (a) => `${a.nodeId}::${a.agentId}`,
+    (a) => a.name || a.agentId,
+  );
+  diffLangGraphCollection(
+    before.langgraphResources,
+    after.langgraphResources,
+    "langgraphResource",
+    (r) => `${r.nodeId}::${r.kind}::${r.resourceId}`,
+    (r) => r.label || r.resourceId,
+  );
+  diffLangGraphCollection(
+    before.langgraphSteps,
+    after.langgraphSteps,
+    "langgraphStep",
+    (s) => `${s.nodeId}::${s.stepId}`,
+    (s) => s.name || s.stepId,
+  );
+  diffLangGraphCollection(
+    before.langgraphEdges,
+    after.langgraphEdges,
+    "langgraphEdge",
+    (e) => `${e.nodeId}::${e.edgeId}`,
+    (e) => `${e.source} → ${e.targets.map((t) => t.id).join("|")}`,
+  );
 
   // Also surface parent nodes whose sub-records (endpoints/events/idps/studio) changed when the node doc itself didn't
   const subRecordTouchedNodeIds = new Set<string>(studioTouchedNodeIds);

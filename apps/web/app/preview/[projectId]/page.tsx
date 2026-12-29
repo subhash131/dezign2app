@@ -82,6 +82,7 @@ export default function PublicProjectPreviewPage({
     session?.user
       ? {
           projectId: projectId as Id<"projects">,
+          view: view === "schema" ? "schema" : "graph",
         }
       : "skip",
   );

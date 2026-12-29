@@ -21,6 +21,8 @@ import {
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { useTestUsersStore } from "../test-users/useTestUsersStore";
 import { useStudioMergedNodes } from "../hooks/useStudioMergedNodes";
+import { useLangGraphMergedNodes } from "../hooks/useLangGraphMergedNodes";
+import { useFullProjectSnapshot } from "../hooks/useFullProjectSnapshot";
 import { toast } from "sonner";
 import sdk from "@stackblitz/sdk";
 import {
@@ -45,11 +47,10 @@ export function CompiledCodeViewer({
   overrideTitle,
   showTopBar = true,
 }: CompiledCodeViewerProps) {
-  const nodes = useBackendCanvasStore((s) => s.nodes);
-  const endpoints = useBackendCanvasStore((s) => s.endpoints);
-  const events = useBackendCanvasStore((s) => s.events);
-  const edges = useBackendCanvasStore((s) => s.edges);
-  const testCases = useSimulationStore((s) => s.testCases);
+  const { nodes, endpoints, events, edges, testCases } = useFullProjectSnapshot(
+    projectId,
+    !overrideFiles,
+  );
   const personas = useTestUsersStore((s) => s.personas);
 
   const [selectedFilename, setSelectedFilename] = useState<string>(() => {
@@ -96,7 +97,8 @@ export function CompiledCodeViewer({
     return `${raw} Monorepo`;
   }, [projectName]);
 
-  const mergedNodes = useStudioMergedNodes(projectId, nodes);
+  const studioMergedNodes = useStudioMergedNodes(projectId, nodes);
+  const mergedNodes = useLangGraphMergedNodes(projectId, studioMergedNodes);
 
   const monorepoResult: CompiledMonorepoResult = useMemo(
     () =>

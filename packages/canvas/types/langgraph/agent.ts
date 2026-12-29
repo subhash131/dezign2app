@@ -226,12 +226,53 @@ export interface CustomTypesRefNodeDefinition {
   position?: { x: number; y: number };
 }
 
+export interface CustomLLMNodeDefinition {
+  id: string;
+  label: string;
+  provider?: string;
+  url?: string;
+  baseUrl?: string;
+  method?: string;
+  headersJson?: string;
+  bodyJson?: string;
+  model?: string;
+  apiKey?: string;
+  apiKeyHeader?: string;
+  temperature?: number;
+  maxTokens?: number;
+  position?: { x: number; y: number };
+}
+
+export interface CustomStateReducerRefNodeDefinition {
+  id: string;
+  label?: string;
+  reducerRef?: string;
+  position?: { x: number; y: number };
+}
+
+export interface CustomNodeRefNodeDefinition {
+  id: string;
+  label?: string;
+  nodeRef?: string;
+  agentRef?: string;
+  position?: { x: number; y: number };
+}
+
+export interface LangGraphEndNodeDefinition {
+  id: string;
+  label?: string;
+  position?: { x: number; y: number };
+}
+
 /** LangGraph Agent node fields — the parent graph node (canvas type). */
 export interface CanvasLangGraphNodeData {
   nodes?: LangGraphCanvasNode[];
   edges?: LangGraphCanvasEdge[];
   label?: string;
   description?: string;
+  recursionLimit?: number;
+  stepTimeoutMs?: number;
+  studioNormalized?: boolean;
   inputChannels?: LangGraphInputChannel[];
   stateChannels?: LangGraphStateChannel[];
   customReducers?: LangGraphCustomReducer[];
@@ -242,27 +283,14 @@ export interface CanvasLangGraphNodeData {
   memoryConfig?: LangGraphMemoryConfig;
   trackTokenUsage?: boolean;
   langGraphTrackTokenUsage?: boolean;
-  customLlmNodes?: {
-    id: string;
-    label: string;
-    provider?: string;
-    url?: string;
-    baseUrl?: string;
-    method?: string;
-    headersJson?: string;
-    bodyJson?: string;
-    model?: string;
-    apiKey?: string;
-    apiKeyHeader?: string;
-    temperature?: number;
-    maxTokens?: number;
-    position?: { x: number; y: number };
-  }[];
+  customLlmNodes?: CustomLLMNodeDefinition[];
   customLlmRefNodes?: CustomLLMRefNodeDefinition[];
   customToolRefNodes?: CustomToolRefNodeDefinition[];
   customMiddlewareRefNodes?: CustomMiddlewareRefNodeDefinition[];
   customMemoryRefNodes?: CustomMemoryRefNodeDefinition[];
   customAgentRefNodes?: CustomAgentRefNodeDefinition[];
+  customNodeRefNodes?: CustomNodeRefNodeDefinition[];
+  customStateReducerRefNodes?: CustomStateReducerRefNodeDefinition[];
   customTransformerNodes?: CustomTransformerNodeDefinition[];
   customTransformerRefNodes?: CustomTransformerRefNodeDefinition[];
   transformerDefinitions?: CustomTransformerNodeDefinition[];
@@ -279,9 +307,5 @@ export interface CanvasLangGraphNodeData {
   checkpointerNodePosition?: { x: number; y: number };
   endNodePosition?: { x: number; y: number };
   agentNodePosition?: { x: number; y: number };
-  endNodes?: {
-    id: string;
-    label?: string;
-    position?: { x: number; y: number };
-  }[];
+  endNodes?: LangGraphEndNodeDefinition[];
 }

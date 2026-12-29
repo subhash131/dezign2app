@@ -22,6 +22,7 @@ import { Switch } from "@workspace/ui/components/switch";
 import type { MemoryNodeData } from "@workspace/canvas";
 import { LocalInput } from "../../../../common";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useStudioPersistenceActions } from "../../context/StudioPersistenceContext";
 import { useShallow } from "zustand/react/shallow";
 import {
   checkCheckpointerTablesStatus,
@@ -46,9 +47,13 @@ export function MemoryNodeInspector({
 }: MemoryNodeInspectorProps) {
   const allCanvasNodes = useBackendCanvasStore((s) => s.nodes);
   const edges = useBackendCanvasStore((s) => s.edges);
-  const addNode = useBackendCanvasStore((s) => s.addNode);
-  const updateNode = useBackendCanvasStore((s) => s.updateNode);
-  const addEdge = useBackendCanvasStore((s) => s.addEdge);
+  const studioPersistence = useStudioPersistenceActions();
+  const storeAddNode = useBackendCanvasStore((s) => s.addNode);
+  const storeUpdateNode = useBackendCanvasStore((s) => s.updateNode);
+  const storeAddEdge = useBackendCanvasStore((s) => s.addEdge);
+  const addNode = studioPersistence?.addNode ?? storeAddNode;
+  const updateNode = studioPersistence?.updateNode ?? storeUpdateNode;
+  const addEdge = studioPersistence?.addEdge ?? storeAddEdge;
 
   const postgresNodes = React.useMemo(
     () => allCanvasNodes.filter((n) => n?.type === "database" && n.data?.dbEngine === "postgres"),

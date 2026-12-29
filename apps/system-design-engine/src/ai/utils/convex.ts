@@ -6,8 +6,10 @@ import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
   generateCanvasId,
   isBackendNode,
+  type LangGraphBundleRecord,
   type TransformerTestCase,
 } from "@workspace/canvas";
+import { toSyncLangGraphStudioArgs } from "@workspace/backend/canvas/langgraphSyncPayload";
 import {
   getAuthoritativeEdgeDataSchema,
   getAuthoritativeEndpointSchema,
@@ -175,6 +177,19 @@ export async function convexPatchNodeData(
     "patchNodeData",
     () => convex.mutation(api.canvas.patchNodeData, body),
     { nodeId, patchKeys: Object.keys(dataPatch).join(",") },
+  );
+}
+
+export async function convexSyncLangGraphStudio(
+  convex: ConvexHttpClient,
+  projectId: string,
+  bundle: LangGraphBundleRecord,
+) {
+  const args = toSyncLangGraphStudioArgs(projectId as Id<"projects">, bundle);
+  await runConvexMutation(
+    "syncLangGraphStudioState",
+    () => convex.mutation(api.langgraph.syncLangGraphStudioState, args),
+    { nodeId: bundle.nodeId },
   );
 }
 

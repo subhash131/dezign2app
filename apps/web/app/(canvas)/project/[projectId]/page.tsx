@@ -37,6 +37,8 @@ import {
   identityProviderSchema,
 } from "@workspace/canvas/schemas";
 import { healEndpointPipelineStepImportPaths } from "@workspace/canvas";
+import type { LangGraphSlimSummary } from "@workspace/canvas";
+import { mergeLangGraphSummariesIntoNodes } from "@/lib/compiler/mergeLangGraphIntoNodes";
 import { convexNodeToBackendNode } from "@/lib/stores/backendCanvas/utils";
 
 
@@ -133,9 +135,55 @@ export default function ProjectCanvasPage({
   useEffect(() => {
     if (previewVersion && previewVersion.snapshot) {
       const { snapshot } = previewVersion;
-      const previewNodes: BackendNode[] = (snapshot.nodes || []).map(
+      const rawPreviewNodes: BackendNode[] = (snapshot.nodes || []).map(
         convexNodeToBackendNode,
       );
+
+      const summaryMap: Record<string, LangGraphSlimSummary> = {};
+      for (const g of snapshot.langgraphGraphs ?? []) {
+        summaryMap[g.nodeId] = {
+          nodeId: g.nodeId,
+          inputChannels: g.inputChannels,
+          stateChannels: g.stateChannels,
+          outputChannels: g.outputChannels,
+          memoryConfig: g.memoryConfig,
+          summarySteps: [],
+          summaryAgents: [],
+        };
+      }
+      for (const s of snapshot.langgraphSteps ?? []) {
+        const entry = summaryMap[s.nodeId] ?? {
+          nodeId: s.nodeId,
+          summarySteps: [],
+          summaryAgents: [],
+        };
+        entry.summarySteps.push({
+          id: s.stepId,
+          name: s.name,
+          type: s.type,
+          hasUpdates: Boolean(s.stateUpdates && s.stateUpdates.length > 0),
+        });
+        summaryMap[s.nodeId] = entry;
+      }
+      for (const a of snapshot.langgraphAgents ?? []) {
+        const entry = summaryMap[a.nodeId] ?? {
+          nodeId: a.nodeId,
+          summarySteps: [],
+          summaryAgents: [],
+        };
+        entry.summaryAgents.push({
+          id: a.agentId,
+          name: a.name,
+          hasUpdates: Boolean(a.stateUpdates && a.stateUpdates.length > 0),
+          ...(a.responseFormat ? { responseFormat: a.responseFormat } : {}),
+        });
+        summaryMap[a.nodeId] = entry;
+      }
+
+      const previewNodes =
+        Object.keys(summaryMap).length > 0
+          ? mergeLangGraphSummariesIntoNodes(rawPreviewNodes, summaryMap)
+          : rawPreviewNodes;
 
       const previewEdges: BackendEdge[] = (snapshot.edges || []).map((e) => ({
           id: e.edgeId,

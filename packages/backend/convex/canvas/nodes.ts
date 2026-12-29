@@ -199,6 +199,27 @@ export const removeBackendNode = mutation({
       }
     }
 
+    // Also remove any normalized LangGraph Studio records belonging to this node
+    const langgraphNodeTables = [
+      "langgraph_graphs",
+      "langgraph_tools",
+      "langgraph_agents",
+      "langgraph_resources",
+      "canvas_backend_langgraph_steps",
+      "canvas_backend_langgraph_edges",
+    ] as const;
+    for (const table of langgraphNodeTables) {
+      const rows = await ctx.db
+        .query(table)
+        .withIndex("by_project_node", (q) =>
+          q.eq("projectId", args.projectId).eq("nodeId", args.nodeId),
+        )
+        .collect();
+      for (const row of rows) {
+        await ctx.db.delete(row._id);
+      }
+    }
+
     await bumpCanvasRevision(ctx, args.projectId);
   },
 });

@@ -4,11 +4,729 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { hashApiKey, isUserAuthorizedForOrg } from "../auth_guards";
 import { log } from "../logger";
 import { targetedCanvasElementsFilterValidators } from "../schema/canvasValidators";
+import {
+  buildLangGraphBundlesByNodeId,
+  buildLangGraphSlimSummariesByNodeId,
+} from "./langgraphConversion";
+
+type CanvasViewMode = "graph" | "schema" | "sequence" | "all";
+
+const SCHEMA_VIEW_NODE_TYPES = new Set<string>([
+  "entity",
+  "database",
+  "redis_instance",
+  "redis_schema",
+  "types",
+  "group",
+]);
+
+const SCHEMA_VIEW_EDGE_TYPES = new Set<string>([
+  "foreign-key",
+  "database-connection",
+  "generates",
+  "connection",
+]);
+
+function overlaySlimLangGraphSummary(
+  node: Doc<"canvas_backend_nodes">,
+  summary: ReturnType<typeof buildLangGraphSlimSummariesByNodeId>[string],
+): Doc<"canvas_backend_nodes"> {
+  const base = node.data;
+  const label =
+    base && "label" in base && typeof base.label === "string"
+      ? base.label
+      : undefined;
+  const description =
+    base && "description" in base && typeof base.description === "string"
+      ? base.description
+      : undefined;
+  const parentId =
+    base && "parentId" in base && typeof base.parentId === "string"
+      ? base.parentId
+      : undefined;
+  const position =
+    base && "position" in base ? base.position : node.position;
+  const style = base && "style" in base ? base.style : undefined;
+  const width = base && "width" in base ? base.width : undefined;
+  const height = base && "height" in base ? base.height : undefined;
+  const color = base && "color" in base ? base.color : undefined;
+  const envVars = base && "envVars" in base ? base.envVars : undefined;
+  const stackOrder =
+    base && "stackOrder" in base ? base.stackOrder : undefined;
+  const recursionLimit =
+    base && "recursionLimit" in base && typeof base.recursionLimit === "number"
+      ? base.recursionLimit
+      : undefined;
+  const stepTimeoutMs =
+    base && "stepTimeoutMs" in base && typeof base.stepTimeoutMs === "number"
+      ? base.stepTimeoutMs
+      : undefined;
+  const trackTokenUsage =
+    base && "trackTokenUsage" in base && typeof base.trackTokenUsage === "boolean"
+      ? base.trackTokenUsage
+      : undefined;
+  const langGraphTrackTokenUsage =
+    base &&
+    "langGraphTrackTokenUsage" in base &&
+    typeof base.langGraphTrackTokenUsage === "boolean"
+      ? base.langGraphTrackTokenUsage
+      : undefined;
+
+  return {
+    ...node,
+    data: {
+      ...(label !== undefined ? { label } : {}),
+      ...(description !== undefined ? { description } : {}),
+      ...(parentId !== undefined ? { parentId } : {}),
+      ...(position !== undefined ? { position } : {}),
+      ...(style !== undefined ? { style } : {}),
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
+      ...(color !== undefined ? { color } : {}),
+      ...(envVars !== undefined ? { envVars } : {}),
+      ...(stackOrder !== undefined ? { stackOrder } : {}),
+      ...(recursionLimit !== undefined ? { recursionLimit } : {}),
+      ...(stepTimeoutMs !== undefined ? { stepTimeoutMs } : {}),
+      ...(trackTokenUsage !== undefined ? { trackTokenUsage } : {}),
+      ...(langGraphTrackTokenUsage !== undefined
+        ? { langGraphTrackTokenUsage }
+        : {}),
+      studioNormalized: true,
+      ...(summary.inputChannels !== undefined
+        ? { inputChannels: summary.inputChannels }
+        : {}),
+      ...(summary.stateChannels !== undefined
+        ? { stateChannels: summary.stateChannels }
+        : {}),
+      ...(summary.outputChannels !== undefined
+        ? { outputChannels: summary.outputChannels }
+        : {}),
+      ...(summary.memoryConfig !== undefined
+        ? { memoryConfig: summary.memoryConfig }
+        : {}),
+      ...(summary.summarySteps.length > 0
+        ? {
+            graphSteps: summary.summarySteps.map((s) => ({
+              id: s.id,
+              name: s.name,
+              type: s.type,
+              ...(s.hasUpdates
+                ? {
+                    stateUpdates: [
+                      { channelKey: "messages", mode: "set" as const },
+                    ],
+                  }
+                : {}),
+            })),
+          }
+        : {}),
+      ...(summary.summaryAgents.length > 0
+        ? {
+            agentDefinitions: summary.summaryAgents.map((a) => ({
+              agentId: a.id,
+              name: a.name,
+              ...(a.hasUpdates
+                ? {
+                    stateUpdates: [
+                      { channelKey: "messages", mode: "set" as const },
+                    ],
+                  }
+                : {}),
+              ...(a.responseFormat ? { responseFormat: a.responseFormat } : {}),
+            })),
+          }
+        : {}),
+    },
+  };
+}
+
+function hydrateWebPageNode(
+  node: Doc<"canvas_backend_nodes">,
+  wpSections: Doc<"canvas_webpage_sections">[],
+  wpActions: Doc<"canvas_webpage_actions">[],
+  wpBindings: Doc<"canvas_webpage_component_bindings">[],
+  wpHooks: Doc<"canvas_webpage_hooks">[],
+  wpRealtimeConnections: Doc<"canvas_webpage_realtime_connections">[],
+): Doc<"canvas_backend_nodes"> {
+  if (node.type !== "webPage" || !node.data) return node;
+  const nodeSections = wpSections.filter((s) => s.nodeId === node.nodeId);
+  const nodeActions = wpActions.filter((a) => a.nodeId === node.nodeId);
+  const nodeBindings = wpBindings.filter((b) => b.nodeId === node.nodeId);
+  const nodeHooks = wpHooks.filter((h) => h.nodeId === node.nodeId);
+  const nodeRealtime = wpRealtimeConnections.filter(
+    (r) => r.nodeId === node.nodeId,
+  );
+
+  if (
+    nodeSections.length === 0 &&
+    nodeActions.length === 0 &&
+    nodeBindings.length === 0 &&
+    nodeHooks.length === 0 &&
+    nodeRealtime.length === 0
+  ) {
+    return node;
+  }
+
+  const sections = nodeSections
+    .slice()
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .map((sec) => ({
+      id: sec.sectionId,
+      name: sec.name,
+      order: sec.order,
+      renderMode: sec.renderMode,
+      loadStrategy: sec.loadStrategy,
+      description: sec.description,
+      uiPrompt: sec.uiPrompt,
+      title: sec.title,
+      libraries: sec.libraries,
+      stateObjects: sec.stateObjects,
+      hookRefs: sec.hookRefs,
+      separateUiAndCode: sec.separateUiAndCode,
+      actions: nodeActions
+        .filter((a) => a.sectionId === sec.sectionId)
+        .map((a) => ({ ...a.data, id: a.actionId })),
+      componentBindings: nodeBindings
+        .filter((b) => b.sectionId === sec.sectionId)
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+        .map((b) => ({ ...b.data, id: b.bindingId })),
+      localHooks: nodeHooks
+        .filter((h) => h.scope === "section" && h.sectionId === sec.sectionId)
+        .map((h) => ({ ...h.data, id: h.hookId })),
+    }));
+
+  const pageEvents = nodeActions
+    .filter((a) => !a.sectionId)
+    .map((a) => ({ ...a.data, id: a.actionId }));
+  const pageHooks = nodeHooks
+    .filter((h) => h.scope === "page")
+    .map((h) => ({ ...h.data, id: h.hookId }));
+  const realtimeConnections = nodeRealtime.map((r) => ({
+    ...r.data,
+    id: r.connectionId,
+  }));
+
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      ...(sections.length > 0 ? { sections } : {}),
+      ...(pageEvents.length > 0 ? { events: pageEvents } : {}),
+      ...(pageHooks.length > 0 ? { localHooks: pageHooks } : {}),
+      ...(realtimeConnections.length > 0 ? { realtimeConnections } : {}),
+    },
+  };
+}
+
+async function hydrateFullLangGraphNodes(
+  ctx: QueryCtx,
+  projectId: Id<"projects">,
+  nodes: Doc<"canvas_backend_nodes">[],
+  targetNodeIds?: Set<string>,
+): Promise<Doc<"canvas_backend_nodes">[]> {
+  const langgraphNodes = nodes.filter(
+    (n) =>
+      n.type === "langgraph" && (!targetNodeIds || targetNodeIds.has(n.nodeId)),
+  );
+  if (langgraphNodes.length === 0) return nodes;
+
+  const [graphs, tools, agents, resources, steps, edges] = await Promise.all([
+    targetNodeIds
+      ? Promise.all(
+          langgraphNodes.map((n) =>
+            ctx.db
+              .query("langgraph_graphs")
+              .withIndex("by_project_node", (q) =>
+                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+              )
+              .unique(),
+          ),
+        ).then((rows) =>
+          rows.filter((r): r is Doc<"langgraph_graphs"> => r !== null),
+        )
+      : ctx.db
+          .query("langgraph_graphs")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId))
+          .collect(),
+    targetNodeIds
+      ? Promise.all(
+          langgraphNodes.map((n) =>
+            ctx.db
+              .query("langgraph_tools")
+              .withIndex("by_project_node", (q) =>
+                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+              )
+              .collect(),
+          ),
+        ).then((lists) => lists.flat())
+      : ctx.db
+          .query("langgraph_tools")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId))
+          .collect(),
+    targetNodeIds
+      ? Promise.all(
+          langgraphNodes.map((n) =>
+            ctx.db
+              .query("langgraph_agents")
+              .withIndex("by_project_node", (q) =>
+                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+              )
+              .collect(),
+          ),
+        ).then((lists) => lists.flat())
+      : ctx.db
+          .query("langgraph_agents")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId))
+          .collect(),
+    targetNodeIds
+      ? Promise.all(
+          langgraphNodes.map((n) =>
+            ctx.db
+              .query("langgraph_resources")
+              .withIndex("by_project_node", (q) =>
+                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+              )
+              .collect(),
+          ),
+        ).then((lists) => lists.flat())
+      : ctx.db
+          .query("langgraph_resources")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId))
+          .collect(),
+    targetNodeIds
+      ? Promise.all(
+          langgraphNodes.map((n) =>
+            ctx.db
+              .query("canvas_backend_langgraph_steps")
+              .withIndex("by_project_node", (q) =>
+                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+              )
+              .collect(),
+          ),
+        ).then((lists) => lists.flat())
+      : ctx.db
+          .query("canvas_backend_langgraph_steps")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId))
+          .collect(),
+    targetNodeIds
+      ? Promise.all(
+          langgraphNodes.map((n) =>
+            ctx.db
+              .query("canvas_backend_langgraph_edges")
+              .withIndex("by_project_node", (q) =>
+                q.eq("projectId", projectId).eq("nodeId", n.nodeId),
+              )
+              .collect(),
+          ),
+        ).then((lists) => lists.flat())
+      : ctx.db
+          .query("canvas_backend_langgraph_edges")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId))
+          .collect(),
+  ]);
+
+  const graphsByNodeId = new Map(graphs.map((g) => [g.nodeId, g]));
+  const toolsByNodeId = new Map<string, Doc<"langgraph_tools">[]>();
+  for (const t of tools) {
+    const list = toolsByNodeId.get(t.nodeId) ?? [];
+    list.push(t);
+    toolsByNodeId.set(t.nodeId, list);
+  }
+  const agentsByNodeId = new Map<string, Doc<"langgraph_agents">[]>();
+  for (const a of agents) {
+    const list = agentsByNodeId.get(a.nodeId) ?? [];
+    list.push(a);
+    agentsByNodeId.set(a.nodeId, list);
+  }
+  const resourcesByNodeId = new Map<string, Doc<"langgraph_resources">[]>();
+  for (const r of resources) {
+    const list = resourcesByNodeId.get(r.nodeId) ?? [];
+    list.push(r);
+    resourcesByNodeId.set(r.nodeId, list);
+  }
+  const stepsByNodeId = new Map<string, Doc<"canvas_backend_langgraph_steps">[]>();
+  for (const s of steps) {
+    const list = stepsByNodeId.get(s.nodeId) ?? [];
+    list.push(s);
+    stepsByNodeId.set(s.nodeId, list);
+  }
+  const edgesByNodeId = new Map<string, Doc<"canvas_backend_langgraph_edges">[]>();
+  for (const e of edges) {
+    const list = edgesByNodeId.get(e.nodeId) ?? [];
+    list.push(e);
+    edgesByNodeId.set(e.nodeId, list);
+  }
+
+  const bundles = buildLangGraphBundlesByNodeId({
+    graphs,
+    tools,
+    agents,
+    resources,
+    steps,
+    edges,
+  });
+
+  return nodes.map((node) => {
+    if (node.type !== "langgraph") return node;
+    if (targetNodeIds && !targetNodeIds.has(node.nodeId)) return node;
+
+    const bundle = bundles[node.nodeId];
+    if (!bundle) return node;
+
+    const gDoc = graphsByNodeId.get(node.nodeId);
+    const tDocs = toolsByNodeId.get(node.nodeId) ?? [];
+    const aDocs = agentsByNodeId.get(node.nodeId) ?? [];
+    const rDocs = resourcesByNodeId.get(node.nodeId) ?? [];
+    const sDocs = stepsByNodeId.get(node.nodeId) ?? [];
+    const eDocs = edgesByNodeId.get(node.nodeId) ?? [];
+
+    const customLlmNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "llm"; llm: Extract<Doc<"langgraph_resources">["payload"], { kind: "llm" }>["llm"] };
+        } => r.payload.kind === "llm",
+      )
+      .map((r) => r.payload.llm);
+
+    const customLlmRefNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "llm_ref"; llmRef: Extract<Doc<"langgraph_resources">["payload"], { kind: "llm_ref" }>["llmRef"] };
+        } => r.payload.kind === "llm_ref",
+      )
+      .map((r) => r.payload.llmRef);
+
+    const customToolRefNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "tool_ref"; toolRef: Extract<Doc<"langgraph_resources">["payload"], { kind: "tool_ref" }>["toolRef"] };
+        } => r.payload.kind === "tool_ref",
+      )
+      .map((r) => r.payload.toolRef);
+
+    const middlewareDefinitions = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "middleware"; middleware: Extract<Doc<"langgraph_resources">["payload"], { kind: "middleware" }>["middleware"] };
+        } => r.payload.kind === "middleware",
+      )
+      .map((r) => r.payload.middleware);
+
+    const customMiddlewareRefNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "middleware_ref"; middlewareRef: Extract<Doc<"langgraph_resources">["payload"], { kind: "middleware_ref" }>["middlewareRef"] };
+        } => r.payload.kind === "middleware_ref",
+      )
+      .map((r) => r.payload.middlewareRef);
+
+    const memoryDefinitions = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "memory"; memory: Extract<Doc<"langgraph_resources">["payload"], { kind: "memory" }>["memory"] };
+        } => r.payload.kind === "memory",
+      )
+      .map((r) => r.payload.memory);
+
+    const customMemoryRefNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "memory_ref"; memoryRef: Extract<Doc<"langgraph_resources">["payload"], { kind: "memory_ref" }>["memoryRef"] };
+        } => r.payload.kind === "memory_ref",
+      )
+      .map((r) => r.payload.memoryRef);
+
+    const customAgentRefNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "agent_ref"; agentRef: Extract<Doc<"langgraph_resources">["payload"], { kind: "agent_ref" }>["agentRef"] };
+        } => r.payload.kind === "agent_ref",
+      )
+      .map((r) => r.payload.agentRef);
+
+    const customNodeRefNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "node_ref"; nodeRef: Extract<Doc<"langgraph_resources">["payload"], { kind: "node_ref" }>["nodeRef"] };
+        } => r.payload.kind === "node_ref",
+      )
+      .map((r) => r.payload.nodeRef);
+
+    const customStateReducerRefNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "state_reducer_ref"; stateReducerRef: Extract<Doc<"langgraph_resources">["payload"], { kind: "state_reducer_ref" }>["stateReducerRef"] };
+        } => r.payload.kind === "state_reducer_ref",
+      )
+      .map((r) => r.payload.stateReducerRef);
+
+    const customTransformerNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "transformer"; transformer: Extract<Doc<"langgraph_resources">["payload"], { kind: "transformer" }>["transformer"] };
+        } => r.payload.kind === "transformer",
+      )
+      .map((r) => r.payload.transformer);
+
+    const customTransformerRefNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "transformer_ref"; transformerRef: Extract<Doc<"langgraph_resources">["payload"], { kind: "transformer_ref" }>["transformerRef"] };
+        } => r.payload.kind === "transformer_ref",
+      )
+      .map((r) => r.payload.transformerRef);
+
+    const customTypesNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "types"; typesNode: Extract<Doc<"langgraph_resources">["payload"], { kind: "types" }>["typesNode"] };
+        } => r.payload.kind === "types",
+      )
+      .map((r) => r.payload.typesNode);
+
+    const customTypesRefNodes = rDocs
+      .filter(
+        (
+          r,
+        ): r is Doc<"langgraph_resources"> & {
+          payload: { kind: "types_ref"; typesRef: Extract<Doc<"langgraph_resources">["payload"], { kind: "types_ref" }>["typesRef"] };
+        } => r.payload.kind === "types_ref",
+      )
+      .map((r) => r.payload.typesRef);
+
+    const base = node.data;
+    const label =
+      base && "label" in base && typeof base.label === "string"
+        ? base.label
+        : undefined;
+    const description =
+      base && "description" in base && typeof base.description === "string"
+        ? base.description
+        : undefined;
+    const parentId =
+      base && "parentId" in base && typeof base.parentId === "string"
+        ? base.parentId
+        : undefined;
+    const position =
+      base && "position" in base ? base.position : node.position;
+    const style = base && "style" in base ? base.style : undefined;
+    const width = base && "width" in base ? base.width : undefined;
+    const height = base && "height" in base ? base.height : undefined;
+    const color = base && "color" in base ? base.color : undefined;
+    const envVars = base && "envVars" in base ? base.envVars : undefined;
+    const stackOrder =
+      base && "stackOrder" in base ? base.stackOrder : undefined;
+
+    return {
+      ...node,
+      data: {
+        ...(label !== undefined ? { label } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(parentId !== undefined ? { parentId } : {}),
+        ...(position !== undefined ? { position } : {}),
+        ...(style !== undefined ? { style } : {}),
+        ...(width !== undefined ? { width } : {}),
+        ...(height !== undefined ? { height } : {}),
+        ...(color !== undefined ? { color } : {}),
+        ...(envVars !== undefined ? { envVars } : {}),
+        ...(stackOrder !== undefined ? { stackOrder } : {}),
+        studioNormalized: true,
+        ...(gDoc?.version !== undefined ? { version: gDoc.version } : {}),
+        ...(gDoc?.recursionLimit !== undefined
+          ? { recursionLimit: gDoc.recursionLimit }
+          : {}),
+        ...(gDoc?.stepTimeoutMs !== undefined
+          ? { stepTimeoutMs: gDoc.stepTimeoutMs }
+          : {}),
+        ...(gDoc?.trackTokenUsage !== undefined
+          ? { trackTokenUsage: gDoc.trackTokenUsage }
+          : {}),
+        ...(gDoc?.langGraphTrackTokenUsage !== undefined
+          ? { langGraphTrackTokenUsage: gDoc.langGraphTrackTokenUsage }
+          : {}),
+        ...(gDoc ? { inputChannels: gDoc.inputChannels } : {}),
+        ...(gDoc ? { stateChannels: gDoc.stateChannels } : {}),
+        ...(gDoc?.customReducers !== undefined
+          ? { customReducers: gDoc.customReducers }
+          : {}),
+        ...(gDoc?.outputChannels !== undefined
+          ? { outputChannels: gDoc.outputChannels }
+          : {}),
+        ...(gDoc?.outputPorts !== undefined
+          ? { outputPorts: gDoc.outputPorts }
+          : {}),
+        ...(gDoc?.memoryConfig !== undefined
+          ? { memoryConfig: gDoc.memoryConfig }
+          : {}),
+        ...(gDoc?.mcpServerConnections !== undefined
+          ? { mcpServerConnections: gDoc.mcpServerConnections }
+          : {}),
+        ...(gDoc?.startNodePosition !== undefined
+          ? { startNodePosition: gDoc.startNodePosition }
+          : {}),
+        ...(gDoc?.stateNodePosition !== undefined
+          ? { stateNodePosition: gDoc.stateNodePosition }
+          : {}),
+        ...(gDoc?.checkpointerNodePosition !== undefined
+          ? { checkpointerNodePosition: gDoc.checkpointerNodePosition }
+          : {}),
+        ...(gDoc?.endNodePosition !== undefined
+          ? { endNodePosition: gDoc.endNodePosition }
+          : {}),
+        ...(gDoc?.agentNodePosition !== undefined
+          ? { agentNodePosition: gDoc.agentNodePosition }
+          : {}),
+        ...(gDoc?.endNodes !== undefined ? { endNodes: gDoc.endNodes } : {}),
+        ...(tDocs.length > 0
+          ? {
+              toolDefinitions: tDocs.map((t) => {
+                const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, ...rest } = t;
+                void _id;
+                void _creationTime;
+                void _p;
+                void _n;
+                void _u;
+                return { ...rest, id: t.toolId };
+              }),
+            }
+          : {}),
+        ...(aDocs.length > 0
+          ? {
+              agentDefinitions: aDocs.map((a) => {
+                const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, ...rest } = a;
+                void _id;
+                void _creationTime;
+                void _p;
+                void _n;
+                void _u;
+                return rest;
+              }),
+            }
+          : {}),
+        ...(sDocs.length > 0
+          ? {
+              graphSteps: sDocs.map((s) => {
+                const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, stepId, ...rest } = s;
+                void _id;
+                void _creationTime;
+                void _p;
+                void _n;
+                void _u;
+                return { id: stepId, ...rest };
+              }),
+            }
+          : {}),
+        ...(eDocs.length > 0
+          ? {
+              graphEdges: eDocs.map((e) => {
+                const { _id, _creationTime, projectId: _p, nodeId: _n, updatedAt: _u, edgeId, ...rest } = e;
+                void _id;
+                void _creationTime;
+                void _p;
+                void _n;
+                void _u;
+                return { id: edgeId, ...rest };
+              }),
+            }
+          : {}),
+        ...(customLlmNodes.length > 0 ? { customLlmNodes } : {}),
+        ...(customLlmRefNodes.length > 0 ? { customLlmRefNodes } : {}),
+        ...(customToolRefNodes.length > 0 ? { customToolRefNodes } : {}),
+        ...(middlewareDefinitions.length > 0 ? { middlewareDefinitions } : {}),
+        ...(customMiddlewareRefNodes.length > 0
+          ? { customMiddlewareRefNodes }
+          : {}),
+        ...(memoryDefinitions.length > 0 ? { memoryDefinitions } : {}),
+        ...(customMemoryRefNodes.length > 0 ? { customMemoryRefNodes } : {}),
+        ...(customAgentRefNodes.length > 0 ? { customAgentRefNodes } : {}),
+        ...(customNodeRefNodes.length > 0 ? { customNodeRefNodes } : {}),
+        ...(customStateReducerRefNodes.length > 0
+          ? { customStateReducerRefNodes }
+          : {}),
+        ...(customTransformerNodes.length > 0
+          ? {
+              customTransformerNodes,
+              transformerDefinitions: customTransformerNodes,
+            }
+          : {}),
+        ...(customTransformerRefNodes.length > 0
+          ? { customTransformerRefNodes }
+          : {}),
+        ...(customTypesNodes.length > 0
+          ? { customTypesNodes, typesDefinitions: customTypesNodes }
+          : {}),
+        ...(customTypesRefNodes.length > 0 ? { customTypesRefNodes } : {}),
+      },
+    };
+  });
+}
 
 async function loadHydratedBackendElements(
   ctx: QueryCtx,
   projectId: Id<"projects">,
+  view: CanvasViewMode = "all",
 ) {
+  if (view === "schema") {
+    const [allNodes, allEdges] = await Promise.all([
+      ctx.db
+        .query("canvas_backend_nodes")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+      ctx.db
+        .query("canvas_backend_edges")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .collect(),
+    ]);
+
+    const schemaNodes = allNodes
+      .filter((n) => SCHEMA_VIEW_NODE_TYPES.has(n.type))
+      .sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
+    const schemaNodeIdSet = new Set(schemaNodes.map((n) => n.nodeId));
+    const schemaEdges = allEdges
+      .filter(
+        (e) =>
+          SCHEMA_VIEW_EDGE_TYPES.has(e.type) &&
+          schemaNodeIdSet.has(e.source) &&
+          schemaNodeIdSet.has(e.target),
+      )
+      .sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
+
+    return {
+      nodes: schemaNodes,
+      edges: schemaEdges,
+      endpoints: [],
+      events: [],
+      testCases: [],
+      identityProviders: [],
+    };
+  }
+
   const [
     nodes,
     edges,
@@ -21,6 +739,9 @@ async function loadHydratedBackendElements(
     wpBindings,
     wpHooks,
     wpRealtimeConnections,
+    lgGraphs,
+    lgSteps,
+    lgAgents,
   ] = await Promise.all([
     ctx.db
       .query("canvas_backend_nodes")
@@ -66,83 +787,62 @@ async function loadHydratedBackendElements(
       .query("canvas_webpage_realtime_connections")
       .withIndex("by_project", (q) => q.eq("projectId", projectId))
       .collect(),
+    view === "graph" || view === "sequence"
+      ? ctx.db
+          .query("langgraph_graphs")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId))
+          .collect()
+      : Promise.resolve([] as Doc<"langgraph_graphs">[]),
+    view === "graph" || view === "sequence"
+      ? ctx.db
+          .query("canvas_backend_langgraph_steps")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId))
+          .collect()
+      : Promise.resolve([] as Doc<"canvas_backend_langgraph_steps">[]),
+    view === "graph" || view === "sequence"
+      ? ctx.db
+          .query("langgraph_agents")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId))
+          .collect()
+      : Promise.resolve([] as Doc<"langgraph_agents">[]),
   ]);
 
-  const hydratedNodes = nodes.map((node) => {
-    if (node.type !== "webPage" || !node.data) return node;
-    const nodeSections = wpSections.filter((s) => s.nodeId === node.nodeId);
-    const nodeActions = wpActions.filter((a) => a.nodeId === node.nodeId);
-    const nodeBindings = wpBindings.filter((b) => b.nodeId === node.nodeId);
-    const nodeHooks = wpHooks.filter((h) => h.nodeId === node.nodeId);
-    const nodeRealtime = wpRealtimeConnections.filter(
-      (r) => r.nodeId === node.nodeId,
+  let hydratedNodes = nodes.map((node) =>
+    hydrateWebPageNode(
+      node,
+      wpSections,
+      wpActions,
+      wpBindings,
+      wpHooks,
+      wpRealtimeConnections,
+    ),
+  );
+
+  if (view === "all") {
+    hydratedNodes = await hydrateFullLangGraphNodes(
+      ctx,
+      projectId,
+      hydratedNodes,
     );
-
-    if (
-      nodeSections.length === 0 &&
-      nodeActions.length === 0 &&
-      nodeBindings.length === 0 &&
-      nodeHooks.length === 0 &&
-      nodeRealtime.length === 0
-    ) {
-      return node;
-    }
-
-    const sections = nodeSections
-      .slice()
-      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-      .map((sec) => ({
-        id: sec.sectionId,
-        name: sec.name,
-        order: sec.order,
-        renderMode: sec.renderMode,
-        loadStrategy: sec.loadStrategy,
-        description: sec.description,
-        uiPrompt: sec.uiPrompt,
-        title: sec.title,
-        libraries: sec.libraries,
-        stateObjects: sec.stateObjects,
-        hookRefs: sec.hookRefs,
-        separateUiAndCode: sec.separateUiAndCode,
-        actions: nodeActions
-          .filter((a) => a.sectionId === sec.sectionId)
-          .map((a) => ({ ...a.data, id: a.actionId })),
-        componentBindings: nodeBindings
-          .filter((b) => b.sectionId === sec.sectionId)
-          .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-          .map((b) => ({ ...b.data, id: b.bindingId })),
-        localHooks: nodeHooks
-          .filter((h) => h.scope === "section" && h.sectionId === sec.sectionId)
-          .map((h) => ({ ...h.data, id: h.hookId })),
-      }));
-
-    const pageEvents = nodeActions
-      .filter((a) => !a.sectionId)
-      .map((a) => ({ ...a.data, id: a.actionId }));
-    const pageHooks = nodeHooks
-      .filter((h) => h.scope === "page")
-      .map((h) => ({ ...h.data, id: h.hookId }));
-    const realtimeConnections = nodeRealtime.map((r) => ({
-      ...r.data,
-      id: r.connectionId,
-    }));
-
-    return {
-      ...node,
-      data: {
-        ...node.data,
-        ...(sections.length > 0 ? { sections } : {}),
-        ...(pageEvents.length > 0 ? { events: pageEvents } : {}),
-        ...(pageHooks.length > 0 ? { localHooks: pageHooks } : {}),
-        ...(realtimeConnections.length > 0 ? { realtimeConnections } : {}),
-      },
-    };
-  });
+  } else {
+    const slimSummaries = buildLangGraphSlimSummariesByNodeId({
+      graphs: lgGraphs,
+      steps: lgSteps,
+      agents: lgAgents,
+    });
+    hydratedNodes = hydratedNodes.map((node) => {
+      if (node.type !== "langgraph") return node;
+      const summary = slimSummaries[node.nodeId];
+      return summary ? overlaySlimLangGraphSummary(node, summary) : node;
+    });
+  }
 
   hydratedNodes.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
   edges.sort((a, b) => (a.fractionalIndex < b.fractionalIndex ? -1 : 1));
 
-  log(`[loadHydratedBackendElements] Returning: ${hydratedNodes.length} nodes, ${edges.length} edges, ${endpoints.length} endpoints, ${events.length} events, ${identityProviders.length} idps, ${testCases.length} testCases for project: ${projectId}`);
+  log(
+    `[loadHydratedBackendElements] Returning (${view}): ${hydratedNodes.length} nodes, ${edges.length} edges, ${endpoints.length} endpoints, ${events.length} events, ${identityProviders.length} idps, ${testCases.length} testCases for project: ${projectId}`,
+  );
 
   return {
     nodes: hydratedNodes,
@@ -206,7 +906,7 @@ export const getBackendElements = query({
       };
     }
 
-    return loadHydratedBackendElements(ctx, args.projectId);
+    return loadHydratedBackendElements(ctx, args.projectId, args.view ?? "all");
   },
 });
 
@@ -217,6 +917,14 @@ export const getBackendElementsByApiKey = query({
   args: {
     apiKey: v.string(),
     projectId: v.id("projects"),
+    view: v.optional(
+      v.union(
+        v.literal("graph"),
+        v.literal("schema"),
+        v.literal("sequence"),
+        v.literal("all"),
+      ),
+    ),
   },
   async handler(ctx, args) {
     const keyHash = await hashApiKey(args.apiKey);
@@ -270,7 +978,7 @@ export const getBackendElementsByApiKey = query({
       });
     }
 
-    return loadHydratedBackendElements(ctx, args.projectId);
+    return loadHydratedBackendElements(ctx, args.projectId, args.view ?? "all");
   },
 });
 
@@ -586,8 +1294,18 @@ export const getTargetedBackendElements = query({
       providerMap.set(`${prov.nodeId}:${prov.providerId}`, prov);
     }
 
-    const nodes = Array.from(nodeMap.values()).sort((a, b) =>
+    const rawNodes = Array.from(nodeMap.values()).sort((a, b) =>
       a.fractionalIndex < b.fractionalIndex ? -1 : 1,
+    );
+    const nodes = await hydrateFullLangGraphNodes(
+      ctx,
+      args.projectId,
+      rawNodes,
+      new Set(
+        rawNodes
+          .filter((n) => n.type === "langgraph")
+          .map((n) => n.nodeId),
+      ),
     );
     const edges = Array.from(edgeMap.values()).sort((a, b) =>
       a.fractionalIndex < b.fractionalIndex ? -1 : 1,

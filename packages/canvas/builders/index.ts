@@ -5,3 +5,4 @@ export * from "./serviceAndTypesBuilders";
 export * from "./databaseAndStorageBuilders";
 export * from "./messagingAndExternalBuilders";
 export * from "./langgraphBuilders";
+export * from "./langgraphBundle";

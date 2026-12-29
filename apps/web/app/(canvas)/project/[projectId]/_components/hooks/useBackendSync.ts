@@ -10,7 +10,12 @@ import {
   EventWithNode,
   IdentityProviderWithNode,
 } from "@/lib/stores/backendCanvasStore";
-import { ensureLangGraphDataReachability } from "@workspace/canvas/constants";
+import {
+  ensureLangGraphDataReachability,
+  hasLegacyEmbeddedLangGraphData,
+  splitLangGraphNodeData,
+} from "@workspace/canvas";
+import { toSyncLangGraphStudioArgs } from "@workspace/backend/canvas/langgraphSyncPayload";
 import { sanitizeForConvex } from "@/lib/utils/convexSanitizer";
 import {
   BackendCanvasView,
@@ -87,10 +92,14 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
 
   const initialElements = useQuery(api.canvas.getBackendElements, {
     projectId: projectId as Id<"projects">,
+    view,
   });
 
   const upsertNode = useMutation(api.canvas.upsertBackendNode);
   const syncWebPageSubResources = useMutation(api.canvas.syncWebPageSubResources);
+  const syncLangGraphStudioState = useMutation(
+    api.langgraph.syncLangGraphStudioState,
+  );
   const removeNode = useMutation(api.canvas.removeBackendNode);
   const upsertEdge = useMutation(api.canvas.upsertBackendEdge);
   const removeEdge = useMutation(api.canvas.removeBackendEdge);
@@ -938,6 +947,30 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
                       : {}),
                   });
                 }
+              } else if (n.type === "langgraph") {
+                const alreadyNormalized = Boolean(n.data?.studioNormalized);
+                const split = splitLangGraphNodeData(n.id, baseData);
+                const slimForConvex = sanitizeForConvex(
+                  split.slimData,
+                ) as typeof baseData;
+
+                await upsertNode({
+                  projectId: pid,
+                  nodeId: n.id,
+                  type: n.type,
+                  position: position,
+                  data: slimForConvex,
+                  fractionalIndex: n.fractionalIndex,
+                });
+
+                if (
+                  !alreadyNormalized &&
+                  hasLegacyEmbeddedLangGraphData(baseData)
+                ) {
+                  await syncLangGraphStudioState(
+                    toSyncLangGraphStudioArgs(pid, split.bundle),
+                  );
+                }
               } else {
                 await upsertNode({
                   projectId: pid,
@@ -1086,6 +1119,8 @@ export function useBackendSync(projectId: string, view: BackendCanvasView) {
     projectId,
     isPreviewMode,
     upsertNode,
+    syncWebPageSubResources,
+    syncLangGraphStudioState,
     removeNode,
     upsertEdge,
     removeEdge,

@@ -7,8 +7,7 @@ import { CanvasWorkspaceSkeleton } from "@/components/loading-skeletons";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@workspace/ui/components/button";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { useBackendSync } from "../../_components/hooks/useBackendSync";
+import { useLangGraphStudioSync } from "./_hooks/useLangGraphStudioSync";
 import { LangGraphStudioView } from "../../_components/backend-nodes/graph-nodes/langgraph/LangGraphStudioView";
 
 export default function LangGraphStudioPage({
@@ -19,11 +18,8 @@ export default function LangGraphStudioPage({
   const { projectId, nodeId } = React.use(params);
   const router = useRouter();
 
-  // Hydrate store from Convex
-  const { isLoading } = useBackendSync(projectId, "graph");
-  const node = useBackendCanvasStore((s) =>
-    s.nodes.find((n) => n.id === nodeId),
-  );
+  // Hydrate scoped LangGraph Studio state & resource catalog from Convex
+  const { node, isLoading } = useLangGraphStudioSync(projectId, nodeId);
 
   const handleClose = () => {
     router.push(`/project/${projectId}`);

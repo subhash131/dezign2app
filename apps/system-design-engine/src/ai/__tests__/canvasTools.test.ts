@@ -14,9 +14,12 @@ import {
   getWebAppZoneHandleId,
   getWebPageActionOutHandle,
   LANGGRAPH_OUT_HANDLE,
+  mergeLangGraphBundleIntoData,
   WEB_APP_AUTH_IN_HANDLE,
   WEB_PAGE_IN_HANDLE,
   AUTH_OUT_HANDLE,
+  type BackendNodeData,
+  type LangGraphBundleRecord,
 } from "@workspace/canvas";
 import { sectionComponentBindingSchema } from "@workspace/canvas/schemas";
 
@@ -27,16 +30,47 @@ const mockStore = {
   endpoints: new Map<string, Record<string, unknown>>(),
   events: new Map<string, Record<string, unknown>>(),
   identityProviders: new Map<string, Record<string, unknown>>(),
+  langgraphBundles: new Map<string, LangGraphBundleRecord>(),
 };
+
+function hydrateMockNode(node: Record<string, unknown>): Record<string, unknown> {
+  if (node.type !== "langgraph") return node;
+  const nodeId = String(node.nodeId);
+  const bundle = mockStore.langgraphBundles.get(nodeId);
+  if (!bundle) return node;
+  return {
+    ...node,
+    data: mergeLangGraphBundleIntoData(
+      (node.data as BackendNodeData) || { label: nodeId },
+      bundle,
+    ),
+  };
+}
 
 vi.mock("convex/browser", () => {
   class MockConvexHttpClient {
     setAuth(_token: string) { }
-    async query(ref: unknown) {
+    async query(ref: unknown, args?: Record<string, unknown>) {
       const name = getFunctionName(ref as Parameters<typeof getFunctionName>[0]);
       if (name === "canvas:getBackendElements") {
         return {
-          nodes: Array.from(mockStore.nodes.values()),
+          nodes: Array.from(mockStore.nodes.values()).map(hydrateMockNode),
+          edges: Array.from(mockStore.edges.values()),
+          endpoints: Array.from(mockStore.endpoints.values()),
+          events: Array.from(mockStore.events.values()),
+          identityProviders: Array.from(mockStore.identityProviders.values()),
+          testCases: [],
+        };
+      }
+      if (name === "canvas:getTargetedBackendElements") {
+        const requestedIds = new Set(
+          Array.isArray(args?.nodeIds) ? args.nodeIds.map(String) : [],
+        );
+        const nodes = Array.from(mockStore.nodes.values())
+          .filter((n) => requestedIds.size === 0 || requestedIds.has(String(n.nodeId)))
+          .map(hydrateMockNode);
+        return {
+          nodes,
           edges: Array.from(mockStore.edges.values()),
           endpoints: Array.from(mockStore.endpoints.values()),
           events: Array.from(mockStore.events.values()),
@@ -106,6 +140,55 @@ vi.mock("convex/browser", () => {
             id: args.eventId,
             nodeId: args.nodeId,
             variant: args.variant,
+          });
+          return null;
+        }
+        case "langgraph:syncLangGraphStudioState": {
+          const nodeId = String(args.nodeId);
+          const graphArg = args.graph as Record<string, unknown> | undefined;
+          const toolsArg = (args.tools as Array<Record<string, unknown>>) || [];
+          const agentsArg = (args.agents as Array<Record<string, unknown>>) || [];
+          const resourcesArg = (args.resources as Array<Record<string, unknown>>) || [];
+          const stepsArg = (args.steps as Array<Record<string, unknown>>) || [];
+          const edgesArg = (args.edges as Array<Record<string, unknown>>) || [];
+          mockStore.langgraphBundles.set(nodeId, {
+            nodeId,
+            ...(graphArg
+              ? {
+                  graph: {
+                    ...graphArg,
+                    nodeId,
+                  } as LangGraphBundleRecord["graph"],
+                }
+              : {}),
+            tools: toolsArg.map((t) => ({
+              ...t,
+              id: String(t.toolId),
+              toolId: String(t.toolId),
+              nodeId,
+            })) as LangGraphBundleRecord["tools"],
+            agents: agentsArg.map((a) => ({
+              ...a,
+              id: String(a.agentId),
+              agentId: String(a.agentId),
+              nodeId,
+            })) as LangGraphBundleRecord["agents"],
+            resources: resourcesArg.map((r) => ({
+              ...r,
+              nodeId,
+            })) as LangGraphBundleRecord["resources"],
+            steps: stepsArg.map((s) => ({
+              ...s,
+              id: String(s.stepId),
+              stepId: String(s.stepId),
+              nodeId,
+            })) as LangGraphBundleRecord["steps"],
+            edges: edgesArg.map((e) => ({
+              ...e,
+              id: String(e.edgeId),
+              edgeId: String(e.edgeId),
+              nodeId,
+            })) as LangGraphBundleRecord["edges"],
           });
           return null;
         }
@@ -184,6 +267,7 @@ describe("system-design-engine modern canvas AI tools", () => {
     mockStore.endpoints.clear();
     mockStore.events.clear();
     mockStore.identityProviders.clear();
+    mockStore.langgraphBundles.clear();
   });
 
   it("registers unique tools and scopes stage-specific toolsets", () => {
@@ -2358,12 +2442,11 @@ describe("system-design-engine modern canvas AI tools", () => {
     expect(studioRes.middlewareDefinitionCount).toBe(1);
 
     const lgNode = mockStore.nodes.get(lgNodeId)!;
-    const lgData = lgNode.data as {
-      graphSteps?: Array<{ id: string; type: string }>;
-      graphEdges?: Array<{ source: string }>;
-    };
-    expect(lgData.graphSteps?.map((s) => s.type)).toEqual(["router", "tool_node", "llm_call"]);
-    expect(lgData.graphEdges?.length).toBe(4);
+    expect((lgNode.data as { studioNormalized?: boolean }).studioNormalized).toBe(true);
+    const lgBundle = mockStore.langgraphBundles.get(lgNodeId)!;
+    expect(lgBundle.steps.map((s) => s.type)).toEqual(["router", "tool_node", "llm_call"]);
+    expect(lgBundle.edges.length).toBe(4);
+    expect(lgBundle.tools.map((t) => t.name)).toEqual(["lookupTicket"]);
 
     // Create a service with an invoke endpoint (streaming) and a history endpoint
     const svcRes = parseToolResult(

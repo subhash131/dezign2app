@@ -16,6 +16,7 @@ import * as aiUsage from "./ai/usage";
 import * as aiConnections from "./ai/connections";
 import * as projectChat from "./project_chat";
 import * as projects from "./projects";
+import * as langgraph from "./langgraph";
 
 // Helper to generate a random key
 function generateRawKey() {
@@ -195,6 +196,11 @@ const ALLOWED_MCP_QUERIES: Record<string, RegisteredHandlerFn<QueryCtx>> = {
   "project_chat:getChats": projectChat.getChats as RegisteredHandlerFn<QueryCtx>,
   "project_chat:getMessages": projectChat.getMessages as RegisteredHandlerFn<QueryCtx>,
   "projects:getProjectById": projects.getProjectById as RegisteredHandlerFn<QueryCtx>,
+  "langgraph:getLangGraphStudioState": langgraph.getLangGraphStudioState as RegisteredHandlerFn<QueryCtx>,
+  "langgraph:getLangGraphBundleByProject": langgraph.getLangGraphBundleByProject as RegisteredHandlerFn<QueryCtx>,
+  "langgraph:getLangGraphResourceCatalog": langgraph.getLangGraphResourceCatalog as RegisteredHandlerFn<QueryCtx>,
+  "langgraph:getLangGraphSteps": langgraph.getLangGraphSteps as RegisteredHandlerFn<QueryCtx>,
+  "langgraph:getLangGraphEdges": langgraph.getLangGraphEdges as RegisteredHandlerFn<QueryCtx>,
 };
 
 const ALLOWED_MCP_MUTATIONS: Record<string, RegisteredHandlerFn<MutationCtx>> = {
@@ -272,6 +278,18 @@ const ALLOWED_MCP_MUTATIONS: Record<string, RegisteredHandlerFn<MutationCtx>> = 
   "ai/messages:insertMessage": aiMessages.insertMessage as RegisteredHandlerFn<MutationCtx>,
   "ai/usage:recordUsage": aiUsage.recordUsage as RegisteredHandlerFn<MutationCtx>,
   "ai/usage:recordUsageBatch": aiUsage.recordUsageBatch as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:upsertLangGraphGraph": langgraph.upsertLangGraphGraph as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:upsertLangGraphTool": langgraph.upsertLangGraphTool as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:removeLangGraphTool": langgraph.removeLangGraphTool as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:upsertLangGraphAgent": langgraph.upsertLangGraphAgent as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:removeLangGraphAgent": langgraph.removeLangGraphAgent as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:upsertLangGraphResource": langgraph.upsertLangGraphResource as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:removeLangGraphResource": langgraph.removeLangGraphResource as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:upsertLangGraphStep": langgraph.upsertLangGraphStep as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:removeLangGraphStep": langgraph.removeLangGraphStep as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:upsertLangGraphEdge": langgraph.upsertLangGraphEdge as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:removeLangGraphEdge": langgraph.removeLangGraphEdge as RegisteredHandlerFn<MutationCtx>,
+  "langgraph:syncLangGraphStudioState": langgraph.syncLangGraphStudioState as RegisteredHandlerFn<MutationCtx>,
 };
 
 async function resolveApiKeyExecutionContext(

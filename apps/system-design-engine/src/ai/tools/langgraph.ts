@@ -9,13 +9,27 @@ import {
   getEndpointInHandle,
   LANGGRAPH_OUT_HANDLE,
   planLangGraphSchemaTables,
+  splitLangGraphNodeData,
   type EdgeLike,
   type LangGraphEdgeConfig,
   type LangGraphStepConfig,
   type NodeLike,
 } from "@workspace/canvas";
+import {
+  agentDefinitionSchema,
+  customTypeItemSchema,
+  langgraphDataSchema,
+  memoryDefinitionSchema,
+  middlewareDefinitionSchema,
+  toolDefinitionSchema,
+} from "@workspace/canvas/schemas";
 import { computeNextTierPosition } from "../layout/tierLayout";
-import { convexUpsertNode, fetchCanvasElements } from "../utils";
+import {
+  convexSyncLangGraphStudio,
+  convexUpsertNode,
+  fetchCanvasElements,
+  fetchTargetedCanvasElements,
+} from "../utils";
 import { validateNodeDataAgainstSchema } from "./nodeSchemaContext";
 import {
   applyConnectionWithEffects,
@@ -269,6 +283,34 @@ export const langGraphStepInputSchema = z
   })
   .passthrough();
 
+const langGraphScalarSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null(),
+]);
+
+export const langGraphToolInputSchema = toolDefinitionSchema.extend({
+  source: toolDefinitionSchema.shape.source.optional().default("inline"),
+});
+
+export const langGraphMiddlewareInputSchema = middlewareDefinitionSchema.extend({
+  type: z.union([middlewareDefinitionSchema.shape.type, z.string()]),
+});
+
+export const langGraphMemoryInputSchema = memoryDefinitionSchema;
+
+export const langGraphAgentDefInputSchema = agentDefinitionSchema.extend({
+  modelConfig: z
+    .object({
+      provider: z.string().optional(),
+      model: z.string().optional(),
+      temperature: z.number().optional(),
+      maxTokens: z.number().optional(),
+    })
+    .optional(),
+});
+
 export const langGraphEdgeInputSchema = z
   .object({
     id: z.string().optional(),
@@ -286,18 +328,30 @@ export const langGraphEdgeInputSchema = z
       .object({
         field: z.string().optional(),
         operator: z.string().optional(),
-        value: z.unknown().optional(),
+        value: langGraphScalarSchema.optional(),
       })
       .optional(),
     isDefault: z.boolean().optional(),
   })
   .passthrough();
 
+const langGraphStateDefaultScalarSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+]);
+
 export const langGraphStateChannelInputSchema = z.object({
   key: z.string(),
   type: z.enum(["messages", "string", "number", "boolean", "array", "object"]),
   reducer: z.string(),
-  defaultValue: z.unknown().optional(),
+  defaultValue: z
+    .union([
+      langGraphStateDefaultScalarSchema,
+      z.array(z.string()),
+      z.record(langGraphStateDefaultScalarSchema),
+    ])
+    .optional(),
 });
 
 export const langGraphInputChannelInputSchema = z.object({
@@ -353,10 +407,10 @@ export const upsertLangGraphAgentBaseSchema = z.object({
       }),
     )
     .optional(),
-  toolDefinitions: z.array(z.record(z.unknown())).optional(),
-  middlewareDefinitions: z.array(z.record(z.unknown())).optional(),
-  memoryDefinitions: z.array(z.record(z.unknown())).optional(),
-  agentDefinitions: z.array(z.record(z.unknown())).optional(),
+  toolDefinitions: z.array(langGraphToolInputSchema).optional(),
+  middlewareDefinitions: z.array(langGraphMiddlewareInputSchema).optional(),
+  memoryDefinitions: z.array(langGraphMemoryInputSchema).optional(),
+  agentDefinitions: z.array(langGraphAgentDefInputSchema).optional(),
   wireToService: z
     .object({
       serviceNodeId: z.string(),
@@ -373,6 +427,207 @@ function normalizeUpsertLangGraphAgentInput(raw: unknown): unknown {
     next.label = label;
   }
   return next;
+}
+
+function normalizeChannelDefaultValue(
+  val: unknown,
+): string | number | boolean | string[] | Record<string, string | number | boolean> | undefined {
+  if (
+    typeof val === "string" ||
+    typeof val === "number" ||
+    typeof val === "boolean"
+  ) {
+    return val;
+  }
+  if (Array.isArray(val) && val.every((item) => typeof item === "string")) {
+    return val;
+  }
+  if (isPlainObject(val)) {
+    const out: Record<string, string | number | boolean> = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function normalizeCustomTypeItem(raw: unknown) {
+  const parsed = customTypeItemSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  return {
+    ...parsed.data,
+    fields: parsed.data.fields?.map((f, idx) => ({
+      ...f,
+      id: f.id || `field_${idx}`,
+    })),
+  };
+}
+
+function normalizeCustomTypesNodeList(
+  list: z.infer<typeof langgraphDataSchema>["customTypesNodes"],
+) {
+  return list?.map((node) => ({
+    ...node,
+    types: node.types
+      ?.map((item) => normalizeCustomTypeItem(item))
+      .filter(
+        (item): item is NonNullable<ReturnType<typeof normalizeCustomTypeItem>> =>
+          item !== undefined,
+      ),
+  }));
+}
+
+function toLangGraphSplitInput(
+  parsedData: z.infer<typeof langgraphDataSchema>,
+  fallbackLabel: string,
+) {
+  const {
+    techStack: _dropTechStack,
+    techVersion: _dropTechVersion,
+    dbEngine: _dropDbEngine,
+    dbEngineVersion: _dropDbEngineVersion,
+    tools: _dropTools,
+    inputChannels,
+    stateChannels,
+    customTypesNodes,
+    typesDefinitions,
+    toolDefinitions,
+    agentDefinitions,
+    graphEdges,
+    ...rest
+  } = parsedData;
+  void _dropTechStack;
+  void _dropTechVersion;
+  void _dropDbEngine;
+  void _dropDbEngineVersion;
+  void _dropTools;
+  return {
+    ...rest,
+    label: rest.label ?? fallbackLabel,
+    ...(toolDefinitions
+      ? {
+          toolDefinitions: toolDefinitions.map((tool) => ({
+            ...tool,
+            source:
+              tool.source === "canvas_edge"
+                ? ("inline" as const)
+                : tool.source,
+            pipelineSteps: tool.pipelineSteps?.map((step) => ({
+              ...step,
+              name: step.name ?? step.label ?? step.id,
+            })),
+          })),
+        }
+      : {}),
+    ...(inputChannels
+      ? {
+          inputChannels: inputChannels.map((ch) => ({
+            ...ch,
+            type: ch.type === "json" ? ("object" as const) : ch.type,
+            defaultValue: normalizeChannelDefaultValue(ch.defaultValue),
+          })),
+        }
+      : {}),
+    ...(stateChannels
+      ? {
+          stateChannels: stateChannels.map((ch) => ({
+            ...ch,
+            defaultValue: normalizeChannelDefaultValue(ch.defaultValue),
+            customTypeSchema: ch.customTypeSchema
+              ? normalizeCustomTypeItem(ch.customTypeSchema)
+              : undefined,
+          })),
+        }
+      : {}),
+    ...(customTypesNodes
+      ? { customTypesNodes: normalizeCustomTypesNodeList(customTypesNodes) }
+      : {}),
+    ...(typesDefinitions
+      ? { typesDefinitions: normalizeCustomTypesNodeList(typesDefinitions) }
+      : {}),
+    ...(agentDefinitions
+      ? {
+          agentDefinitions: agentDefinitions.map((agent) => {
+            const rawMc = isPlainObject(agent.modelConfig)
+              ? agent.modelConfig
+              : undefined;
+            const modelConfig = rawMc
+              ? {
+                  provider:
+                    typeof rawMc.provider === "string" ? rawMc.provider : "",
+                  model: typeof rawMc.model === "string" ? rawMc.model : "",
+                  ...(typeof rawMc.temperature === "number"
+                    ? { temperature: rawMc.temperature }
+                    : {}),
+                  ...(typeof rawMc.maxTokens === "number"
+                    ? { maxTokens: rawMc.maxTokens }
+                    : {}),
+                  ...(typeof rawMc.systemPrompt === "string"
+                    ? { systemPrompt: rawMc.systemPrompt }
+                    : {}),
+                  ...(typeof rawMc.customLlmNodeId === "string"
+                    ? { customLlmNodeId: rawMc.customLlmNodeId }
+                    : {}),
+                }
+              : undefined;
+            const stateUpdates = agent.stateUpdates?.map((su) => ({
+              channelKey: su.channelKey,
+              ...(su.value !== undefined ? { value: su.value } : {}),
+              mode:
+                su.mode === "append"
+                  ? ("append" as const)
+                  : su.mode === "replace"
+                    ? ("set" as const)
+                    : su.mode !== undefined
+                      ? ("expression" as const)
+                      : undefined,
+            }));
+            return {
+              ...agent,
+              modelConfig,
+              stateUpdates,
+              responseFormat: agent.responseFormat
+                ? {
+                    ...agent.responseFormat,
+                    schemaType:
+                      agent.responseFormat.schemaType === "custom"
+                        ? ("json_schema" as const)
+                        : agent.responseFormat.schemaType,
+                  }
+                : undefined,
+            };
+          }),
+        }
+      : {}),
+    ...(graphEdges
+      ? {
+          graphEdges: graphEdges.map((edge) => ({
+            ...edge,
+            condition:
+              edge.condition &&
+              ("field" in edge.condition || "operator" in edge.condition)
+                ? {
+                    ...("field" in edge.condition &&
+                    edge.condition.field !== undefined
+                      ? { field: edge.condition.field }
+                      : {}),
+                    ...("operator" in edge.condition &&
+                    typeof edge.condition.operator === "string"
+                      ? { operator: edge.condition.operator }
+                      : {}),
+                    ...("value" in edge.condition &&
+                    edge.condition.value !== undefined
+                      ? { value: edge.condition.value }
+                      : {}),
+                  }
+                : undefined,
+          })),
+        }
+      : {}),
+  };
 }
 
 export const upsertLangGraphAgentTool = tool(
@@ -491,6 +746,19 @@ export const upsertLangGraphAgentTool = tool(
         message: schemaCheck.message,
       });
     }
+    const parsedLangGraph = langgraphDataSchema.safeParse(mergedData);
+    if (!parsedLangGraph.success) {
+      const details = parsedLangGraph.error.issues
+        .slice(0, 4)
+        .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)
+        .join("; ");
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_langgraph_schema",
+        message: details,
+      });
+    }
+
     const position =
       existing?.position ||
       computeNextTierPosition(nodes, "langgraph", {
@@ -498,7 +766,15 @@ export const upsertLangGraphAgentTool = tool(
         offsetX: -360,
       });
 
-    await convexUpsertNode(convex, projectId, nodeId, "langgraph", position, mergedData);
+    const { slimData, bundle } = splitLangGraphNodeData(
+      nodeId,
+      toLangGraphSplitInput(parsedLangGraph.data, input.label ?? "AI Agent"),
+    );
+    await convexUpsertNode(convex, projectId, nodeId, "langgraph", position, {
+      ...slimData,
+      studioNormalized: true,
+    });
+    await convexSyncLangGraphStudio(convex, projectId, bundle);
 
     let wireNote = "";
     if (input.wireToService) {
@@ -544,7 +820,9 @@ export const upsertLangGraphAgentTool = tool(
 export const upsertLangGraphStudioGraphTool = tool(
   async (input, config) => {
     const { projectId, convex } = resolveToolContext(config);
-    const snapshot = await fetchCanvasElements(convex, projectId);
+    const snapshot = await fetchTargetedCanvasElements(convex, projectId, {
+      nodeIds: [input.nodeId],
+    });
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
     const existing = nodes.find(
@@ -632,15 +910,35 @@ export const upsertLangGraphStudioGraphTool = tool(
         message: schemaCheck.message,
       });
     }
+    const parsedLangGraph = langgraphDataSchema.safeParse(mergedData);
+    if (!parsedLangGraph.success) {
+      const details = parsedLangGraph.error.issues
+        .slice(0, 4)
+        .map((iss) => `${iss.path.join(".") || "data"}: ${iss.message}`)
+        .join("; ");
+      return JSON.stringify({
+        ok: false,
+        error: "invalid_langgraph_schema",
+        message: details,
+      });
+    }
 
+    const { slimData, bundle } = splitLangGraphNodeData(
+      existing.id,
+      toLangGraphSplitInput(parsedLangGraph.data, "AI Agent Graph"),
+    );
     await convexUpsertNode(
       convex,
       projectId,
       existing.id,
       "langgraph",
       existing.position || computeNextTierPosition(nodes, "langgraph"),
-      mergedData,
+      {
+        ...slimData,
+        studioNormalized: true,
+      },
     );
+    await convexSyncLangGraphStudio(convex, projectId, bundle);
 
     return JSON.stringify({
       ok: true,
@@ -688,10 +986,10 @@ export const upsertLangGraphStudioGraphTool = tool(
           }),
         )
         .optional(),
-      toolDefinitions: z.array(z.record(z.unknown())).optional(),
-      middlewareDefinitions: z.array(z.record(z.unknown())).optional(),
-      memoryDefinitions: z.array(z.record(z.unknown())).optional(),
-      agentDefinitions: z.array(z.record(z.unknown())).optional(),
+      toolDefinitions: z.array(langGraphToolInputSchema).optional(),
+      middlewareDefinitions: z.array(langGraphMiddlewareInputSchema).optional(),
+      memoryDefinitions: z.array(langGraphMemoryInputSchema).optional(),
+      agentDefinitions: z.array(langGraphAgentDefInputSchema).optional(),
     }),
   },
 );
