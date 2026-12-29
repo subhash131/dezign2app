@@ -48,7 +48,6 @@ import {
 
 import {
   computeMiddlewareRefLabel,
-  ensureUniqueMiddlewareName,
   removeMiddlewareIdFromMiddlewareRefNodes,
 } from "../../hooks/utils/middlewareRefHelpers";
 
@@ -547,7 +546,7 @@ export function useLangGraphCanvasNode({
 
     if (!masterMw) {
       masterId = `mw_${Date.now().toString(36).slice(-4)}`;
-      masterLabel = ensureUniqueMiddlewareName("Logging & Tracing", allNodes);
+      masterLabel = "Logging & Tracing";
       masterMw = {
         id: masterId,
         type: LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
@@ -556,8 +555,8 @@ export function useLangGraphCanvasNode({
           y: agentY + 240,
         },
         data: {
-          label: masterLabel,
-          name: masterLabel,
+          label: "Logging & Tracing",
+          name: "Logging & Tracing",
           middlewareId: masterId,
           type: DEFAULT_MIDDLEWARE_TYPE,
           humanInTheLoopConfig: {

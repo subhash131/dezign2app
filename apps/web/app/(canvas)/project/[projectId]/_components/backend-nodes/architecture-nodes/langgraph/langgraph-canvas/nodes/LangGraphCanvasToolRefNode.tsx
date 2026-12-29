@@ -231,17 +231,7 @@ export const LangGraphCanvasToolRefNode = ({
     const existingTools = liveNodes.filter(
       (n): n is ToolNode => n.type === LANGGRAPH_CANVAS_NODE_TOOL,
     );
-    const existingToolNames = new Set(
-      existingTools.map((n) => (n.data?.name || "").trim().toLowerCase()),
-    );
-    let toolName = "my_tool";
-    if (existingToolNames.has(toolName)) {
-      let counter = 2;
-      while (existingToolNames.has(`my_tool_${counter}`)) {
-        counter++;
-      }
-      toolName = `my_tool_${counter}`;
-    }
+    const toolName = "my_tool";
 
     const toolId = `tool_${Date.now().toString(36).slice(-4)}_${Math.random().toString(36).slice(2, 5)}`;
     const currentRefNode = liveNodes.find((n) => n.id === id);
@@ -420,7 +410,13 @@ export const LangGraphCanvasToolRefNode = ({
         </div>
 
         {selectedMasters.length > 0 && (
-          <div className="flex flex-col gap-1 max-h-[210px] overflow-y-auto pr-0.5 nowheel">
+          <div
+            className={cn(
+              "flex flex-col gap-1",
+              selectedMasters.length > 5 &&
+                "max-h-[210px] overflow-y-auto hide-scrollbar nowheel",
+            )}
+          >
             {selectedMasters.map((master) => {
               const toolName =
                 master.data?.name || master.data?.label || master.id;

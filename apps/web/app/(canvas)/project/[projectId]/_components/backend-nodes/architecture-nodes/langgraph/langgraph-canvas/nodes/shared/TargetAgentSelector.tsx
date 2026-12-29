@@ -244,7 +244,13 @@ export const TargetAgentSelector: React.FC<TargetAgentSelectorProps> = ({
       </div>
 
       {boundAgents.length > 0 && (
-        <div className="flex flex-col gap-1 max-h-[120px] overflow-y-auto pr-0.5 nowheel">
+        <div
+          className={cn(
+            "flex flex-col gap-1",
+            boundAgents.length > 3 &&
+              "max-h-[120px] overflow-y-auto hide-scrollbar nowheel",
+          )}
+        >
           {boundAgents.map((agent) => {
             const agentLabel = getAgentDisplayName(agent);
             return (

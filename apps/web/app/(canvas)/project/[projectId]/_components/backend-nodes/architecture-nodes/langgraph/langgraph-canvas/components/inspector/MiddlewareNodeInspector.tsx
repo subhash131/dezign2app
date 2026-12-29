@@ -1,5 +1,5 @@
 import React from "react";
-import type { MiddlewareNodeData } from "@workspace/canvas";
+import type { LangGraphCanvasNode, MiddlewareNodeData } from "@workspace/canvas";
 import {
   DEFAULT_MIDDLEWARE_TYPE,
   MIDDLEWARE_TYPE_HUMAN_IN_THE_LOOP,
@@ -47,12 +47,16 @@ interface MiddlewareNodeInspectorProps {
   selectedMiddlewareData: MiddlewareNodeData;
   onDeleteMiddleware: () => void;
   onUpdateMiddleware: (changes: Partial<MiddlewareNodeData>) => void;
+  nodes?: LangGraphCanvasNode[];
+  selectedNodeId?: string | null;
 }
 
 export function MiddlewareNodeInspector({
   selectedMiddlewareData,
   onDeleteMiddleware,
   onUpdateMiddleware,
+  nodes = [],
+  selectedNodeId,
 }: MiddlewareNodeInspectorProps) {
   const currentType = selectedMiddlewareData.type || DEFAULT_MIDDLEWARE_TYPE;
 
@@ -63,6 +67,8 @@ export function MiddlewareNodeInspector({
         selectedMiddlewareData={selectedMiddlewareData}
         onDeleteMiddleware={onDeleteMiddleware}
         onUpdateMiddleware={onUpdateMiddleware}
+        nodes={nodes}
+        nodeId={selectedNodeId || selectedMiddlewareData.middlewareId}
       />
 
       {/* Type-Specific Configurations */}

@@ -5,7 +5,8 @@ import { useAgentResourceConnections } from "../useAgentResourceConnections";
 import { buildGraphData } from "../utils/serializer";
 import { buildInitialNodes, buildInitialEdges } from "../utils/initializers";
 import { buildContext } from "@/lib/compiler/langgraph/typescript/v1/context";
-import { ensureUniqueMiddlewareName } from "../utils/middlewareRefHelpers";
+import { isDuplicateMiddlewareName } from "../utils/middlewareRefHelpers";
+import { isDuplicateToolName } from "../utils/toolRefHelpers";
 import type {
   LangGraphCanvasNode,
   LangGraphCanvasEdge,
@@ -399,26 +400,35 @@ describe("Strict Middleware -> MiddlewareRef -> Agent Connection Rules & Multi-M
     expect(ctx.agentMiddlewareMap.get("agent_1")).toEqual(["mw_1", "mw_2"]);
   });
 
-  it("enforces unique middleware names across canvas nodes", () => {
+  it("detects duplicate tool and middleware names case-insensitively without auto-numbering", () => {
     const existing: LangGraphCanvasNode[] = [
       makeMiddleware("mw_1", "middleware"),
-      makeMiddleware("mw_2", "middleware_2"),
-      makeMiddleware("mw_3", "Rate_Limit"),
+      makeMiddleware("mw_2", "Rate_Limit"),
+      {
+        id: "tool_1",
+        type: "langgraph_tool",
+        position: { x: 100, y: 100 },
+        data: {
+          label: "my_tool",
+          toolId: "tool_1",
+          name: "my_tool",
+          description: "desc",
+          source: "inline",
+        },
+      },
     ];
 
-    expect(ensureUniqueMiddlewareName("middleware", existing)).toBe(
-      "middleware_3",
+    expect(isDuplicateMiddlewareName("middleware", existing)).toBe(true);
+    expect(isDuplicateMiddlewareName("MIDDLEWARE", existing)).toBe(true);
+    expect(isDuplicateMiddlewareName("rate_limit", existing)).toBe(true);
+    expect(isDuplicateMiddlewareName("audit_log", existing)).toBe(false);
+    expect(isDuplicateMiddlewareName("middleware", existing, "mw_1")).toBe(
+      false,
     );
-    expect(ensureUniqueMiddlewareName("MIDDLEWARE", existing)).toBe(
-      "MIDDLEWARE_3",
-    );
-    expect(ensureUniqueMiddlewareName("rate_limit", existing)).toBe(
-      "rate_limit_2",
-    );
-    expect(ensureUniqueMiddlewareName("audit_log", existing)).toBe("audit_log");
-    // Excluding itself allows keeping its own current name
-    expect(ensureUniqueMiddlewareName("middleware", existing, "mw_1")).toBe(
-      "middleware",
-    );
+
+    expect(isDuplicateToolName("my_tool", existing)).toBe(true);
+    expect(isDuplicateToolName("MY_TOOL", existing)).toBe(true);
+    expect(isDuplicateToolName("other_tool", existing)).toBe(false);
+    expect(isDuplicateToolName("my_tool", existing, "tool_1")).toBe(false);
   });
 });

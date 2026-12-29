@@ -455,7 +455,7 @@ describe("LangGraphCanvasMiddlewareRefNode - Multi-Middleware List", () => {
         n.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE && n.id !== "mw_1",
     );
     expect(newMw).toBeDefined();
-    expect(newMw?.data?.name).toBe("middleware_2");
+    expect(newMw?.data?.name).toBe("middleware");
 
     const updatedRef = updatedNodes?.find((n: Node) => n.id === "mw_ref_1");
     expect(updatedRef?.data?.middlewareRefs).toEqual(["mw_1", newMw?.id]);

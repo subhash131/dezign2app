@@ -37,7 +37,6 @@ import { toast } from "sonner";
 import { useStudioInspector } from "./shared/StudioNodePrimitives";
 import {
   computeMiddlewareRefLabel,
-  ensureUniqueMiddlewareName,
   isAgentMiddlewareTargetNode,
   removeMiddlewareIdFromMiddlewareRefNodes,
 } from "../hooks/utils/middlewareRefHelpers";
@@ -234,7 +233,7 @@ export const LangGraphCanvasMiddlewareRefNode = ({
     const existingMws = liveNodes.filter(
       (n): n is MiddlewareNode => n.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
     );
-    const mwName = ensureUniqueMiddlewareName("middleware", liveNodes);
+    const mwName = "middleware";
 
     const mwId = `mw_${Date.now().toString(36).slice(-4)}_${Math.random().toString(36).slice(2, 5)}`;
     const currentRefNode = liveNodes.find((n) => n.id === id);
@@ -411,7 +410,13 @@ export const LangGraphCanvasMiddlewareRefNode = ({
         </div>
 
         {selectedMasters.length > 0 && (
-          <div className="flex flex-col gap-1 max-h-[210px] overflow-y-auto pr-0.5 nowheel">
+          <div
+            className={cn(
+              "flex flex-col gap-1",
+              selectedMasters.length > 5 &&
+                "max-h-[210px] overflow-y-auto hide-scrollbar nowheel",
+            )}
+          >
             {selectedMasters.map((master) => {
               const mwName =
                 master.data?.name || master.data?.label || master.id;

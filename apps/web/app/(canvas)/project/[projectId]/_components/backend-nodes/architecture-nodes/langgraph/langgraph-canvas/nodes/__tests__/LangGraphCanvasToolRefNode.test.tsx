@@ -458,7 +458,7 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
         n.type === LANGGRAPH_CANVAS_NODE_TOOL && n.id !== "tool_1",
     );
     expect(newTool).toBeDefined();
-    expect(newTool?.data?.name).toBe("my_tool_2");
+    expect(newTool?.data?.name).toBe("my_tool");
 
     const updatedRef = updatedNodes?.find((n: Node) => n.id === "tool_ref_1");
     expect(updatedRef?.data?.toolRefs).toEqual(["tool_1", newTool?.id]);

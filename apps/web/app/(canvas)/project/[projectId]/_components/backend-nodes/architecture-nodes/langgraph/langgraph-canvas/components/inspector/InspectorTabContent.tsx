@@ -162,12 +162,16 @@ export function InspectorTabContent({
           onDeleteTool={onDeleteStep}
           onUpdateTool={onUpdateTool || (() => {})}
           stateChannels={stateChannels}
+          nodes={nodes}
+          selectedNodeId={selectedNodeId}
         />
       ) : selectedMiddlewareData ? (
         <MiddlewareNodeInspector
           selectedMiddlewareData={selectedMiddlewareData}
           onDeleteMiddleware={onDeleteStep}
           onUpdateMiddleware={onUpdateMiddleware || (() => {})}
+          nodes={nodes}
+          selectedNodeId={selectedNodeId}
         />
       ) : selectedMemoryData ? (
         <MemoryNodeInspector

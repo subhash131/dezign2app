@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  AlertCircle,
   Shield,
   Trash,
   UserCheck,
@@ -21,6 +22,7 @@ import {
   FolderGit2,
   Users,
 } from "lucide-react";
+import { cn } from "@workspace/ui/lib/utils";
 import { Label } from "@workspace/ui/components/label";
 import {
   Select,
@@ -29,25 +31,39 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import type { MiddlewareNodeData } from "../../../types";
+import type { LangGraphCanvasNode, MiddlewareNodeData } from "../../../types";
 import { DEFAULT_MIDDLEWARE_TYPE } from "../../../constants";
 import { LocalInput } from "../../../../../common";
+import { isDuplicateMiddlewareName } from "../../../hooks/utils/middlewareRefHelpers";
 
 interface GeneralMiddlewareConfigProps {
   selectedMiddlewareData: MiddlewareNodeData;
   onDeleteMiddleware: () => void;
   onUpdateMiddleware: (changes: Partial<MiddlewareNodeData>) => void;
+  nodes?: LangGraphCanvasNode[];
+  nodeId?: string;
 }
 
 export function GeneralMiddlewareConfig({
   selectedMiddlewareData,
   onDeleteMiddleware,
   onUpdateMiddleware,
+  nodes = [],
+  nodeId,
 }: GeneralMiddlewareConfigProps) {
   const currentType = selectedMiddlewareData.type || DEFAULT_MIDDLEWARE_TYPE;
+  const currentNodeId = nodeId || selectedMiddlewareData.middlewareId;
+  const persistedDuplicate = isDuplicateMiddlewareName(
+    selectedMiddlewareData.name || "",
+    nodes,
+    currentNodeId,
+  );
+  const activeError = persistedDuplicate
+    ? `A middleware named "${selectedMiddlewareData.name}" already exists. Middleware names must be unique.`
+    : null;
 
   const handleNameChange = (val: string) => {
-    onUpdateMiddleware({ name: val });
+    onUpdateMiddleware({ name: val, label: val });
   };
 
   return (
@@ -56,11 +72,23 @@ export function GeneralMiddlewareConfig({
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="p-1 rounded-md border border-border bg-secondary/30 text-foreground">
+            <div
+              className={cn(
+                "p-1 rounded-md border",
+                persistedDuplicate
+                  ? "border-destructive/40 bg-destructive/15 text-destructive"
+                  : "border-border bg-secondary/30 text-foreground",
+              )}
+            >
               <Shield className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-foreground font-mono truncate max-w-[150px]">
+              <h2
+                className={cn(
+                  "text-sm font-bold font-mono truncate max-w-[150px]",
+                  persistedDuplicate ? "text-destructive" : "text-foreground",
+                )}
+              >
                 {selectedMiddlewareData.name || "Middleware"}
               </h2>
               <p className="text-[10px] font-mono text-muted-foreground opacity-70">
@@ -99,9 +127,22 @@ export function GeneralMiddlewareConfig({
                 handleNameChange("middleware");
               }
             }}
-            className="h-7 text-xs font-mono bg-background"
+            className={cn(
+              "h-7 text-xs font-mono bg-background",
+              activeError && "border-destructive focus-visible:ring-destructive",
+            )}
             placeholder="middleware_name"
+            aria-invalid={Boolean(activeError)}
           />
+          {activeError && (
+            <p
+              className="text-[11px] text-destructive flex items-center gap-1"
+              role="alert"
+            >
+              <AlertCircle className="w-3 h-3 shrink-0" />
+              <span>{activeError}</span>
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col gap-2">
