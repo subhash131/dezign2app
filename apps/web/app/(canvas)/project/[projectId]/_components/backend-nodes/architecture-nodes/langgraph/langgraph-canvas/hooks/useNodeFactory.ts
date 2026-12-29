@@ -57,6 +57,7 @@ import {
 import { generateDefaultTransformerCode } from "@/lib/utils/transformerCodeGenerator";
 import { toVarName } from "@/lib/compiler/utils";
 import { removeToolIdFromToolRefNodes } from "./utils/toolRefHelpers";
+import { removeMiddlewareIdFromMiddlewareRefNodes } from "./utils/middlewareRefHelpers";
 
 interface UseNodeFactoryProps {
   setNodes: React.Dispatch<React.SetStateAction<LangGraphCanvasNode[]>>;
@@ -356,7 +357,12 @@ export function useNodeFactory({
                 approvalPrompt: "Requires approval before writing files...",
               },
               onDeleteMiddleware: () => {
-                setNodes((nodes) => nodes.filter((node) => node.id !== mwId));
+                setNodes((nodes) =>
+                  removeMiddlewareIdFromMiddlewareRefNodes(
+                    nodes.filter((node) => node.id !== mwId),
+                    mwId,
+                  ),
+                );
                 setEdges((edges) =>
                   edges.filter(
                     (edge) => edge.source !== mwId && edge.target !== mwId,
@@ -398,7 +404,10 @@ export function useNodeFactory({
             data: {
               label: label || `${preselectedMasterLabel} (Ref)`,
               refId,
-              middlewareRef: preselectedMasterId,
+              middlewareRefs: preselectedMasterId ? [preselectedMasterId] : [],
+              ...(preselectedMasterId
+                ? { middlewareRef: preselectedMasterId }
+                : {}),
               onDeleteMiddlewareRef: () => {
                 setNodes((nodes) => nodes.filter((node) => node.id !== refId));
                 setEdges((edges) =>

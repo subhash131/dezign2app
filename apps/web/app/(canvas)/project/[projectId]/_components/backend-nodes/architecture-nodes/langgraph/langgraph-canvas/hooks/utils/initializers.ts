@@ -73,6 +73,7 @@ import {
   DEFAULT_LANGGRAPH_NODE_POSITIONS,
   DEFAULT_LANGGRAPH_AGENT_NODE_POSITION,
   getToolRefIds,
+  getMiddlewareRefIds,
 } from "../../constants";
 
 export function buildInitialNodes(
@@ -200,6 +201,7 @@ export function buildInitialNodes(
 
   const savedCustomMiddlewareRefs = data.customMiddlewareRefNodes || [];
   savedCustomMiddlewareRefs.forEach((mRef) => {
+    const middlewareRefs = getMiddlewareRefIds(mRef);
     const customMiddlewareRefNode: LangGraphMiddlewareRefNode = {
       id: mRef.id,
       type: LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF,
@@ -207,7 +209,8 @@ export function buildInitialNodes(
       data: {
         label: mRef.label || "Middleware Ref",
         refId: mRef.id,
-        middlewareRef: mRef.middlewareRef,
+        middlewareRefs,
+        ...(middlewareRefs[0] ? { middlewareRef: middlewareRefs[0] } : {}),
       },
     };
     result.push(customMiddlewareRefNode);

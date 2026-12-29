@@ -129,7 +129,52 @@ describe("AgentMiddlewareSection", () => {
 
     const removeBtn = screen.getByTitle("Remove middleware reference");
     fireEvent.click(removeBtn);
-    expect(onRemove).toHaveBeenCalledWith("mw_ref_1");
+    expect(onRemove).toHaveBeenCalledWith("mw_ref_1", "mw_master_1");
+  });
+
+  it("expands multi-middleware MiddlewareRef nodes and removes individual entries", () => {
+    const onRemove = vi.fn();
+    const mw2: MiddlewareNode = {
+      id: "mw_master_2",
+      type: "langgraph_middleware",
+      position: { x: 0, y: 120 },
+      data: {
+        label: "PII Guard",
+        name: "PII Guard",
+        type: "pii_detection",
+        middlewareId: "mw_master_2",
+      },
+    };
+    const multiMwRef: LangGraphMiddlewareRefNode = {
+      id: "mw_ref_1",
+      type: "langgraph_middleware_ref",
+      position: { x: 100, y: 100 },
+      data: {
+        label: "Middleware Ref",
+        refId: "mw_ref_1",
+        middlewareRef: "mw_master_1",
+        middlewareRefs: ["mw_master_1", "mw_master_2"],
+      },
+    };
+
+    render(
+      <AgentMiddlewareSection
+        isEnabled={true}
+        onToggleEnabled={vi.fn()}
+        connectedMiddlewareIds={["mw_ref_1"]}
+        availableMiddlewareNodes={[multiMwRef]}
+        masterMiddlewareNodes={[mockMasterMw, mw2]}
+        onRemoveMiddlewareRef={onRemove}
+      />,
+    );
+
+    expect(screen.getByText("2 active")).toBeDefined();
+    expect(screen.getByText("Rate Limiter")).toBeDefined();
+    expect(screen.getByText("PII Guard")).toBeDefined();
+
+    const removeButtons = screen.getAllByTitle("Remove middleware reference");
+    fireEvent.click(removeButtons[1]!);
+    expect(onRemove).toHaveBeenCalledWith("mw_ref_1", "mw_master_2");
   });
 
   it("renders empty attached list message when enabled but no refs attached", () => {

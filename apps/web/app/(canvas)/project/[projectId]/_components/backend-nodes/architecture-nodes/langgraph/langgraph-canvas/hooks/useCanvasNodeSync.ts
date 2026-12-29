@@ -19,6 +19,8 @@ import {
   LANGGRAPH_CANVAS_NODE_LLM,
   LANGGRAPH_CANVAS_NODE_TOOL,
   LANGGRAPH_CANVAS_NODE_TOOL_REF,
+  LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
+  LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF,
   LANGGRAPH_CANVAS_NODE_NODE,
   LANGGRAPH_CANVAS_NODE_AGENT,
   LANGGRAPH_CANVAS_NODE_AGENT_REF,
@@ -30,6 +32,7 @@ import {
   HANDLE_MEMORY_OUT,
 } from "../constants";
 import { removeToolIdFromToolRefNodes } from "./utils/toolRefHelpers";
+import { removeMiddlewareIdFromMiddlewareRefNodes } from "./utils/middlewareRefHelpers";
 
 interface UseCanvasNodeSyncProps {
   nodes: LangGraphCanvasNode[];
@@ -251,6 +254,45 @@ export function useCanvasNodeSync({
             data: {
               ...n.data,
               onDeleteToolRef: () => {
+                setNodes((nodes) => nodes.filter((node) => node.id !== n.id));
+                setEdges((edges) =>
+                  edges.filter(
+                    (edge) => edge.source !== n.id && edge.target !== n.id,
+                  ),
+                );
+                setSelectedNodeId((curr) => (curr === n.id ? null : curr));
+              },
+            },
+          };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE) {
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              onDeleteMiddleware: () => {
+                setNodes((nodes) =>
+                  removeMiddlewareIdFromMiddlewareRefNodes(
+                    nodes.filter((node) => node.id !== n.id),
+                    n.id,
+                  ),
+                );
+                setEdges((edges) =>
+                  edges.filter(
+                    (edge) => edge.source !== n.id && edge.target !== n.id,
+                  ),
+                );
+                setSelectedNodeId((curr) => (curr === n.id ? null : curr));
+              },
+            },
+          };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF) {
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              onDeleteMiddlewareRef: () => {
                 setNodes((nodes) => nodes.filter((node) => node.id !== n.id));
                 setEdges((edges) =>
                   edges.filter(

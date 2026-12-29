@@ -76,6 +76,7 @@ import {
   DEFAULT_LANGGRAPH_AGENT_NODE_POSITION,
   createDefaultLangGraphNodeData,
   getToolRefIds,
+  getMiddlewareRefIds,
 } from "@workspace/canvas/constants";
 
 import { LLM_PROVIDER_PRESETS } from "./components/inspector/constants";
@@ -217,6 +218,7 @@ export {
   DEFAULT_LANGGRAPH_AGENT_NODE_POSITION,
   createDefaultLangGraphNodeData,
   getToolRefIds,
+  getMiddlewareRefIds,
 };
 
 // ─── Event Stream Defaults & Constants ─────────────────────────────────────────

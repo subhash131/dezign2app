@@ -11,6 +11,7 @@ import {
 import { cn } from "@workspace/ui/lib/utils";
 import {
   LANGGRAPH_CANVAS_NODE_TOOL_REF,
+  LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF,
   HANDLE_LLM_IN,
   HANDLE_LLM_OUT,
   HANDLE_TOOL_IN,
@@ -68,16 +69,20 @@ export const NodeHandles: React.FC = () => {
         position={Position.Top}
         id={HANDLE_MIDDLEWARE_IN}
         style={{ left: "83.3%" }}
-        isValidConnection={(connection: Connection) =>
-          connection.sourceHandle === HANDLE_MIDDLEWARE_OUT ||
-          Boolean(connection.source?.startsWith("mw_"))
-        }
+        isValidConnection={(connection: Connection) => {
+          if (!connection.source) return false;
+          const srcNode = getNodes().find((n) => n.id === connection.source);
+          if (srcNode) {
+            return srcNode.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF;
+          }
+          return Boolean(connection.source.startsWith("mw_ref_"));
+        }}
         className={cn(
           CANVAS_HANDLE_CLASS,
           CANVAS_HANDLE_TOP_OFFSET_CLASS,
           "!bg-purple-500 !border-2 !border-background hover:!scale-125 transition-transform",
         )}
-        title="Connect Middleware (middleware_out)"
+        title="Connect Middleware Ref Node (middleware_out)"
       />
 
       {/* Target Handle for Transformer / Transformer Ref */}

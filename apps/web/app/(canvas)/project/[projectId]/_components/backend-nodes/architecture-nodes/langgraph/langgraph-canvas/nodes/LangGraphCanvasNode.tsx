@@ -23,6 +23,7 @@ export const LangGraphCanvasNode = (props: NodeProps<CanvasNode | StepNode>) => 
     boundTools,
     boundToolCount,
     boundMiddlewares,
+    boundMiddlewareCount,
     boundStateReducers,
     llmConfig,
     middlewareConfig,
@@ -56,6 +57,7 @@ export const LangGraphCanvasNode = (props: NodeProps<CanvasNode | StepNode>) => 
           boundTools={boundTools}
           boundToolCount={boundToolCount}
           boundMiddlewares={boundMiddlewares}
+          boundMiddlewareCount={boundMiddlewareCount}
           boundStateReducers={boundStateReducers}
           llmConfig={llmConfig}
           middlewareConfig={middlewareConfig}

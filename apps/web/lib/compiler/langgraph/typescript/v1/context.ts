@@ -25,6 +25,7 @@ import {
   MIDDLEWARE_TYPE_HUMAN_IN_THE_LOOP,
   LANGGRAPH_CANVAS_NODE_OUTPUT,
   getToolRefIds,
+  getMiddlewareRefIds,
 } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 import type {
   CompileLangGraphInput,
@@ -118,6 +119,15 @@ export function buildContext(input: CompileLangGraphInput): CompileContext {
     return [srcId];
   };
 
+  const resolveMiddlewareSourceIds = (srcId: string): string[] => {
+    const srcNode = nodes.find((n) => n.id === srcId);
+    if (!srcNode) return [srcId];
+    if (srcNode.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF) {
+      return getMiddlewareRefIds(srcNode.data);
+    }
+    return [srcId];
+  };
+
   for (const edge of edges) {
     const resolvedSource = resolveSourceId(edge.source);
     if (edge.targetHandle === HANDLE_LLM_IN) {
@@ -131,7 +141,11 @@ export function buildContext(input: CompileLangGraphInput): CompileContext {
       agentToolsMap.set(edge.target, merged);
     } else if (edge.targetHandle === HANDLE_MIDDLEWARE_IN) {
       const existing = agentMiddlewareMap.get(edge.target) || [];
-      agentMiddlewareMap.set(edge.target, [...existing, resolvedSource]);
+      const merged = [...existing];
+      for (const mid of resolveMiddlewareSourceIds(edge.source)) {
+        if (!merged.includes(mid)) merged.push(mid);
+      }
+      agentMiddlewareMap.set(edge.target, merged);
     } else if (edge.targetHandle === HANDLE_MEMORY_IN) {
       const existing = agentMemoryMap.get(edge.target) || [];
       agentMemoryMap.set(edge.target, [...existing, resolvedSource]);
