@@ -89,7 +89,7 @@ function mergeStepParamsIntoInputChannels(
     }
 
     const existing = existingRequestChannels.find((c) => c.key === p.key);
-    const resolvedStateKey = targetState || existing?.stateChannelKey;
+    const resolvedStateKey = existing?.stateChannelKey || targetState;
 
     if (existing) {
       return {

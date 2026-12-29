@@ -110,6 +110,16 @@ describe("extractConfiguredStepInputs", () => {
         targetStateChannel: "messages",
         sourceAccessor: "body.prompt",
         transitionHint: "as_human_message",
+        messageRole: "human",
+      }),
+    );
+
+    const sysParam = result.suggestedParams.find((p) => p.key === "systemPrompt");
+    expect(sysParam).toEqual(
+      expect.objectContaining({
+        targetStateChannel: "messages",
+        sourceAccessor: "body.systemPrompt",
+        messageRole: "system",
       }),
     );
 

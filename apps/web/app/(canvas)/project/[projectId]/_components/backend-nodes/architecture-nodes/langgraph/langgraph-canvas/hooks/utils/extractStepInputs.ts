@@ -261,10 +261,12 @@ export function extractConfiguredStepInputs(params: {
     type: LangGraphInputChannel["type"];
     targetStateChannel?: string;
     sourceAccessor?: string;
+    callerId?: string;
     callerLabel?: string;
     description?: string;
     required?: boolean;
     transitionHint?: LangGraphInputChannel["transition"];
+    messageRole?: "human" | "system" | "ai" | "bulk";
   }) => {
     const cleanTarget = candidate.targetStateChannel?.trim();
     const accessorKey =
@@ -281,8 +283,17 @@ export function extractConfiguredStepInputs(params: {
           existingByAccessor.targetStateChannel = currentTargets.join(",");
         }
       }
+      if (candidate.callerId) {
+        const currentCallers = existingByAccessor.callerIds || [];
+        if (!currentCallers.includes(candidate.callerId)) {
+          existingByAccessor.callerIds = [...currentCallers, candidate.callerId];
+        }
+      }
       if (!existingByAccessor.transitionHint && candidate.transitionHint) {
         existingByAccessor.transitionHint = candidate.transitionHint;
+      }
+      if (!existingByAccessor.messageRole && candidate.messageRole) {
+        existingByAccessor.messageRole = candidate.messageRole;
       }
       if (!existingByAccessor.callerLabel && candidate.callerLabel) {
         existingByAccessor.callerLabel = candidate.callerLabel;
@@ -313,9 +324,15 @@ export function extractConfiguredStepInputs(params: {
       ...(candidate.sourceAccessor
         ? { sourceAccessor: candidate.sourceAccessor }
         : {}),
+      ...(candidate.callerId
+        ? { callerId: candidate.callerId, callerIds: [candidate.callerId] }
+        : {}),
       ...(candidate.callerLabel ? { callerLabel: candidate.callerLabel } : {}),
       ...(candidate.transitionHint
         ? { transitionHint: candidate.transitionHint }
+        : {}),
+      ...(candidate.messageRole
+        ? { messageRole: candidate.messageRole }
         : {}),
     };
     byAccessor.set(accessorKey, entry);
@@ -324,6 +341,7 @@ export function extractConfiguredStepInputs(params: {
 
   const extractFromSteps = (
     lgSteps: PipelineStep[],
+    callerId: string,
     callerLabel: string,
     resolveType: (name: string) => LangGraphInputChannel["type"],
   ) => {
@@ -346,10 +364,12 @@ export function extractConfiguredStepInputs(params: {
             type: "messages",
             targetStateChannel: "messages",
             sourceAccessor: parsed.accessor || "body.messages",
+            callerId,
             callerLabel,
             description: `Bulk messages array · ${callerLabel}`,
             required: true,
             transitionHint: "direct",
+            messageRole: "bulk",
           });
         } else {
           const rawUser =
@@ -364,10 +384,12 @@ export function extractConfiguredStepInputs(params: {
             type: resolveType(key),
             targetStateChannel: "messages",
             sourceAccessor: parsed.accessor || "body.message",
+            callerId,
             callerLabel,
             description: `User Message (HumanMessage) · ${callerLabel}`,
             required: true,
             transitionHint: "as_human_message",
+            messageRole: "human",
           });
         }
 
@@ -380,10 +402,12 @@ export function extractConfiguredStepInputs(params: {
             type: resolveType(key),
             targetStateChannel: "messages",
             sourceAccessor: parsed.accessor,
+            callerId,
             callerLabel,
             description: `System Prompt (SystemMessage) · ${callerLabel}`,
             required: false,
             transitionHint: "direct",
+            messageRole: "system",
           });
         }
 
@@ -396,10 +420,12 @@ export function extractConfiguredStepInputs(params: {
             type: resolveType(key),
             targetStateChannel: "messages",
             sourceAccessor: parsed.accessor,
+            callerId,
             callerLabel,
             description: `AI Message (AIMessage) · ${callerLabel}`,
             required: false,
             transitionHint: "direct",
+            messageRole: "ai",
           });
         }
       }
@@ -435,6 +461,7 @@ export function extractConfiguredStepInputs(params: {
           type: resolvedType,
           targetStateChannel: b.argName,
           sourceAccessor: built.accessor,
+          callerId,
           callerLabel,
           description: `Mapped to ${b.argName} · ${callerLabel}`,
           required: true,
@@ -469,6 +496,7 @@ export function extractConfiguredStepInputs(params: {
             type: resolvedType,
             targetStateChannel: stKey,
             sourceAccessor: parsed.accessor,
+            callerId,
             callerLabel,
             description: `Mapped to ${stKey} · ${callerLabel}`,
             required: true,
@@ -561,7 +589,7 @@ export function extractConfiguredStepInputs(params: {
     };
 
     const callerLabel = `${ep.type || "POST"} ${ep.name || ep.id}`;
-    extractFromSteps(lgSteps, callerLabel, resolveEpType);
+    extractFromSteps(lgSteps, ep.id, callerLabel, resolveEpType);
   }
 
   // ── B. Collect connected / invoking Consumed Events ──
@@ -595,7 +623,7 @@ export function extractConfiguredStepInputs(params: {
     };
 
     const callerLabel = `EVENT ${ev.name || ev.id}`;
-    extractFromSteps(lgSteps, callerLabel, resolveEvType);
+    extractFromSteps(lgSteps, ev.id, callerLabel, resolveEvType);
   }
 
   // ── C. Collect WebSocket Node Listeners invoking this LangGraph agent ──
@@ -637,7 +665,7 @@ export function extractConfiguredStepInputs(params: {
       };
 
       const callerLabel = `WS ${listener.eventName || listener.id}`;
-      extractFromSteps(lgSteps, callerLabel, resolveWsType);
+      extractFromSteps(lgSteps, listener.id, callerLabel, resolveWsType);
     }
   }
 

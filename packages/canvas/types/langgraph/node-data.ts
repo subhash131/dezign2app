@@ -361,8 +361,11 @@ export interface StartNodeSuggestedParam {
   required?: boolean;
   targetStateChannel?: string;
   sourceAccessor?: string;
+  callerId?: string;
+  callerIds?: string[];
   callerLabel?: string;
   transitionHint?: LangGraphInputChannel["transition"];
+  messageRole?: "human" | "system" | "ai" | "bulk";
 }
 
 export interface StartNodeData extends Record<string, unknown> {

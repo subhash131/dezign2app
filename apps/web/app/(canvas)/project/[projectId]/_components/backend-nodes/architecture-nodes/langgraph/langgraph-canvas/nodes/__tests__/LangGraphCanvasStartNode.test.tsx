@@ -25,13 +25,73 @@ vi.mock("@xyflow/react", () => ({
   Position: { Right: "right" },
 }));
 
+vi.mock("@workspace/ui/components/select", () => ({
+  Select: ({
+    children,
+    value,
+    onValueChange,
+  }: {
+    children?: React.ReactNode;
+    value?: string;
+    onValueChange?: (val: string) => void;
+  }) => (
+    <div
+      data-testid="mock-select"
+      data-value={value}
+      onClick={(e) => {
+        const target = e.target as HTMLElement | null;
+        const item = target?.closest("[data-select-value]");
+        const nextVal = item?.getAttribute("data-select-value");
+        if (nextVal !== null && nextVal !== undefined) {
+          onValueChange?.(nextVal);
+        }
+      }}
+    >
+      {children}
+    </div>
+  ),
+  SelectTrigger: ({
+    children,
+    className,
+  }: {
+    children?: React.ReactNode;
+    className?: string;
+  }) => (
+    <button type="button" className={className}>
+      {children}
+    </button>
+  ),
+  SelectValue: ({
+    placeholder,
+    children,
+  }: {
+    placeholder?: string;
+    children?: React.ReactNode;
+  }) => <span>{children || placeholder}</span>,
+  SelectContent: ({ children }: { children?: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+  SelectItem: ({
+    children,
+    value,
+  }: {
+    children?: React.ReactNode;
+    value: string;
+  }) => (
+    <div data-testid={`select-item-${value}`} data-select-value={value}>
+      {children}
+    </div>
+  ),
+}));
+
 describe("LangGraphCanvasStartNode", () => {
   const stateChannels: LangGraphStateChannel[] = [
     { key: "messages", type: "messages", reducer: "add_messages" },
     { key: "message", type: "string", reducer: "replace" },
   ];
 
-  it("displays unified input -> state flow rows and caller pills when connected", () => {
+  it("displays API selector, uneditable incoming fields, and state variable selectors", () => {
+    const onUpdateInputChannel = vi.fn();
     const inputChannels: LangGraphInputChannel[] = [
       {
         id: "inp-1",
@@ -43,6 +103,14 @@ describe("LangGraphCanvasStartNode", () => {
       },
       {
         id: "inp-2",
+        key: "systemPrompt",
+        type: "string",
+        source: "request",
+        stateChannelKey: "messages",
+        transition: "direct",
+      },
+      {
+        id: "inp-3",
         key: "tone",
         type: "string",
         source: "request",
@@ -53,6 +121,7 @@ describe("LangGraphCanvasStartNode", () => {
       label: "START",
       inputChannels,
       stateChannels,
+      onUpdateInputChannel,
       connectedCallers: [
         {
           id: "ep-1",
@@ -69,12 +138,27 @@ describe("LangGraphCanvasStartNode", () => {
           type: "string",
           targetStateChannel: "messages",
           sourceAccessor: "body.message",
+          callerId: "ep-1",
+          callerIds: ["ep-1"],
           callerLabel: "POST /api/chat",
+          messageRole: "human",
+        },
+        {
+          key: "systemPrompt",
+          type: "string",
+          targetStateChannel: "messages",
+          sourceAccessor: "body.systemPrompt",
+          callerId: "ep-1",
+          callerIds: ["ep-1"],
+          callerLabel: "POST /api/chat",
+          messageRole: "system",
         },
         {
           key: "tone",
           type: "string",
           sourceAccessor: "headers.x-tone",
+          callerId: "ep-1",
+          callerIds: ["ep-1"],
           callerLabel: "POST /api/chat",
         },
       ],
@@ -82,21 +166,98 @@ describe("LangGraphCanvasStartNode", () => {
 
     render(<LangGraphCanvasStartNode {...mockNode} />);
 
-    // Shows caller pill and thread_id config strip
-    expect(screen.getByText("POST")).toBeInTheDocument();
+    // API selector + thread_id row
     expect(screen.getByText("/api/chat")).toBeInTheDocument();
-    expect(screen.getByText("thread_id")).toBeInTheDocument();
     expect(screen.getByText("body.thread_id")).toBeInTheDocument();
+    expect(screen.getByText("configurable.thread_id")).toBeInTheDocument();
 
-    // Shows source origin & target state mapping
+    // Uneditable incoming fields + role hints
     expect(screen.getByText("body.message")).toBeInTheDocument();
+    expect(screen.getByText("body.systemPrompt")).toBeInTheDocument();
     expect(screen.getByText("headers.x-tone")).toBeInTheDocument();
     expect(screen.getByText("HumanMsg")).toBeInTheDocument();
+    expect(screen.getByText("SystemMsg")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 
-    // Header badge shows 1/2 state mapped, unmapped footer shows remaining "message" state channel
-    expect(screen.getByText("1/2 state")).toBeInTheDocument();
-    expect(screen.getByText("Unmapped State (uses default)")).toBeInTheDocument();
-    expect(screen.queryByText("No endpoint connected")).not.toBeInTheDocument();
+    // Selecting a state variable on the unmapped row calls onUpdateInputChannel
+    const stateOptions = screen.getAllByTestId("select-item-message");
+    fireEvent.click(stateOptions[stateOptions.length - 1]!);
+    expect(onUpdateInputChannel).toHaveBeenCalledWith(2, {
+      stateChannelKey: "message",
+    });
+  });
+
+  it("filters incoming fields by the selected API when multiple endpoints reuse the graph", () => {
+    const inputChannels: LangGraphInputChannel[] = [
+      {
+        id: "inp-chat",
+        key: "message",
+        type: "string",
+        source: "request",
+        stateChannelKey: "messages",
+      },
+      {
+        id: "inp-support",
+        key: "ticketBody",
+        type: "string",
+        source: "request",
+        stateChannelKey: "messages",
+      },
+    ];
+
+    const mockNode = createMockStartNode({
+      label: "START",
+      inputChannels,
+      stateChannels,
+      connectedCallers: [
+        {
+          id: "ep-chat",
+          kind: "endpoint",
+          method: "POST",
+          label: "/api/chat",
+          threadIdSource: "body.thread_id",
+        },
+        {
+          id: "ep-support",
+          kind: "endpoint",
+          method: "POST",
+          label: "/api/support",
+          threadIdSource: "params.ticketId",
+        },
+      ],
+      suggestedParams: [
+        {
+          key: "message",
+          type: "string",
+          targetStateChannel: "messages",
+          sourceAccessor: "body.message",
+          callerId: "ep-chat",
+          callerIds: ["ep-chat"],
+        },
+        {
+          key: "ticketBody",
+          type: "string",
+          targetStateChannel: "messages",
+          sourceAccessor: "body.ticketBody",
+          callerId: "ep-support",
+          callerIds: ["ep-support"],
+        },
+      ],
+    });
+
+    render(<LangGraphCanvasStartNode {...mockNode} />);
+
+    // Defaults to first API (ep-chat)
+    expect(screen.getByText("body.message")).toBeInTheDocument();
+    expect(screen.getByText("body.thread_id")).toBeInTheDocument();
+    expect(screen.queryByText("body.ticketBody")).not.toBeInTheDocument();
+
+    // Switch API to ep-support
+    fireEvent.click(screen.getByTestId("select-item-ep-support"));
+
+    expect(screen.getByText("body.ticketBody")).toBeInTheDocument();
+    expect(screen.getByText("params.ticketId")).toBeInTheDocument();
+    expect(screen.queryByText("body.message")).not.toBeInTheDocument();
   });
 
   it("supports comma-separated state channel mappings for multi-target input channels", () => {
@@ -120,8 +281,7 @@ describe("LangGraphCanvasStartNode", () => {
 
     expect(screen.getByText("2/2 state")).toBeInTheDocument();
     expect(screen.getByText("All 2 state channels fed on invoke")).toBeInTheDocument();
-    expect(screen.getByText("messages")).toBeInTheDocument();
-    expect(screen.getAllByText("message").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("state.messages, state.message")).toBeInTheDocument();
   });
 
   it("keeps standalone default input channels visible when no caller is connected", () => {
@@ -143,9 +303,8 @@ describe("LangGraphCanvasStartNode", () => {
 
     render(<LangGraphCanvasStartNode {...mockNode} />);
 
-    expect(screen.getByText("Standalone entry · no pipeline caller")).toBeInTheDocument();
+    expect(screen.getByText("Standalone entry · no API connected")).toBeInTheDocument();
     expect(screen.getByText("message")).toBeInTheDocument();
-    expect(screen.getByText("messages")).toBeInTheDocument();
     expect(screen.getByText("1/1 state")).toBeInTheDocument();
   });
 

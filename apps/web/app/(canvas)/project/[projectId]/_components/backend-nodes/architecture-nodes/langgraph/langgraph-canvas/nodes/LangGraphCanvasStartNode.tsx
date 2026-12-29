@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useEffect, useMemo } from "react";
+import React, { useState, useCallback, useEffect, useMemo } from "react";
 import { NodeProps, Handle, Position } from "@xyflow/react";
 import {
   Zap,
@@ -11,10 +11,9 @@ import {
   Check,
   CheckCircle2,
   RefreshCw,
-  Shuffle,
   Key,
   Layers,
-  AlertTriangle,
+  Globe,
 } from "lucide-react";
 import {
   type StartNode,
@@ -22,7 +21,6 @@ import {
   type LangGraphStateChannel,
   type StartNodeSuggestedParam,
   resolveInputTransition,
-  isLangGraphInputTransition,
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
 } from "@workspace/canvas";
@@ -88,48 +86,61 @@ const CALLER_BADGE_COLORS: Record<string, string> = {
   WS: "bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30",
 };
 
-function getTransitionMeta(
+function resolveMessageRole(
+  ch: LangGraphInputChannel,
+  suggestion?: StartNodeSuggestedParam,
+): "human" | "system" | "ai" | "bulk" | undefined {
+  if (suggestion?.messageRole) return suggestion.messageRole;
+  const desc = ch.description || "";
+  if (desc.includes("(SystemMessage)")) return "system";
+  if (desc.includes("(AIMessage)")) return "ai";
+  if (desc.includes("(HumanMessage)")) return "human";
+  if (desc.startsWith("Bulk messages array")) return "bulk";
+  return undefined;
+}
+
+function getRoleHint(
+  ch: LangGraphInputChannel,
   transition: ReturnType<typeof resolveInputTransition>,
-  transformerRef?: string,
-): { shortLabel: string; className: string } {
-  switch (transition) {
-    case "as_human_message":
-      return {
-        shortLabel: "HumanMsg",
-        className:
-          "text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/30",
-      };
-    case "append_to_list":
-      return {
-        shortLabel: "+ list",
-        className:
-          "text-orange-600 dark:text-orange-400 bg-orange-500/10 border-orange-500/30",
-      };
-    case "merge_object":
-      return {
-        shortLabel: "merge",
-        className:
-          "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
-      };
-    case "parse_json":
-      return {
-        shortLabel: "json",
-        className:
-          "text-violet-600 dark:text-violet-400 bg-violet-500/10 border-violet-500/30",
-      };
-    case "transformer":
-      return {
-        shortLabel: transformerRef ? `⚡ ${transformerRef}` : "⚡ txfm",
-        className:
-          "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/30",
-      };
-    case "direct":
-    default:
-      return {
-        shortLabel: "",
-        className: "",
-      };
+  suggestion?: StartNodeSuggestedParam,
+): { label: string; className: string } | null {
+  const msgRole = resolveMessageRole(ch, suggestion);
+  if (msgRole === "system") {
+    return {
+      label: "SystemMsg",
+      className:
+        "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/30",
+    };
   }
+  if (msgRole === "ai") {
+    return {
+      label: "AIMsg",
+      className:
+        "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
+    };
+  }
+  if (msgRole === "bulk") {
+    return {
+      label: "Messages[]",
+      className:
+        "text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/30",
+    };
+  }
+  if (transition === "as_human_message") {
+    return {
+      label: "HumanMsg",
+      className:
+        "text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/30",
+    };
+  }
+  if (transition === "transformer") {
+    return {
+      label: ch.transformerRef ? `⚡ ${ch.transformerRef}` : "⚡ txfm",
+      className:
+        "text-purple-600 dark:text-purple-400 bg-purple-500/10 border-purple-500/30",
+    };
+  }
+  return null;
 }
 
 function getStateTargetsForInput(ch: LangGraphInputChannel): string[] {
@@ -151,305 +162,132 @@ function doesInputFeedState(
   return ch.key === stateKey;
 }
 
-// ─── Unified Input → State Visual Flow Row ────────────────────────────────────
-interface InputFlowRowProps {
+// ─── Read-only Incoming Field → Select State Row ──────────────────────────────
+interface MappingRowProps {
   ch: LangGraphInputChannel;
   idx: number;
   suggestion?: StartNodeSuggestedParam;
   stateChannels: LangGraphStateChannel[];
-  availableTransformers: Array<{ id: string; name: string }>;
   onUpdate: (idx: number, changes: Partial<LangGraphInputChannel>) => void;
   onDelete: (idx: number) => void;
 }
 
-function InputFlowRow({
+function IncomingMappingRow({
   ch,
   idx,
   suggestion,
   stateChannels,
-  availableTransformers,
   onUpdate,
   onDelete,
-}: InputFlowRowProps) {
-  const [isEditing, setIsEditing] = useState(false);
-  const rowRef = useRef<HTMLDivElement>(null);
-
+}: MappingRowProps) {
+  const [isEditingCustom, setIsEditingCustom] = useState(false);
   const typeColor = TYPE_COLORS[ch.type] || TYPE_COLORS.string;
   const validStateChannels = stateChannels.filter((sc) => Boolean(sc.key?.trim()));
-  const validStateKeySet = new Set(validStateChannels.map((sc) => sc.key));
   const targetKeys = getStateTargetsForInput(ch);
   const primaryTargetKey = targetKeys[0];
   const primaryTargetChannel = stateChannels.find(
     (sc) => sc.key === primaryTargetKey,
   );
   const resolvedTransition = resolveInputTransition(ch, primaryTargetChannel);
-  const inferredTransition = resolveInputTransition(
-    { ...ch, transition: undefined },
-    primaryTargetChannel,
-  );
-  const transitionMeta = getTransitionMeta(resolvedTransition, ch.transformerRef);
+  const roleHint = getRoleHint(ch, resolvedTransition, suggestion);
+  const isCustom = ch.source === "custom";
+  const fieldLabel = suggestion?.sourceAccessor || ch.key || "unnamed";
 
-  const inferredLabel =
-    inferredTransition === "as_human_message"
-      ? "HumanMessage"
-      : inferredTransition === "append_to_list"
-        ? "Append to List"
-        : inferredTransition === "parse_json"
-          ? "Parse JSON"
-          : inferredTransition === "merge_object"
-            ? "Merge Object"
-            : "Direct";
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
-  const stop = (e: React.MouseEvent) => e.stopPropagation();
-
-  useEffect(() => {
-    if (!isEditing) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (e.target instanceof Node && rowRef.current?.contains(e.target)) {
-        return;
-      }
-      if (
-        e.target instanceof HTMLElement &&
-        e.target.closest(
-          "[role='listbox'], [data-radix-popper-content-wrapper], [data-radix-focus-guard], [data-radix-select-viewport]",
-        )
-      ) {
-        return;
-      }
-      setIsEditing(false);
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [isEditing]);
-
-  if (isEditing) {
+  if (isCustom && isEditingCustom) {
     return (
       <div
-        ref={rowRef}
-        className="flex flex-col gap-1.5 px-2.5 py-2 bg-secondary/40 border-b border-border/50 nodrag nokey nowheel nopan"
+        className="flex items-center gap-1 px-2.5 py-1.5 bg-secondary/40 border-b border-border/40 nodrag nokey nowheel nopan"
         onClick={stop}
+        onPointerDown={stop}
         onKeyDown={(e) => {
           if (e.key === "Backspace" || e.key === "Delete") {
             e.stopPropagation();
             e.nativeEvent?.stopImmediatePropagation?.();
           }
+          if (e.key === "Enter" || e.key === "Escape") {
+            setIsEditingCustom(false);
+          }
         }}
       >
-        <div className="flex items-center gap-1">
-          <LocalInput
-            className="h-6 text-[10px] font-mono bg-background flex-1 nodrag nokey nowheel nopan"
-            value={ch.key}
-            autoFocus
-            onChange={(e) => onUpdate(idx, { key: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key === "Backspace" || e.key === "Delete") {
-                e.stopPropagation();
-                e.nativeEvent?.stopImmediatePropagation?.();
-              }
-              if (e.key === "Enter" || e.key === "Escape") {
-                setIsEditing(false);
-              }
-            }}
-            placeholder="field_key"
-          />
-          <Select
-            value={ch.type}
-            onValueChange={(v) => {
-              if (isInputChannelType(v)) {
-                onUpdate(idx, { type: v });
-              }
-            }}
-          >
-            <SelectTrigger className="h-6 w-[74px] text-[9px] font-mono bg-background nodrag">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {INPUT_CHANNEL_TYPES.map((t) => (
-                <SelectItem key={t} value={t} className="text-xs font-mono">
-                  {t}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-muted-foreground hover:text-emerald-500 shrink-0 nodrag"
-            onClick={(e) => {
-              stop(e);
-              setIsEditing(false);
-            }}
-            title="Done"
-          >
-            <Check className="w-3 h-3 text-emerald-500" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-muted-foreground hover:text-destructive shrink-0 nodrag"
-            onClick={(e) => {
-              stop(e);
-              onDelete(idx);
-              setIsEditing(false);
-            }}
-            title="Delete input"
-          >
-            <Trash2 className="w-3 h-3" />
-          </Button>
-        </div>
-
-        {/* Target State Channel */}
-        <div className="flex items-center gap-1.5 pl-0.5">
-          <ArrowRight className="w-2.5 h-2.5 text-blue-500 shrink-0" />
-          <span className="text-[8.5px] text-muted-foreground shrink-0">
-            feeds state
-          </span>
-          <Select
-            value={primaryTargetKey || "__none__"}
-            onValueChange={(v) =>
-              onUpdate(idx, { stateChannelKey: v === "__none__" ? undefined : v })
-            }
-          >
-            <SelectTrigger className="h-5 flex-1 text-[9px] font-mono bg-background nodrag">
-              <SelectValue placeholder="unmapped" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none__" className="text-xs text-muted-foreground">
-                — unmapped —
+        <LocalInput
+          className="h-6 text-[10px] font-mono bg-background flex-1 nodrag nokey"
+          value={ch.key}
+          autoFocus
+          onChange={(e) => onUpdate(idx, { key: e.target.value })}
+          placeholder="custom_var"
+        />
+        <Select
+          value={ch.type}
+          onValueChange={(v) => {
+            if (isInputChannelType(v)) onUpdate(idx, { type: v });
+          }}
+        >
+          <SelectTrigger className="h-6 w-[68px] text-[9px] font-mono bg-background nodrag">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {INPUT_CHANNEL_TYPES.map((t) => (
+              <SelectItem key={t} value={t} className="text-xs font-mono">
+                {t}
               </SelectItem>
-              {validStateChannels.map((sc) => (
-                <SelectItem
-                  key={sc.key}
-                  value={sc.key}
-                  className="text-xs font-mono"
-                >
-                  {sc.key}
-                  <span className="ml-1 text-[8px] text-muted-foreground">
-                    ({sc.type})
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Transition Mode */}
-        {primaryTargetKey && (
-          <div className="flex items-center gap-1.5 pl-0.5">
-            <Shuffle className="w-2.5 h-2.5 text-purple-500 shrink-0" />
-            <span className="text-[8.5px] text-muted-foreground shrink-0">
-              transform
-            </span>
-            <Select
-              value={ch.transition || "__auto__"}
-              onValueChange={(v) =>
-                onUpdate(idx, {
-                  transition: isLangGraphInputTransition(v) ? v : undefined,
-                })
-              }
-            >
-              <SelectTrigger className="h-5 flex-1 text-[9px] font-mono bg-background nodrag">
-                <SelectValue placeholder="auto" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__auto__" className="text-xs font-mono">
-                  auto ({inferredLabel})
-                </SelectItem>
-                <SelectItem
-                  value="as_human_message"
-                  className="text-xs font-mono"
-                >
-                  HumanMessage (User Query)
-                </SelectItem>
-                <SelectItem value="append_to_list" className="text-xs font-mono">
-                  Append to List
-                </SelectItem>
-                <SelectItem value="merge_object" className="text-xs font-mono">
-                  Merge Object (Dict)
-                </SelectItem>
-                <SelectItem value="direct" className="text-xs font-mono">
-                  Direct Pass-through
-                </SelectItem>
-                <SelectItem value="parse_json" className="text-xs font-mono">
-                  Parse JSON String
-                </SelectItem>
-                <SelectItem
-                  value="transformer"
-                  className="text-xs font-mono text-purple-500 font-semibold"
-                >
-                  ⚡ Transformer Node...
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        {/* Transformer node selector */}
-        {primaryTargetKey &&
-          (ch.transition === "transformer" || ch.transformerRef) && (
-            <div className="flex items-center gap-1.5 pl-0.5">
-              <span className="text-[8.5px] text-purple-500 font-semibold shrink-0">
-                transformer
-              </span>
-              <Select
-                value={ch.transformerRef || "__none__"}
-                onValueChange={(v) =>
-                  onUpdate(idx, {
-                    transformerRef: v === "__none__" ? undefined : v,
-                    transition: "transformer",
-                  })
-                }
-              >
-                <SelectTrigger className="h-5 flex-1 text-[9px] font-mono bg-background nodrag text-purple-500">
-                  <SelectValue placeholder="select transformer" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem
-                    value="__none__"
-                    className="text-xs text-muted-foreground"
-                  >
-                    — select —
-                  </SelectItem>
-                  {availableTransformers.map((t) => (
-                    <SelectItem
-                      key={t.id}
-                      value={t.name || t.id}
-                      className="text-xs font-mono"
-                    >
-                      {t.name || t.id}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 text-emerald-500 shrink-0 nodrag"
+          onClick={(e) => {
+            stop(e);
+            setIsEditingCustom(false);
+          }}
+          title="Done"
+        >
+          <Check className="w-3 h-3" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 text-muted-foreground hover:text-destructive shrink-0 nodrag"
+          onClick={(e) => {
+            stop(e);
+            onDelete(idx);
+          }}
+          title="Delete custom input"
+        >
+          <Trash2 className="w-3 h-3" />
+        </Button>
       </div>
     );
   }
 
-  const originText = suggestion?.sourceAccessor
-    ? suggestion.sourceAccessor
-    : ch.source === "custom"
-      ? "custom"
-      : ch.description || "request";
-
   return (
     <div
-      className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-border/25 last:border-b-0 hover:bg-secondary/25 transition-colors cursor-pointer group/row nodrag"
-      onClick={(e) => {
-        stop(e);
-        setIsEditing(true);
-      }}
-      title={
-        suggestion?.callerLabel
-          ? `${originText} from ${suggestion.callerLabel} (click to edit)`
-          : "Click to edit mapping"
-      }
+      className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-border/25 last:border-b-0 hover:bg-secondary/20 transition-colors group/row nodrag"
+      onPointerDown={stop}
     >
-      {/* Left: Input Source Pill */}
-      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+      {/* Left: Uneditable Incoming Field Name */}
+      <div
+        className={cn(
+          "flex items-center gap-1.5 min-w-0 flex-1",
+          isCustom && "cursor-pointer",
+        )}
+        onClick={
+          isCustom
+            ? (e) => {
+                stop(e);
+                setIsEditingCustom(true);
+              }
+            : undefined
+        }
+        title={
+          isCustom
+            ? "Custom variable (click to rename)"
+            : `Incoming field: ${fieldLabel} (configured in Pipeline Step Editor)`
+        }
+      >
         <span
           className={cn(
             "text-[7px] font-mono font-bold px-1 py-0.5 rounded border shrink-0 uppercase leading-none",
@@ -458,92 +296,86 @@ function InputFlowRow({
         >
           {ch.type.slice(0, 3)}
         </span>
-        <div className="flex flex-col min-w-0 flex-1">
-          <div className="flex items-center gap-1 min-w-0">
-            <span className="text-[10px] font-mono font-medium text-foreground truncate">
-              {ch.key || (
-                <span className="text-muted-foreground italic">unnamed</span>
-              )}
-              {ch.required && (
-                <span className="text-rose-500 ml-0.5 text-[8px]">*</span>
-              )}
-            </span>
-          </div>
+        <span className="text-[10px] font-mono font-medium text-foreground truncate select-text">
+          {fieldLabel}
+          {ch.required && (
+            <span className="text-rose-500 ml-0.5 text-[8px]">*</span>
+          )}
+        </span>
+        {roleHint && (
           <span
             className={cn(
-              "text-[8px] font-mono truncate leading-tight",
-              ch.source === "custom"
-                ? "text-violet-600/80 dark:text-violet-400/80"
-                : "text-muted-foreground/75",
+              "text-[7px] font-mono px-1 py-0.2 rounded border shrink-0 leading-tight",
+              roleHint.className,
             )}
           >
-            {originText}
-          </span>
-        </div>
-      </div>
-
-      {/* Center: Transition + Flow Arrow */}
-      <div className="flex items-center gap-1 shrink-0">
-        {transitionMeta.shortLabel && targetKeys.length > 0 && (
-          <span
-            className={cn(
-              "text-[7px] font-mono px-1 py-0.2 rounded border font-medium leading-tight",
-              transitionMeta.className,
-            )}
-          >
-            {transitionMeta.shortLabel}
-          </span>
-        )}
-        <ArrowRight className="w-2.5 h-2.5 text-muted-foreground/70 shrink-0" />
-      </div>
-
-      {/* Right: Target State Channel Pill(s) */}
-      <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end max-w-[125px]">
-        {targetKeys.length > 0 ? (
-          targetKeys.map((tKey) => {
-            const existsInState = validStateKeySet.has(tKey);
-            return (
-              <span
-                key={tKey}
-                className={cn(
-                  "text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded border truncate max-w-[110px] flex items-center gap-0.5",
-                  existsInState
-                    ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/25"
-                    : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
-                )}
-                title={
-                  existsInState
-                    ? `Feeds state.${tKey}`
-                    : `State channel "${tKey}" is not defined in Global Graph State`
-                }
-              >
-                {!existsInState && (
-                  <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                )}
-                <span className="truncate">{tKey}</span>
-              </span>
-            );
-          })
-        ) : (
-          <span className="text-[8px] font-mono text-muted-foreground/60 italic px-1.5 py-0.5 rounded border border-dashed border-border/50">
-            unmapped
+            {roleHint.label}
           </span>
         )}
       </div>
 
-      {/* Delete on hover */}
-      <Button
-        variant="ghost"
-        size="icon"
-        className="h-4 w-4 text-muted-foreground hover:text-destructive opacity-0 group-hover/row:opacity-100 transition-opacity shrink-0 nodrag"
-        onMouseDown={(e) => {
-          stop(e);
-          onDelete(idx);
-        }}
-        title="Delete input"
+      <ArrowRight className="w-2.5 h-2.5 text-muted-foreground/70 shrink-0" />
+
+      {/* Right: Select State Variable */}
+      <div
+        className="w-[128px] shrink-0 nodrag"
+        onClick={stop}
+        onPointerDown={stop}
       >
-        <Trash2 className="w-2.5 h-2.5" />
-      </Button>
+        {targetKeys.length > 1 ? (
+          <div
+            className="h-6 px-2 rounded border border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400 text-[9px] font-mono font-semibold flex items-center truncate"
+            title={targetKeys.map((k) => `state.${k}`).join(", ")}
+          >
+            {targetKeys.map((k) => `state.${k}`).join(", ")}
+          </div>
+        ) : (
+          <Select
+            value={primaryTargetKey || "__none__"}
+            onValueChange={(v) =>
+              onUpdate(idx, {
+                stateChannelKey: v === "__none__" ? undefined : v,
+              })
+            }
+          >
+            <SelectTrigger className="h-6 text-[9.5px] font-mono bg-blue-500/10 border-blue-500/25 text-blue-600 dark:text-blue-400 font-semibold px-2 nodrag">
+              <SelectValue placeholder="select state" />
+            </SelectTrigger>
+            <SelectContent className="font-mono text-xs">
+              <SelectItem
+                value="__none__"
+                className="text-xs text-muted-foreground"
+              >
+                — unmapped —
+              </SelectItem>
+              {validStateChannels.map((sc) => (
+                <SelectItem
+                  key={sc.key}
+                  value={sc.key}
+                  className="text-xs font-mono"
+                >
+                  state.{sc.key}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+
+      {isCustom && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-4 w-4 text-muted-foreground hover:text-destructive opacity-0 group-hover/row:opacity-100 transition-opacity shrink-0 nodrag"
+          onMouseDown={(e) => {
+            stop(e);
+            onDelete(idx);
+          }}
+          title="Delete custom input"
+        >
+          <Trash2 className="w-2.5 h-2.5" />
+        </Button>
+      )}
     </div>
   );
 }
@@ -559,9 +391,27 @@ export const LangGraphCanvasStartNode = ({
   const stateChannels = data.stateChannels || [];
   const suggestedParams = data.suggestedParams;
   const connectedCallers = data.connectedCallers || [];
-  const availableTransformers = data.availableTransformers ?? [];
   const [collapsed, setCollapsed] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [selectedCallerId, setSelectedCallerId] = useState<string>(
+    () => connectedCallers[0]?.id || "__all__",
+  );
+
+  // Keep selectedCallerId valid when callers are added/removed
+  useEffect(() => {
+    if (connectedCallers.length === 0) {
+      setSelectedCallerId("__all__");
+      return;
+    }
+    if (
+      selectedCallerId !== "__all__" &&
+      !connectedCallers.some((c) => c.id === selectedCallerId)
+    ) {
+      setSelectedCallerId(connectedCallers[0]!.id);
+    } else if (selectedCallerId === "__all__" && connectedCallers.length === 1) {
+      setSelectedCallerId(connectedCallers[0]!.id);
+    }
+  }, [connectedCallers, selectedCallerId]);
 
   const onAddInputChannel = data.onAddInputChannel;
   const onAddSuggestedChannel = data.onAddSuggestedChannel;
@@ -569,11 +419,10 @@ export const LangGraphCanvasStartNode = ({
   const onDeleteInputChannel = data.onDeleteInputChannel;
   const onOpenInputsTab = data.onOpenInputsTab;
   const onOpenTestingTab = data.onOpenTestingTab;
-  const onAutoMapStateChannels = data.onAutoMapStateChannels;
   const onOpenStateTab = data.onOpenStateTab;
   const onRefreshInputs = data.onRefreshInputs;
 
-  const stop = (e: React.MouseEvent) => e.stopPropagation();
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
   const handleRefresh = useCallback(
     async (e: React.MouseEvent) => {
@@ -594,17 +443,33 @@ export const LangGraphCanvasStartNode = ({
     [stateChannels],
   );
 
-  // Only restrict request channels to suggestedParams when there is an active caller contract
-  // (connected PipelineStepEditor callers or non-empty suggestedParams). Standalone graphs keep their defaults.
   const hasCallerContract =
     connectedCallers.length > 0 ||
     (Array.isArray(suggestedParams) && suggestedParams.length > 0);
+
+  // Filter suggestedParams by the selected API endpoint
+  const activeSuggestedParams = useMemo(() => {
+    const list = suggestedParams || [];
+    if (!selectedCallerId || selectedCallerId === "__all__") {
+      return list;
+    }
+    return list.filter((s) => {
+      if (s.callerIds && s.callerIds.length > 0) {
+        return s.callerIds.includes(selectedCallerId);
+      }
+      if (s.callerId) {
+        return s.callerId === selectedCallerId;
+      }
+      return true;
+    });
+  }, [suggestedParams, selectedCallerId]);
+
   const mappedKeySet = useMemo(
     () =>
       hasCallerContract
-        ? new Set((suggestedParams || []).map((s) => s.key))
+        ? new Set(activeSuggestedParams.map((s) => s.key))
         : null,
-    [hasCallerContract, suggestedParams],
+    [hasCallerContract, activeSuggestedParams],
   );
 
   const requestVars = useMemo(
@@ -629,24 +494,31 @@ export const LangGraphCanvasStartNode = ({
 
   const suggestionByKey = useMemo(() => {
     const map = new Map<string, StartNodeSuggestedParam>();
-    for (const s of suggestedParams || []) {
+    for (const s of activeSuggestedParams) {
       if (!map.has(s.key)) map.set(s.key, s);
     }
     return map;
-  }, [suggestedParams]);
+  }, [activeSuggestedParams]);
 
   const pendingSuggestions = useMemo(
     () =>
-      (suggestedParams || []).filter(
+      activeSuggestedParams.filter(
         (s) => !allChannels.some((c) => c.key === s.key),
       ),
-    [suggestedParams, allChannels],
+    [activeSuggestedParams, allChannels],
   );
+
+  const activeCallers = useMemo(() => {
+    if (!selectedCallerId || selectedCallerId === "__all__") {
+      return connectedCallers;
+    }
+    return connectedCallers.filter((c) => c.id === selectedCallerId);
+  }, [connectedCallers, selectedCallerId]);
 
   const threadBindings = useMemo(() => {
     const seen = new Set<string>();
     const list: Array<{ source: string; callerLabel: string }> = [];
-    for (const c of connectedCallers) {
+    for (const c of activeCallers) {
       if (c.threadIdSource?.trim() && !seen.has(c.threadIdSource.trim())) {
         seen.add(c.threadIdSource.trim());
         list.push({
@@ -656,7 +528,7 @@ export const LangGraphCanvasStartNode = ({
       }
     }
     return list;
-  }, [connectedCallers]);
+  }, [activeCallers]);
 
   const unmappedStateChannels = useMemo(
     () =>
@@ -667,16 +539,6 @@ export const LangGraphCanvasStartNode = ({
   );
 
   const mappedStateCount = validStateChannels.length - unmappedStateChannels.length;
-
-  const hasAutoMappable = useMemo(() => {
-    const validKeys = new Set(validStateChannels.map((s) => s.key));
-    return visibleChannels.some(
-      (ch) =>
-        !ch.stateChannelKey &&
-        (validKeys.has(ch.key) ||
-          (ch.type === "messages" && validKeys.has("messages"))),
-    );
-  }, [visibleChannels, validStateChannels]);
 
   const globalIdx = (ch: LangGraphInputChannel) =>
     allChannels.findIndex((c) => (c.id && ch.id ? c.id === ch.id : c === ch));
@@ -715,35 +577,6 @@ export const LangGraphCanvasStartNode = ({
     [onAddSuggestedChannel, validStateChannels],
   );
 
-  const handleAutoMap = useCallback(() => {
-    if (onAutoMapStateChannels) {
-      onAutoMapStateChannels();
-      return;
-    }
-    const validKeys = new Set(validStateChannels.map((s) => s.key));
-    allChannels.forEach((ch, idx) => {
-      if (ch.stateChannelKey && validKeys.has(ch.stateChannelKey)) return;
-      const sug = suggestedParams?.find((s) => s.key === ch.key);
-      const targetState =
-        sug?.targetStateChannel ||
-        (validKeys.has(ch.key)
-          ? ch.key
-          : ch.type === "messages" && validKeys.has("messages")
-            ? "messages"
-            : undefined);
-
-      if (targetState) {
-        onUpdateInputChannel?.(idx, { stateChannelKey: targetState });
-      }
-    });
-  }, [
-    allChannels,
-    onAutoMapStateChannels,
-    onUpdateInputChannel,
-    validStateChannels,
-    suggestedParams,
-  ]);
-
   const handleAddInputForState = useCallback(
     (sc: LangGraphStateChannel) => {
       onAddSuggestedChannel?.({
@@ -760,11 +593,7 @@ export const LangGraphCanvasStartNode = ({
   );
 
   return (
-    <StudioNodeCard
-      accent="primary"
-      selected={selected}
-      className="w-[348px]"
-    >
+    <StudioNodeCard accent="primary" selected={selected} className="w-[376px]">
       <StudioNodeHeader
         accent="primary"
         icon={Zap}
@@ -786,7 +615,7 @@ export const LangGraphCanvasStartNode = ({
               )}
             >
               {connectedCallers.length > 0
-                ? `${connectedCallers.length} ${connectedCallers.length === 1 ? "caller" : "callers"}`
+                ? `${connectedCallers.length} ${connectedCallers.length === 1 ? "API" : "APIs"}`
                 : "standalone"}
             </span>
             <span
@@ -863,66 +692,64 @@ export const LangGraphCanvasStartNode = ({
 
       {!collapsed && (
         <div className="flex flex-col">
-          {/* ── 1. Pipeline Step Callers & Thread Config ── */}
+          {/* ── 1. Select API (URL) ── */}
           {connectedCallers.length > 0 ? (
-            <div className="px-2.5 py-2 bg-sky-500/5 border-b border-border/40 flex flex-col gap-1.5 nodrag">
-              <span className="text-[8.5px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-                Invoked By Pipeline Steps
+            <div
+              className="px-2.5 py-2 bg-sky-500/5 border-b border-border/40 flex items-center gap-2 nodrag"
+              onClick={stop}
+              onPointerDown={stop}
+            >
+              <span className="text-[8.5px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400 shrink-0 flex items-center gap-1">
+                <Globe className="w-2.5 h-2.5" />
+                API
               </span>
-              <div className="flex flex-wrap gap-1">
-                {connectedCallers.map((caller) => {
-                  const methodKey = (caller.method || "POST").toUpperCase();
-                  const badgeClass =
-                    CALLER_BADGE_COLORS[methodKey] || CALLER_BADGE_COLORS.POST;
-                  return (
-                    <div
-                      key={`${caller.kind}:${caller.id}`}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-background/80 border border-border/60 text-[9px] font-mono max-w-full"
-                      title={
-                        caller.sourceNodeLabel
-                          ? `${caller.sourceNodeLabel} · ${methodKey} ${caller.label}`
-                          : `${methodKey} ${caller.label}`
-                      }
-                    >
-                      <span
-                        className={cn(
-                          "text-[7.5px] font-bold px-1 rounded border leading-tight shrink-0",
-                          badgeClass,
-                        )}
+              <Select
+                value={selectedCallerId}
+                onValueChange={(val) => setSelectedCallerId(val)}
+              >
+                <SelectTrigger className="h-6 flex-1 text-[10px] font-mono bg-background/90 border-border/70 px-2 nodrag">
+                  <SelectValue placeholder="Select API endpoint..." />
+                </SelectTrigger>
+                <SelectContent className="font-mono text-xs">
+                  {connectedCallers.length > 1 && (
+                    <SelectItem value="__all__" className="text-xs font-mono">
+                      All APIs ({connectedCallers.length})
+                    </SelectItem>
+                  )}
+                  {connectedCallers.map((caller) => {
+                    const methodKey = (caller.method || "POST").toUpperCase();
+                    const badgeClass =
+                      CALLER_BADGE_COLORS[methodKey] ||
+                      CALLER_BADGE_COLORS.POST;
+                    return (
+                      <SelectItem
+                        key={caller.id}
+                        value={caller.id}
+                        className="text-xs font-mono"
                       >
-                        {methodKey}
-                      </span>
-                      <span className="truncate text-foreground font-medium">
-                        {caller.label}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {threadBindings.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                  {threadBindings.map((tb) => (
-                    <div
-                      key={tb.source}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/25 text-[8.5px] font-mono text-amber-700 dark:text-amber-300"
-                      title={`Session thread ID from ${tb.callerLabel} → configurable.thread_id`}
-                    >
-                      <Key className="w-2.5 h-2.5 shrink-0 text-amber-500" />
-                      <span className="font-semibold">thread_id</span>
-                      <span className="opacity-60">←</span>
-                      <span>{tb.source}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            className={cn(
+                              "text-[8px] font-bold px-1 rounded border leading-tight",
+                              badgeClass,
+                            )}
+                          >
+                            {methodKey}
+                          </span>
+                          <span>{caller.label}</span>
+                        </span>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
             </div>
           ) : (
             <div className="px-2.5 py-1.5 bg-secondary/20 border-b border-border/40 flex items-center justify-between gap-2 nodrag">
               <span className="text-[9px] text-muted-foreground">
                 {visibleChannels.length === 0 && pendingSuggestions.length === 0
                   ? "No endpoint connected"
-                  : "Standalone entry · no pipeline caller"}
+                  : "Standalone entry · no API connected"}
               </span>
               {onRefreshInputs &&
                 visibleChannels.length === 0 &&
@@ -946,31 +773,17 @@ export const LangGraphCanvasStartNode = ({
             </div>
           )}
 
-          {/* ── 2. Visual Input → State Flow ── */}
+          {/* ── 2. Incoming Field → State Variable ── */}
           <div className="flex flex-col">
             <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-secondary/30 border-b border-border/30">
               <Layers className="w-2.5 h-2.5 text-primary shrink-0" />
-              <span className="text-[9px] font-bold uppercase tracking-wider text-foreground/80 flex-1">
-                Input → State Flow
+              <span className="text-[8.5px] font-bold uppercase tracking-wider text-muted-foreground flex-1 flex items-center gap-1">
+                <span>Incoming Field</span>
+                <ArrowRight className="w-2.5 h-2.5 opacity-60" />
+                <span className="text-blue-600 dark:text-blue-400">
+                  State Variable
+                </span>
               </span>
-              <span className="text-[8.5px] font-mono text-muted-foreground">
-                {visibleChannels.length}
-              </span>
-              {hasAutoMappable && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-4 px-1 text-[8px] font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-500/15 gap-0.5 nodrag"
-                  onClick={(e) => {
-                    stop(e);
-                    handleAutoMap();
-                  }}
-                  title="Auto-map matching input and state variables"
-                >
-                  <Sparkles className="w-2.5 h-2.5 text-amber-500" />
-                  <span>Auto</span>
-                </Button>
-              )}
               {onAddInputChannel && (
                 <Button
                   variant="ghost"
@@ -985,40 +798,61 @@ export const LangGraphCanvasStartNode = ({
               )}
             </div>
 
-            <div className="max-h-[240px] overflow-y-auto">
-              {visibleChannels.length === 0 && pendingSuggestions.length === 0 && (
-                <div className="px-3 py-3 text-[9.5px] text-muted-foreground text-center flex flex-col items-center gap-1.5">
-                  <span>
-                    {connectedCallers.length > 0
-                      ? "Connected step has no mapped inputs yet."
-                      : "No graph inputs configured."}
+            <div className="max-h-[260px] overflow-y-auto">
+              {/* Session thread_id row */}
+              {threadBindings.map((tb) => (
+                <div
+                  key={tb.source}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-amber-500/20 bg-amber-500/5 text-[9.5px] font-mono nodrag"
+                  title={`Session memory key from ${tb.callerLabel}: ${tb.source} → configurable.thread_id`}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <Key className="w-2.5 h-2.5 shrink-0 text-amber-500" />
+                    <span className="truncate text-foreground font-medium">
+                      {tb.source}
+                    </span>
+                  </div>
+                  <ArrowRight className="w-2.5 h-2.5 text-muted-foreground/70 shrink-0" />
+                  <span className="w-[128px] text-[9px] font-semibold px-2 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 truncate shrink-0">
+                    configurable.thread_id
                   </span>
-                  {onAddInputChannel && (
-                    <button
-                      type="button"
-                      onClick={handleAddCustom}
-                      className="inline-flex items-center gap-1 text-[9px] font-medium text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
-                    >
-                      <Plus className="w-2.5 h-2.5" /> Add custom input
-                    </button>
-                  )}
                 </div>
-              )}
+              ))}
+
+              {visibleChannels.length === 0 &&
+                pendingSuggestions.length === 0 &&
+                threadBindings.length === 0 && (
+                  <div className="px-3 py-3 text-[9.5px] text-muted-foreground text-center flex flex-col items-center gap-1.5">
+                    <span>
+                      {connectedCallers.length > 0
+                        ? "No incoming fields mapped for this API yet."
+                        : "No graph inputs configured."}
+                    </span>
+                    {onAddInputChannel && (
+                      <button
+                        type="button"
+                        onClick={handleAddCustom}
+                        className="inline-flex items-center gap-1 text-[9px] font-medium text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+                      >
+                        <Plus className="w-2.5 h-2.5" /> Add custom input
+                      </button>
+                    )}
+                  </div>
+                )}
 
               {visibleChannels.map((ch) => (
-                <InputFlowRow
+                <IncomingMappingRow
                   key={ch.id || `in_${globalIdx(ch)}`}
                   ch={ch}
                   idx={globalIdx(ch)}
                   suggestion={suggestionByKey.get(ch.key)}
                   stateChannels={stateChannels}
-                  availableTransformers={availableTransformers}
                   onUpdate={onUpdateInputChannel ?? (() => {})}
                   onDelete={onDeleteInputChannel ?? (() => {})}
                 />
               ))}
 
-              {/* Pending suggestions from PipelineStepEditor not yet imported */}
+              {/* Pending suggestions */}
               {pendingSuggestions.map((s, i) => {
                 const typeColor = TYPE_COLORS[s.type] || TYPE_COLORS.string;
                 return (
@@ -1037,24 +871,17 @@ export const LangGraphCanvasStartNode = ({
                     >
                       {s.type.slice(0, 3)}
                     </span>
-                    <div className="flex flex-col min-w-0 flex-1">
-                      <span className="text-[10px] font-mono text-foreground/85 truncate">
-                        {s.key}
-                        {s.required && (
-                          <span className="text-rose-500 ml-0.5">*</span>
-                        )}
-                      </span>
-                      {s.sourceAccessor && (
-                        <span className="text-[8px] font-mono text-muted-foreground truncate">
-                          {s.sourceAccessor}
-                        </span>
+                    <span className="flex-1 text-[10px] font-mono text-foreground/85 truncate">
+                      {s.sourceAccessor || s.key}
+                      {s.required && (
+                        <span className="text-rose-500 ml-0.5">*</span>
                       )}
-                    </div>
+                    </span>
                     {s.targetStateChannel && (
                       <>
                         <ArrowRight className="w-2.5 h-2.5 text-muted-foreground/60 shrink-0" />
-                        <span className="text-[8.5px] font-mono px-1.5 py-0.5 rounded border border-dashed border-blue-500/35 text-blue-600/80 dark:text-blue-400/80 truncate max-w-[90px]">
-                          {s.targetStateChannel}
+                        <span className="text-[8.5px] font-mono px-1.5 py-0.5 rounded border border-dashed border-blue-500/35 text-blue-600/80 dark:text-blue-400/80 truncate max-w-[100px]">
+                          state.{s.targetStateChannel}
                         </span>
                       </>
                     )}
@@ -1065,7 +892,7 @@ export const LangGraphCanvasStartNode = ({
             </div>
           </div>
 
-          {/* ── 3. Unmapped State Channels (Compact Footer, Zero Duplication) ── */}
+          {/* ── 3. Unmapped State Footer ── */}
           {validStateChannels.length === 0 ? (
             <div
               className="px-3 py-2 border-t border-border/40 text-[9px] text-muted-foreground italic text-center cursor-pointer hover:bg-secondary/20 rounded-b-[10px]"
@@ -1078,7 +905,7 @@ export const LangGraphCanvasStartNode = ({
             <div className="px-2.5 py-2 border-t border-border/40 bg-secondary/20 rounded-b-[10px] flex flex-col gap-1.5 nodrag">
               <div className="flex items-center justify-between">
                 <span className="text-[8.5px] font-semibold text-muted-foreground uppercase tracking-wider">
-                  Unmapped State (uses default)
+                  Unmapped state (uses default)
                 </span>
                 <span className="text-[8px] font-mono text-muted-foreground">
                   {unmappedStateChannels.length}
@@ -1097,10 +924,7 @@ export const LangGraphCanvasStartNode = ({
                     title={`Create & map an input variable for "${sc.key}" (${sc.type})`}
                   >
                     <Plus className="w-2.5 h-2.5 text-primary shrink-0" />
-                    <span>{sc.key}</span>
-                    <span className="text-[7.5px] opacity-60">
-                      ({sc.type.slice(0, 3)})
-                    </span>
+                    <span>state.{sc.key}</span>
                   </button>
                 ))}
               </div>
