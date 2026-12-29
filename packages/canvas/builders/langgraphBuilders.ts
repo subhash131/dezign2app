@@ -1,6 +1,13 @@
 import { getDefaultNodeEnvVars } from "../constants/envVars";
 import {
+  DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
   ensureLangGraphDataReachability,
+  HANDLE_LLM_IN,
+  HANDLE_LLM_OUT,
+  HANDLE_MIDDLEWARE_IN,
+  HANDLE_MIDDLEWARE_OUT,
+  HANDLE_TOOL_IN,
+  HANDLE_TOOL_OUT,
   LANGGRAPH_POSTGRES_TABLE_DEFINITIONS,
   LANGGRAPH_REDIS_SCHEMA_DEFINITIONS,
 } from "../constants/langgraph";
@@ -25,12 +32,7 @@ export interface BuildLangGraphDataInput {
   checkpointerNodeId?: string;
   checkpointerEnvVar?: string;
   memoryEnabled?: boolean;
-  stateChannels?: Array<{
-    key: string;
-    type: "messages" | "string" | "number" | "boolean" | "array" | "object";
-    reducer: string;
-    defaultValue?: LangGraphStateChannel["defaultValue"];
-  }>;
+  stateChannels?: Array<LangGraphStateChannel>;
   inputChannels?: Array<{
     key: string;
     type?: "string" | "messages" | "json" | "number" | "boolean" | "object" | "array";
@@ -71,6 +73,26 @@ export interface BuildLangGraphDataInput {
     position?: { x: number; y: number };
   }>;
   toolDefinitions?: Array<Record<string, unknown>>;
+  customLlmRefNodes?: Array<{
+    id: string;
+    label?: string;
+    llmRef?: string;
+    position?: { x: number; y: number };
+  }>;
+  customToolRefNodes?: Array<{
+    id: string;
+    label?: string;
+    toolRef?: string;
+    toolRefs?: string[];
+    position?: { x: number; y: number };
+  }>;
+  customMiddlewareRefNodes?: Array<{
+    id: string;
+    label?: string;
+    middlewareRef?: string;
+    middlewareRefs?: string[];
+    position?: { x: number; y: number };
+  }>;
   middlewareDefinitions?: Array<Record<string, unknown>>;
   memoryDefinitions?: Array<Record<string, unknown>>;
   agentDefinitions?: Array<Record<string, unknown>>;
@@ -86,9 +108,20 @@ export function buildLangGraphData(input: BuildLangGraphDataInput) {
 
   const stateChannels =
     input.stateChannels && input.stateChannels.length > 0
-      ? input.stateChannels
+      ? input.stateChannels.map((ch) =>
+          (ch.key === "messages" || ch.type === "messages") &&
+          (!ch.packageImports || ch.packageImports.length === 0)
+            ? { ...ch, packageImports: DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS }
+            : ch,
+        )
       : [
-          { key: "messages", type: "messages" as const, reducer: "add_messages", defaultValue: [] },
+          {
+            key: "messages",
+            type: "messages" as const,
+            reducer: "add_messages",
+            defaultValue: [],
+            packageImports: DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+          },
           { key: "summary", type: "string" as const, reducer: "replace", defaultValue: "" },
           { key: "intent", type: "string" as const, reducer: "replace", defaultValue: "" },
         ];
@@ -258,6 +291,302 @@ export function buildLangGraphData(input: BuildLangGraphDataInput) {
     id: (a.id as string | undefined) || generateCanvasId("lgagent"),
   }));
 
+  // Strict Tool -> ToolRef -> Agent/Step bridge:
+  // Any direct master tool IDs referenced on an agent or step are bridged through a ToolRef node.
+  const resolvedToolRefs: Array<{
+    id: string;
+    label?: string;
+    toolRef?: string;
+    toolRefs?: string[];
+    position?: { x: number; y: number };
+  }> = [...(input.customToolRefNodes || [])];
+  const masterToolIdSet = new Set(resolvedTools.map((t) => t.id));
+  const existingToolRefIdSet = new Set(resolvedToolRefs.map((r) => r.id));
+
+  const ensureToolRefBridge = (
+    ownerId: string,
+    rawTools: unknown,
+    ownerPos?: { x?: number; y?: number },
+  ): string[] | undefined => {
+    if (!Array.isArray(rawTools)) return undefined;
+    const toolIds = rawTools.filter((id): id is string => typeof id === "string" && id.length > 0);
+    const directMasterIds = toolIds.filter((id) => masterToolIdSet.has(id));
+    if (directMasterIds.length === 0) return toolIds;
+
+    const existingRefIds = toolIds.filter((id) => existingToolRefIdSet.has(id));
+    const bridgeId = existingRefIds[0] || `tool_ref_${ownerId}`;
+    let bridge = resolvedToolRefs.find((r) => r.id === bridgeId);
+    if (!bridge) {
+      bridge = {
+        id: bridgeId,
+        label: "Tool Ref",
+        toolRefs: [...directMasterIds],
+        toolRef: directMasterIds[0],
+        position: {
+          x: typeof ownerPos?.x === "number" ? ownerPos.x - 240 : 820,
+          y: typeof ownerPos?.y === "number" ? ownerPos.y + 180 : 350,
+        },
+      };
+      resolvedToolRefs.push(bridge);
+      existingToolRefIdSet.add(bridgeId);
+    } else {
+      const mergedRefs = Array.from(
+        new Set([...(bridge.toolRefs || (bridge.toolRef ? [bridge.toolRef] : [])), ...directMasterIds]),
+      );
+      bridge.toolRefs = mergedRefs;
+      bridge.toolRef = mergedRefs[0];
+    }
+
+    // Add ToolNode -> ToolRefNode edges
+    for (const toolId of directMasterIds) {
+      const hasToolToRef = resolvedEdges.some(
+        (e) => e.source === toolId && e.targets.some((t) => t.id === bridgeId),
+      );
+      if (!hasToolToRef) {
+        resolvedEdges.push({
+          id: `edge_${toolId}_${bridgeId}`,
+          source: toolId,
+          sourceHandle: HANDLE_TOOL_OUT,
+          targetHandle: HANDLE_TOOL_IN,
+          targets: [{ id: bridgeId, kind: "step" as const, targetHandle: HANDLE_TOOL_IN }],
+        });
+      }
+    }
+
+    // Add ToolRefNode -> Agent/Step edge
+    const hasRefToOwner = resolvedEdges.some(
+      (e) => e.source === bridgeId && e.targets.some((t) => t.id === ownerId),
+    );
+    if (!hasRefToOwner) {
+      resolvedEdges.push({
+        id: `edge_${bridgeId}_${ownerId}`,
+        source: bridgeId,
+        sourceHandle: HANDLE_TOOL_OUT,
+        targetHandle: HANDLE_TOOL_IN,
+        targets: [{ id: ownerId, kind: "step" as const, targetHandle: HANDLE_TOOL_IN }],
+      });
+    }
+
+    // Remove any direct ToolNode -> Agent/Step edges that violate the strict rule
+    for (let i = resolvedEdges.length - 1; i >= 0; i--) {
+      const edge = resolvedEdges[i]!;
+      if (
+        directMasterIds.includes(edge.source) &&
+        edge.targets.some((t) => t.id === ownerId)
+      ) {
+        resolvedEdges.splice(i, 1);
+      }
+    }
+
+    return Array.from(new Set([...existingRefIds, bridgeId]));
+  };
+
+  for (const ag of resolvedAgents) {
+    const agRecord = ag as Record<string, unknown>;
+    const bridged = ensureToolRefBridge(
+      ag.id,
+      agRecord.tools,
+      agRecord.position as { x?: number; y?: number } | undefined,
+    );
+    if (bridged) {
+      agRecord.tools = bridged;
+    }
+  }
+
+  for (const st of resolvedSteps) {
+    const stRecord = st as Record<string, unknown>;
+    const bridged = ensureToolRefBridge(
+      st.id,
+      stRecord.tools,
+      stRecord.position as { x?: number; y?: number } | undefined,
+    );
+    if (bridged) {
+      stRecord.tools = bridged;
+    }
+  }
+
+  // Strict LLM -> LLMRef -> Agent/Step bridge
+  const resolvedLlmRefs: Array<{
+    id: string;
+    label?: string;
+    llmRef?: string;
+    position?: { x: number; y: number };
+  }> = [...(input.customLlmRefNodes || [])];
+  const masterLlmIdSet = new Set(customLlmNodes.map((l) => l.id));
+  const existingLlmRefIdSet = new Set(resolvedLlmRefs.map((r) => r.id));
+
+  const ensureLlmRefBridge = (
+    ownerId: string,
+    rawLlmId: unknown,
+    ownerPos?: { x?: number; y?: number },
+  ): string | undefined => {
+    if (typeof rawLlmId !== "string" || !rawLlmId) return undefined;
+    if (!masterLlmIdSet.has(rawLlmId)) return rawLlmId;
+
+    const existingForOwner = resolvedLlmRefs.find(
+      (r) => r.id === `llm_ref_${ownerId}` || (r.llmRef === rawLlmId && existingLlmRefIdSet.has(r.id)),
+    );
+    const bridgeId = existingForOwner?.id || `llm_ref_${ownerId}`;
+    if (!existingForOwner) {
+      resolvedLlmRefs.push({
+        id: bridgeId,
+        label: "LLM Ref",
+        llmRef: rawLlmId,
+        position: {
+          x: typeof ownerPos?.x === "number" ? ownerPos.x - 240 : 820,
+          y: typeof ownerPos?.y === "number" ? ownerPos.y - 40 : 120,
+        },
+      });
+      existingLlmRefIdSet.add(bridgeId);
+    }
+
+    if (!resolvedEdges.some((e) => e.source === rawLlmId && e.targets.some((t) => t.id === bridgeId))) {
+      resolvedEdges.push({
+        id: `edge_${rawLlmId}_${bridgeId}`,
+        source: rawLlmId,
+        sourceHandle: HANDLE_LLM_OUT,
+        targetHandle: HANDLE_LLM_IN,
+        targets: [{ id: bridgeId, kind: "step" as const, targetHandle: HANDLE_LLM_IN }],
+      });
+    }
+    if (!resolvedEdges.some((e) => e.source === bridgeId && e.targets.some((t) => t.id === ownerId))) {
+      resolvedEdges.push({
+        id: `edge_${bridgeId}_${ownerId}`,
+        source: bridgeId,
+        sourceHandle: HANDLE_LLM_OUT,
+        targetHandle: HANDLE_LLM_IN,
+        targets: [{ id: ownerId, kind: "step" as const, targetHandle: HANDLE_LLM_IN }],
+      });
+    }
+
+    for (let i = resolvedEdges.length - 1; i >= 0; i--) {
+      const edge = resolvedEdges[i]!;
+      if (edge.source === rawLlmId && edge.targets.some((t) => t.id === ownerId)) {
+        resolvedEdges.splice(i, 1);
+      }
+    }
+
+    return bridgeId;
+  };
+
+  for (const ag of resolvedAgents) {
+    const agRecord = ag as Record<string, unknown>;
+    const bridgedLlm = ensureLlmRefBridge(
+      ag.id,
+      agRecord.llmNodeId,
+      agRecord.position as { x?: number; y?: number } | undefined,
+    );
+    if (bridgedLlm) {
+      agRecord.llmNodeId = bridgedLlm;
+    }
+  }
+
+  for (const st of resolvedSteps) {
+    const mc = st.modelConfig as Record<string, unknown> | undefined;
+    if (mc?.customLlmNodeId) {
+      const bridgedLlm = ensureLlmRefBridge(
+        st.id,
+        mc.customLlmNodeId,
+        st.position,
+      );
+      if (bridgedLlm) {
+        mc.customLlmNodeId = bridgedLlm;
+      }
+    }
+  }
+
+  // Strict Middleware -> MiddlewareRef -> Agent/Step bridge
+  const resolvedMiddlewareRefs: Array<{
+    id: string;
+    label?: string;
+    middlewareRef?: string;
+    middlewareRefs?: string[];
+    position?: { x: number; y: number };
+  }> = [...(input.customMiddlewareRefNodes || [])];
+  const masterMwIdSet = new Set(resolvedMiddleware.map((m) => m.id));
+  const existingMwRefIdSet = new Set(resolvedMiddlewareRefs.map((r) => r.id));
+
+  const ensureMiddlewareRefBridge = (
+    ownerId: string,
+    rawMws: unknown,
+    ownerPos?: { x?: number; y?: number },
+  ): string[] | undefined => {
+    if (!Array.isArray(rawMws)) return undefined;
+    const mwIds = rawMws.filter((id): id is string => typeof id === "string" && id.length > 0);
+    const directMasterIds = mwIds.filter((id) => masterMwIdSet.has(id));
+    if (directMasterIds.length === 0) return mwIds;
+
+    const existingRefIds = mwIds.filter((id) => existingMwRefIdSet.has(id));
+    const bridgeId = existingRefIds[0] || `mw_ref_${ownerId}`;
+    let bridge = resolvedMiddlewareRefs.find((r) => r.id === bridgeId);
+    if (!bridge) {
+      bridge = {
+        id: bridgeId,
+        label: "Middleware Ref",
+        middlewareRefs: [...directMasterIds],
+        middlewareRef: directMasterIds[0],
+        position: {
+          x: typeof ownerPos?.x === "number" ? ownerPos.x - 240 : 820,
+          y: typeof ownerPos?.y === "number" ? ownerPos.y + 80 : 240,
+        },
+      };
+      resolvedMiddlewareRefs.push(bridge);
+      existingMwRefIdSet.add(bridgeId);
+    } else {
+      const mergedRefs = Array.from(
+        new Set([
+          ...(bridge.middlewareRefs || (bridge.middlewareRef ? [bridge.middlewareRef] : [])),
+          ...directMasterIds,
+        ]),
+      );
+      bridge.middlewareRefs = mergedRefs;
+      bridge.middlewareRef = mergedRefs[0];
+    }
+
+    for (const mwId of directMasterIds) {
+      if (!resolvedEdges.some((e) => e.source === mwId && e.targets.some((t) => t.id === bridgeId))) {
+        resolvedEdges.push({
+          id: `edge_${mwId}_${bridgeId}`,
+          source: mwId,
+          sourceHandle: HANDLE_MIDDLEWARE_OUT,
+          targetHandle: HANDLE_MIDDLEWARE_IN,
+          targets: [{ id: bridgeId, kind: "step" as const, targetHandle: HANDLE_MIDDLEWARE_IN }],
+        });
+      }
+    }
+
+    if (!resolvedEdges.some((e) => e.source === bridgeId && e.targets.some((t) => t.id === ownerId))) {
+      resolvedEdges.push({
+        id: `edge_${bridgeId}_${ownerId}`,
+        source: bridgeId,
+        sourceHandle: HANDLE_MIDDLEWARE_OUT,
+        targetHandle: HANDLE_MIDDLEWARE_IN,
+        targets: [{ id: ownerId, kind: "step" as const, targetHandle: HANDLE_MIDDLEWARE_IN }],
+      });
+    }
+
+    for (let i = resolvedEdges.length - 1; i >= 0; i--) {
+      const edge = resolvedEdges[i]!;
+      if (directMasterIds.includes(edge.source) && edge.targets.some((t) => t.id === ownerId)) {
+        resolvedEdges.splice(i, 1);
+      }
+    }
+
+    return Array.from(new Set([...existingRefIds, bridgeId]));
+  };
+
+  for (const ag of resolvedAgents) {
+    const agRecord = ag as Record<string, unknown>;
+    const bridgedMw = ensureMiddlewareRefBridge(
+      ag.id,
+      agRecord.middleware,
+      agRecord.position as { x?: number; y?: number } | undefined,
+    );
+    if (bridgedMw) {
+      agRecord.middleware = bridgedMw;
+    }
+  }
+
   return ensureLangGraphDataReachability({
     label: input.label || "AI Agent Graph",
     ...(input.description ? { description: input.description } : {}),
@@ -290,6 +619,9 @@ export function buildLangGraphData(input: BuildLangGraphDataInput) {
     graphEdges: resolvedEdges,
     ...(resolvedCustomReducers.length > 0 ? { customReducers: resolvedCustomReducers } : {}),
     ...(resolvedTools.length > 0 ? { toolDefinitions: resolvedTools } : {}),
+    ...(resolvedLlmRefs.length > 0 ? { customLlmRefNodes: resolvedLlmRefs } : {}),
+    ...(resolvedToolRefs.length > 0 ? { customToolRefNodes: resolvedToolRefs } : {}),
+    ...(resolvedMiddlewareRefs.length > 0 ? { customMiddlewareRefNodes: resolvedMiddlewareRefs } : {}),
     ...(resolvedMiddleware.length > 0 ? { middlewareDefinitions: resolvedMiddleware } : {}),
     ...(resolvedMemory.length > 0 ? { memoryDefinitions: resolvedMemory } : {}),
     ...(resolvedAgents.length > 0 ? { agentDefinitions: resolvedAgents } : {}),

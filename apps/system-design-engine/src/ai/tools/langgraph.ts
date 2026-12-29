@@ -12,6 +12,7 @@ import {
   splitLangGraphNodeData,
   type EdgeLike,
   type LangGraphEdgeConfig,
+  type LangGraphStateChannel,
   type LangGraphStepConfig,
   type NodeLike,
 } from "@workspace/canvas";
@@ -22,6 +23,7 @@ import {
   memoryDefinitionSchema,
   middlewareDefinitionSchema,
   toolDefinitionSchema,
+  transformerPackageImportSchema,
 } from "@workspace/canvas/schemas";
 import { computeNextTierPosition } from "../layout/tierLayout";
 import {
@@ -345,6 +347,7 @@ export const langGraphStateChannelInputSchema = z.object({
   key: z.string(),
   type: z.enum(["messages", "string", "number", "boolean", "array", "object"]),
   reducer: z.string(),
+  description: z.string().optional(),
   defaultValue: z
     .union([
       langGraphStateDefaultScalarSchema,
@@ -352,7 +355,34 @@ export const langGraphStateChannelInputSchema = z.object({
       z.record(langGraphStateDefaultScalarSchema),
     ])
     .optional(),
+  customReducerCode: z.string().optional(),
+  packageImports: z.array(transformerPackageImportSchema).optional(),
+  customTypeId: z.string().optional(),
+  customTypeName: z.string().optional(),
 });
+
+function mergeStateChannelsWithExisting(
+  incoming: Array<z.infer<typeof langGraphStateChannelInputSchema>> | undefined,
+  existing: LangGraphStateChannel[] | undefined,
+): LangGraphStateChannel[] | undefined {
+  if (!incoming) return existing;
+  const existingByKey = new Map(
+    (existing || []).map((ch) => [ch.key, ch]),
+  );
+  return incoming.map((ch) => {
+    const prev = existingByKey.get(ch.key);
+    if (!prev) return ch;
+    return {
+      ...prev,
+      ...ch,
+      description: ch.description ?? prev.description,
+      customReducerCode: ch.customReducerCode ?? prev.customReducerCode,
+      packageImports: ch.packageImports ?? prev.packageImports,
+      customTypeId: ch.customTypeId ?? prev.customTypeId,
+      customTypeName: ch.customTypeName ?? prev.customTypeName,
+    };
+  });
+}
 
 export const langGraphInputChannelInputSchema = z.object({
   key: z.string(),
@@ -687,9 +717,10 @@ export const upsertLangGraphAgentTool = tool(
       checkpointer: resolvedCheckpointer,
       checkpointerNodeId,
       checkpointerEnvVar,
-      stateChannels:
-        input.stateChannels ||
-        (existing?.data?.stateChannels as typeof input.stateChannels),
+      stateChannels: mergeStateChannelsWithExisting(
+        input.stateChannels,
+        existing?.data?.stateChannels as LangGraphStateChannel[] | undefined,
+      ),
       inputChannels:
         input.inputChannels ||
         (existing?.data?.inputChannels as typeof input.inputChannels),
@@ -721,6 +752,32 @@ export const upsertLangGraphAgentTool = tool(
       toolDefinitions:
         input.toolDefinitions ||
         (existing?.data?.toolDefinitions as Array<Record<string, unknown>> | undefined),
+      customLlmRefNodes: existing?.data?.customLlmRefNodes as
+        | Array<{
+            id: string;
+            label?: string;
+            llmRef?: string;
+            position?: { x: number; y: number };
+          }>
+        | undefined,
+      customToolRefNodes: existing?.data?.customToolRefNodes as
+        | Array<{
+            id: string;
+            label?: string;
+            toolRef?: string;
+            toolRefs?: string[];
+            position?: { x: number; y: number };
+          }>
+        | undefined,
+      customMiddlewareRefNodes: existing?.data?.customMiddlewareRefNodes as
+        | Array<{
+            id: string;
+            label?: string;
+            middlewareRef?: string;
+            middlewareRefs?: string[];
+            position?: { x: number; y: number };
+          }>
+        | undefined,
       middlewareDefinitions:
         input.middlewareDefinitions ||
         (existing?.data?.middlewareDefinitions as Array<Record<string, unknown>> | undefined),
@@ -852,9 +909,10 @@ export const upsertLangGraphStudioGraphTool = tool(
       checkpointerNodeId: existingMemory?.checkpointerNodeId,
       checkpointerEnvVar: existingMemory?.checkpointerEnvVar,
       memoryEnabled: existingMemory?.enabled,
-      stateChannels:
-        input.stateChannels ||
-        (existingData?.stateChannels as typeof input.stateChannels),
+      stateChannels: mergeStateChannelsWithExisting(
+        input.stateChannels,
+        existingData?.stateChannels as LangGraphStateChannel[] | undefined,
+      ),
       inputChannels:
         input.inputChannels ||
         (existingData?.inputChannels as typeof input.inputChannels),
@@ -884,6 +942,32 @@ export const upsertLangGraphStudioGraphTool = tool(
       toolDefinitions:
         input.toolDefinitions ||
         (existingData?.toolDefinitions as Array<Record<string, unknown>> | undefined),
+      customLlmRefNodes: existingData?.customLlmRefNodes as
+        | Array<{
+            id: string;
+            label?: string;
+            llmRef?: string;
+            position?: { x: number; y: number };
+          }>
+        | undefined,
+      customToolRefNodes: existingData?.customToolRefNodes as
+        | Array<{
+            id: string;
+            label?: string;
+            toolRef?: string;
+            toolRefs?: string[];
+            position?: { x: number; y: number };
+          }>
+        | undefined,
+      customMiddlewareRefNodes: existingData?.customMiddlewareRefNodes as
+        | Array<{
+            id: string;
+            label?: string;
+            middlewareRef?: string;
+            middlewareRefs?: string[];
+            position?: { x: number; y: number };
+          }>
+        | undefined,
       middlewareDefinitions:
         input.middlewareDefinitions ||
         (existingData?.middlewareDefinitions as Array<Record<string, unknown>> | undefined),
