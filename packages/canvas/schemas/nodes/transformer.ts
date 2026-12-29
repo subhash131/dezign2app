@@ -3,7 +3,7 @@ import { baseNodeDataSchema } from "./base";
 import { transformerHelperSchema, transformerHelperInputSchema } from "../shared";
 import { nodeDependencyItemSchema, nodeDependencyItemInputSchema } from "./services";
 
-export const transformerParameterSchema = z.object({
+const baseTransformerParameterFields = {
   id: z.string().optional(),
   name: z.string(),
   type: z.string(),
@@ -15,7 +15,19 @@ export const transformerParameterSchema = z.object({
   enabled: z.boolean().optional(),
   enumValues: z.array(z.string()).optional(),
   isArray: z.boolean().optional(),
-  nestedFields: z.array(z.any()).optional(),
+};
+
+// Bounded non-recursive nesting keeps `zodToConvex(transformerNodeDataSchema)` stack-safe
+const transformerParameterLeafSchema = z.object(baseTransformerParameterFields);
+
+const transformerParameterLevel1Schema = z.object({
+  ...baseTransformerParameterFields,
+  nestedFields: z.array(transformerParameterLeafSchema).optional(),
+});
+
+export const transformerParameterSchema = z.object({
+  ...baseTransformerParameterFields,
+  nestedFields: z.array(transformerParameterLevel1Schema).optional(),
 });
 export type TransformerParameter = z.infer<typeof transformerParameterSchema>;
 

@@ -485,7 +485,9 @@ export async function fetchMcpCanvasElements(
             ...(k as unknown as Record<string, unknown>),
             id: k.id,
             name: k.name,
-            type: BROWSER_STORAGE_KEY_TYPE_LOOKUP.get(k.type) ?? "string",
+            type:
+              (k.type ? BROWSER_STORAGE_KEY_TYPE_LOOKUP.get(k.type) : undefined) ??
+              "string",
             description: k.description,
           }))
         : undefined;

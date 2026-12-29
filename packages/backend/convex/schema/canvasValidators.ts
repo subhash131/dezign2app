@@ -7,6 +7,7 @@ import {
   dbRefDataSchema,
   emailDataSchema,
   entityDataSchema,
+  entitySyncWarningSchema,
   externalDataSchema,
   hookNodeDataSchema,
   identityProviderDataSchema,
@@ -25,8 +26,10 @@ import {
   sqsDataSchema,
   stateStoreNodeDataSchema,
   storageDataSchema,
+  storageOperationFunctionSchema,
   storageOperationRefDataSchema,
   transformerNodeDataSchema,
+  transformerPackageImportSchema,
   transformerRefDataSchema,
   typesNodeDataSchema,
   vectorDbRefDataSchema,
@@ -47,6 +50,7 @@ import {
 } from "./validators/pipelineAndServices";
 import {
   browserStorageConvexDataValidator,
+  browserStorageKeyConvexValidator,
   stateStoreConvexDataValidator,
   webPageConvexDataValidator,
   hookItemConvexValidator,
@@ -69,6 +73,14 @@ export const backendStorageOperationRefDataValidator = zodToConvex(
 );
 export const backendStorageBucketRefDataValidator =
   backendStorageOperationRefDataValidator;
+
+const storageOperationFunctionConvexValidator = zodToConvex(
+  storageOperationFunctionSchema,
+);
+const entitySyncWarningConvexValidator = zodToConvex(entitySyncWarningSchema);
+const transformerPackageImportConvexValidator = zodToConvex(
+  transformerPackageImportSchema,
+);
 
 const serviceConvexValidator = zodToConvex(safeServiceDataSchema);
 const pageRefConvexValidator = zodToConvex(pageRefDataSchema);
@@ -277,11 +289,13 @@ export const backendNodeDataValidator = v.union(
     bucketId: v.optional(v.string()),
     bucketName: v.optional(v.string()),
     operationId: v.optional(v.string()),
-    storageOperations: v.optional(v.array(v.any())),
+    storageOperations: v.optional(
+      v.array(storageOperationFunctionConvexValidator),
+    ),
     sourceEntityId: v.optional(v.string()),
     sourceEntityName: v.optional(v.string()),
     entityUpdatedAt: v.optional(v.number()),
-    entitySyncWarning: v.optional(v.any()),
+    entitySyncWarning: v.optional(entitySyncWarningConvexValidator),
     sourceServiceId: v.optional(v.string()),
     sourceServiceName: v.optional(v.string()),
     isServiceEndpointSchemas: v.optional(v.boolean()),
@@ -298,12 +312,14 @@ export const backendNodeDataValidator = v.union(
     envVars: v.optional(v.array(envVarConvexValidator)),
     expandedStepStacks: v.optional(v.array(v.string())),
     importedTransformerIds: v.optional(v.array(v.string())),
-    packageImports: v.optional(v.array(v.any())),
+    packageImports: v.optional(
+      v.array(transformerPackageImportConvexValidator),
+    ),
     customDependencies: v.optional(v.array(nodeDependencyItemConvexValidator)),
     storageEngine: v.optional(v.string()),
     storageName: v.optional(v.string()),
     namespace: v.optional(v.string()),
-    keys: v.optional(v.array(v.any())),
+    keys: v.optional(v.array(browserStorageKeyConvexValidator)),
     targetPageIds: v.optional(v.array(v.string())),
   }),
 );
