@@ -62,6 +62,7 @@ import {
   TARGET_KIND_END,
   TARGET_KIND_PORT,
   getToolRefIds,
+  getMiddlewareRefIds,
 } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 
 export function reconstructNodes(
@@ -173,6 +174,7 @@ export function reconstructNodes(
 
   const customMiddlewareRefs = data.customMiddlewareRefNodes || [];
   customMiddlewareRefs.forEach((mRef) => {
+    const middlewareRefs = getMiddlewareRefIds(mRef);
     const customRefNode: LangGraphMiddlewareRefNode = {
       id: mRef.id,
       type: LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF,
@@ -180,7 +182,8 @@ export function reconstructNodes(
       data: {
         label: mRef.label || "Middleware Ref",
         refId: mRef.id,
-        middlewareRef: mRef.middlewareRef,
+        middlewareRefs,
+        ...(middlewareRefs[0] ? { middlewareRef: middlewareRefs[0] } : {}),
       },
     };
     reconstructedNodes.push(customRefNode);

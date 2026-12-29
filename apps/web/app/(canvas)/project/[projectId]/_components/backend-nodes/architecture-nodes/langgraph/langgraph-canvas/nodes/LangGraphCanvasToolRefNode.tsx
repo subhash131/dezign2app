@@ -15,130 +15,10 @@ import {
 import { cn } from "@workspace/ui/lib/utils";
 import { StudioNodeCard, StudioNodeHeader } from "./shared/StudioNodePrimitives";
 import {
-  Combobox,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-} from "@workspace/ui/components/combobox";
-
-interface ToolRefOption {
-  value: string;
-  label: string;
-  source: string;
-  returnType: string;
-}
-
-interface ToolSelectorComboboxProps {
-  options: ToolRefOption[];
-  value: ToolRefOption | null;
-  onSelect: (option: ToolRefOption) => void;
-  placeholder: string;
-  emptyMessage: string;
-  clearInputOnSelect?: boolean;
-  inputClassName?: string;
-  ariaLabel?: string;
-}
-
-const ToolSelectorCombobox = ({
-  options,
-  value,
-  onSelect,
-  placeholder,
-  emptyMessage,
-  clearInputOnSelect = false,
-  inputClassName,
-  ariaLabel,
-}: ToolSelectorComboboxProps) => {
-  const [searchQuery, setSearchQuery] = useState("");
-
-  const controlledInputProps = clearInputOnSelect
-    ? {
-        inputValue: searchQuery,
-        onInputValueChange: (
-          nextInputValue: string,
-          details?: { reason?: string },
-        ) => {
-          if (details?.reason === "item-press") {
-            setSearchQuery("");
-            return;
-          }
-          setSearchQuery(nextInputValue);
-        },
-        onOpenChange: (isOpen: boolean) => {
-          if (!isOpen) {
-            setSearchQuery("");
-          }
-        },
-      }
-    : {};
-
-  return (
-    <div
-      className="flex-1 min-w-[120px] nodrag nowheel nopan"
-      onClick={(e) => e.stopPropagation()}
-      onMouseDown={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <Combobox<ToolRefOption>
-        items={options}
-        value={value}
-        openOnInputClick
-        {...controlledInputProps}
-        isItemEqualToValue={(item, val) =>
-          Boolean(val && item.value === val.value)
-        }
-        itemToStringLabel={(item) => item?.label ?? ""}
-        itemToStringValue={(item) => item?.value ?? ""}
-        onValueChange={(selected) => {
-          if (!selected) return;
-          onSelect(selected);
-          if (clearInputOnSelect) {
-            setSearchQuery("");
-          }
-        }}
-      >
-        <ComboboxInput
-          aria-label={ariaLabel}
-          placeholder={placeholder}
-          className={cn(
-            "h-6 w-full bg-background/80 hover:bg-background border-border/60 font-medium text-foreground nodrag [&_input]:text-[11px] [&_input]:font-mono [&_input]:px-1.5",
-            inputClassName,
-          )}
-        />
-        <ComboboxContent
-          className="nodrag nowheel nopan w-[240px] p-0 shadow-2xl border border-border/80 bg-popover text-popover-foreground rounded-lg z-50 overflow-hidden"
-          align="start"
-          sideOffset={4}
-        >
-          <ComboboxEmpty className="py-2 px-3 text-center text-xs text-muted-foreground">
-            {emptyMessage}
-          </ComboboxEmpty>
-          <ComboboxList className="max-h-56 overflow-y-auto p-1">
-            {(item: ToolRefOption) => (
-              <ComboboxItem
-                key={item.value}
-                value={item}
-                className="cursor-pointer pr-7"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Wrench className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="font-semibold text-foreground truncate">
-                    {item.label}
-                  </span>
-                  <span className="text-[9px] text-muted-foreground font-mono shrink-0">
-                    ({item.source} - {item.returnType})
-                  </span>
-                </div>
-              </ComboboxItem>
-            )}
-          </ComboboxList>
-        </ComboboxContent>
-      </Combobox>
-    </div>
-  );
-};
+  RefSelectorCombobox,
+  type RefSelectorComboboxOption,
+} from "./shared/RefSelectorCombobox";
+import { TargetAgentSelector } from "./shared/TargetAgentSelector";
 import type {
   LangGraphToolRefNode,
   LangGraphCanvasNode,
@@ -193,13 +73,12 @@ export const LangGraphCanvasToolRefNode = ({
       .filter((m): m is ToolNode => Boolean(m));
   }, [availableMasterTools, toolRefIds]);
 
-  const allToolOptions = useMemo<ToolRefOption[]>(() => {
+  const allToolOptions = useMemo<RefSelectorComboboxOption[]>(() => {
     return availableMasterTools
       .map((master) => ({
         value: master.id,
         label: String(master.data?.name || master.data?.label || master.id),
-        source: String(master.data?.source || "inline"),
-        returnType: String(master.data?.returnType || "string"),
+        hint: `${String(master.data?.source || "inline")} - ${String(master.data?.returnType || "string")}`,
       }))
       .sort((a, b) =>
         a.label.localeCompare(b.label, undefined, {
@@ -209,7 +88,7 @@ export const LangGraphCanvasToolRefNode = ({
       );
   }, [availableMasterTools]);
 
-  const unselectedToolOptions = useMemo<ToolRefOption[]>(() => {
+  const unselectedToolOptions = useMemo<RefSelectorComboboxOption[]>(() => {
     return allToolOptions.filter((opt) => !toolRefIds.includes(opt.value));
   }, [allToolOptions, toolRefIds]);
 
@@ -352,17 +231,7 @@ export const LangGraphCanvasToolRefNode = ({
     const existingTools = liveNodes.filter(
       (n): n is ToolNode => n.type === LANGGRAPH_CANVAS_NODE_TOOL,
     );
-    const existingToolNames = new Set(
-      existingTools.map((n) => (n.data?.name || "").trim().toLowerCase()),
-    );
-    let toolName = "my_tool";
-    if (existingToolNames.has(toolName)) {
-      let counter = 2;
-      while (existingToolNames.has(`my_tool_${counter}`)) {
-        counter++;
-      }
-      toolName = `my_tool_${counter}`;
-    }
+    const toolName = "my_tool";
 
     const toolId = `tool_${Date.now().toString(36).slice(-4)}_${Math.random().toString(36).slice(2, 5)}`;
     const currentRefNode = liveNodes.find((n) => n.id === id);
@@ -538,15 +407,16 @@ export const LangGraphCanvasToolRefNode = ({
       <div className="p-3 flex flex-col gap-2 nodrag">
         <div className="text-[9px] font-medium text-muted-foreground flex items-center justify-between">
           <span>Referenced Tools ({selectedMasters.length})</span>
-          {selectedMasters.length > 0 && (
-            <span className="text-emerald-600 dark:text-emerald-400 font-mono text-[9px]">
-              Bound to Agent
-            </span>
-          )}
         </div>
 
         {selectedMasters.length > 0 && (
-          <div className="flex flex-col gap-1 max-h-[210px] overflow-y-auto pr-0.5 nowheel">
+          <div
+            className={cn(
+              "flex flex-col gap-1",
+              selectedMasters.length > 5 &&
+                "max-h-[210px] overflow-y-auto hide-scrollbar nowheel",
+            )}
+          >
             {selectedMasters.map((master) => {
               const toolName =
                 master.data?.name || master.data?.label || master.id;
@@ -559,16 +429,16 @@ export const LangGraphCanvasToolRefNode = ({
                   className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-lg bg-secondary/40 hover:bg-secondary/70 border border-border/50 transition-colors"
                 >
                   <Wrench className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <ToolSelectorCombobox
+                  <RefSelectorCombobox
                     key={`${master.id}:${toolName}`}
                     options={unselectedToolOptions}
-                    value={null}
-                    clearInputOnSelect
                     onSelect={(selectedOption) =>
                       handleReplaceMaster(master.id, selectedOption.value)
                     }
                     placeholder={toolName}
                     emptyMessage="All canvas tools are already configured"
+                    icon={Wrench}
+                    iconClassName="text-emerald-600 dark:text-emerald-400"
                     ariaLabel={`Select tool for ${toolName}`}
                     inputClassName="[&_input]:placeholder:text-foreground [&_input]:font-semibold"
                   />
@@ -611,10 +481,8 @@ export const LangGraphCanvasToolRefNode = ({
               className="flex items-center gap-1.5 nodrag"
               data-testid="tool-ref-add-picker"
             >
-              <ToolSelectorCombobox
+              <RefSelectorCombobox
                 options={unselectedToolOptions}
-                value={null}
-                clearInputOnSelect
                 onSelect={(selectedOption) =>
                   handleAddMaster(selectedOption.value)
                 }
@@ -624,6 +492,8 @@ export const LangGraphCanvasToolRefNode = ({
                     : "Select Master Tool..."
                 }
                 emptyMessage="No matching tools found"
+                icon={Wrench}
+                iconClassName="text-emerald-600 dark:text-emerald-400"
                 ariaLabel="Add another tool"
                 inputClassName="h-7 bg-background font-medium [&_input]:text-[10px] [&_input]:font-sans [&_input]:px-2"
               />
@@ -666,6 +536,14 @@ export const LangGraphCanvasToolRefNode = ({
             </button>
           </div>
         )}
+
+        <TargetAgentSelector
+          refNodeId={id}
+          sourceHandle={HANDLE_TOOL_OUT}
+          targetHandle={HANDLE_TOOL_IN}
+          edgeStroke="#10b981"
+          accent="emerald"
+        />
       </div>
     </StudioNodeCard>
   );

@@ -148,6 +148,7 @@ export interface UseLangGraphCanvasNodeReturn {
   boundTools: Edge[];
   boundToolCount?: number;
   boundMiddlewares: Edge[];
+  boundMiddlewareCount?: number;
   boundMemories?: Edge[];
   boundStateReducers?: Edge[];
   llmConfig: LLMConfigState;
@@ -163,7 +164,7 @@ export interface UseLangGraphCanvasNodeReturn {
   updateAgentData: (changes: Partial<CanvasNodeData>) => void;
   handleToggleLLMConfig: (enabled: boolean) => void;
   handleToggleMiddlewareConfig?: (enabled: boolean) => void;
-  handleRemoveMiddleware?: (sourceId: string) => void;
+  handleRemoveMiddleware?: (sourceId: string, masterMwId?: string) => void;
   handleAddDefaultMiddleware?: () => void;
   handleToggleStateUpdates?: (enabled: boolean) => void;
   handleToggleStreaming: (enabled: boolean) => void;
@@ -218,7 +219,9 @@ export interface LangGraphToolRefNodeData extends Record<string, unknown> {
 export interface LangGraphMiddlewareRefNodeData extends Record<string, unknown> {
   label: string;
   refId: string;
+  /** @deprecated Use `middlewareRefs` list instead; retained for single-middleware backward compatibility. */
   middlewareRef?: string;
+  middlewareRefs?: string[];
   onDeleteMiddlewareRef?: () => void;
 }
 

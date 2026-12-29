@@ -77,6 +77,7 @@ import {
   DEFAULT_LLM_PROVIDER,
   DEFAULT_LLM_MODEL,
   getToolRefIds,
+  getMiddlewareRefIds,
 } from "../../constants";
 
 export interface BuildGraphDataParams {
@@ -147,12 +148,16 @@ export function buildGraphData({
       (n): n is LangGraphMiddlewareRefNode =>
         n.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF,
     )
-    .map((n) => ({
-      id: n.id,
-      label: n.data.label,
-      middlewareRef: n.data.middlewareRef,
-      position: n.position,
-    }));
+    .map((n) => {
+      const middlewareRefs = getMiddlewareRefIds(n.data);
+      return {
+        id: n.id,
+        label: n.data.label,
+        middlewareRefs,
+        ...(middlewareRefs[0] ? { middlewareRef: middlewareRefs[0] } : {}),
+        position: n.position,
+      };
+    });
 
   const customMemoryRefNodes = nodes
     .filter(

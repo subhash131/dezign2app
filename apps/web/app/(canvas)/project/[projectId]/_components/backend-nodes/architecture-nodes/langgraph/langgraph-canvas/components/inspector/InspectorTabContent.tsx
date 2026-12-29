@@ -62,7 +62,7 @@ interface InspectorTabContentProps {
   onAddToolRef?: (masterToolId: string) => void;
   onRemoveToolRef?: (toolRefId: string, masterToolId?: string) => void;
   onAddMiddlewareRef?: (masterMwId: string) => void;
-  onRemoveMiddlewareRef?: (mwRefId: string) => void;
+  onRemoveMiddlewareRef?: (mwRefId: string, masterMwId?: string) => void;
   onSelectLLM?: (llmId: string | null) => void;
   onToggleTool?: (toolId: string, connect: boolean) => void;
   onToggleMiddleware?: (mwId: string, connect: boolean) => void;
@@ -162,12 +162,16 @@ export function InspectorTabContent({
           onDeleteTool={onDeleteStep}
           onUpdateTool={onUpdateTool || (() => {})}
           stateChannels={stateChannels}
+          nodes={nodes}
+          selectedNodeId={selectedNodeId}
         />
       ) : selectedMiddlewareData ? (
         <MiddlewareNodeInspector
           selectedMiddlewareData={selectedMiddlewareData}
           onDeleteMiddleware={onDeleteStep}
           onUpdateMiddleware={onUpdateMiddleware || (() => {})}
+          nodes={nodes}
+          selectedNodeId={selectedNodeId}
         />
       ) : selectedMemoryData ? (
         <MemoryNodeInspector

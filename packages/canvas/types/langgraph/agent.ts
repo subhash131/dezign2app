@@ -162,7 +162,9 @@ export interface CustomToolRefNodeDefinition {
 export interface CustomMiddlewareRefNodeDefinition {
   id: string;
   label?: string;
+  /** @deprecated Use `middlewareRefs` list instead; retained for single-middleware backward compatibility. */
   middlewareRef?: string;
+  middlewareRefs?: string[];
   position?: { x: number; y: number };
 }
 

@@ -8,6 +8,7 @@ interface NodeResourceBadgesProps {
   boundTools: Edge[];
   boundToolCount?: number;
   boundMiddlewares: Edge[];
+  boundMiddlewareCount?: number;
   boundStateReducers?: Edge[];
   llmConfig: LLMConfigState;
   middlewareConfig?: {
@@ -20,11 +21,13 @@ export const NodeResourceBadges: React.FC<NodeResourceBadgesProps> = ({
   boundTools,
   boundToolCount,
   boundMiddlewares,
+  boundMiddlewareCount,
   boundStateReducers = [],
   llmConfig,
   middlewareConfig,
 }) => {
   const toolCount = boundToolCount ?? boundTools.length;
+  const middlewareCount = boundMiddlewareCount ?? boundMiddlewares.length;
   return (
     <div className="grid grid-cols-4 gap-1.5">
       <div className="flex flex-col items-center justify-center p-1.5 rounded-lg bg-secondary/30 border border-border/50 text-center">
@@ -57,8 +60,8 @@ export const NodeResourceBadges: React.FC<NodeResourceBadgesProps> = ({
           Middleware
         </span>
         <span className="text-[10px] font-bold text-foreground font-mono truncate max-w-full">
-          {boundMiddlewares.length > 0
-            ? `${boundMiddlewares.length} active`
+          {middlewareCount > 0
+            ? `${middlewareCount} active`
             : Boolean(middlewareConfig?.enabled)
               ? "Active"
               : "Off"}

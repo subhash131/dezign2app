@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import type { ToolNodeData } from "@workspace/canvas";
+import type { LangGraphCanvasNode, ToolNodeData } from "@workspace/canvas";
 import type { LangGraphStateChannel } from "@/types/canvas";
 import {
   ToolNodeHeader,
@@ -18,6 +18,8 @@ interface ToolNodeInspectorProps {
   onDeleteTool: () => void;
   onUpdateTool: (changes: Partial<ToolNodeData>) => void;
   stateChannels: LangGraphStateChannel[];
+  nodes?: LangGraphCanvasNode[];
+  selectedNodeId?: string | null;
 }
 
 export function ToolNodeInspector({
@@ -25,6 +27,8 @@ export function ToolNodeInspector({
   onDeleteTool,
   onUpdateTool,
   stateChannels,
+  nodes = [],
+  selectedNodeId,
 }: ToolNodeInspectorProps) {
   const [schemaText, setSchemaText] = useState(
     selectedToolData.inputSchema || "",
@@ -60,6 +64,8 @@ export function ToolNodeInspector({
       <ToolCoreConfigSection
         selectedToolData={selectedToolData}
         onUpdateTool={onUpdateTool}
+        nodes={nodes}
+        nodeId={selectedNodeId || selectedToolData.toolId}
       />
 
       {/* ─── 1. Input Section ────────────────────────────────────────────────── */}

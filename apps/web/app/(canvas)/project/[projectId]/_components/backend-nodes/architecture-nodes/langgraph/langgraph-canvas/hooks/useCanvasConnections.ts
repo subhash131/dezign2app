@@ -55,11 +55,16 @@ import {
   DEFAULT_LLM_PROVIDER,
   DEFAULT_LLM_MODEL,
   getToolRefIds,
+  getMiddlewareRefIds,
 } from "../constants";
 import {
   computeToolRefLabel,
   isAgentToolTargetNode,
 } from "./utils/toolRefHelpers";
+import {
+  computeMiddlewareRefLabel,
+  isAgentMiddlewareTargetNode,
+} from "./utils/middlewareRefHelpers";
 
 function isOutputNode(node: LangGraphCanvasNode): node is OutputNode {
   return node.type === LANGGRAPH_CANVAS_NODE_OUTPUT;
@@ -309,6 +314,41 @@ export function useCanvasConnections({
             );
           }
 
+          // Clean up MiddlewareRef middlewareRefs when a langgraph-reference edge to a MiddlewareRef is removed
+          const removedMwRefEdges = removedEdges.filter((e) => {
+            if (e.type !== "langgraph-reference") return false;
+            const targetNode = nodes.find((n) => n.id === e.target);
+            return targetNode?.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF;
+          });
+          if (removedMwRefEdges.length > 0) {
+            setNodes((nds) =>
+              nds.map((n) => {
+                if (n.type !== LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF) return n;
+                const matching = removedMwRefEdges.filter(
+                  (e) => e.target === n.id,
+                );
+                if (matching.length === 0) return n;
+                const removedSources = new Set(matching.map((e) => e.source));
+                const nextIds = getMiddlewareRefIds(n.data).filter(
+                  (mid) => !removedSources.has(mid),
+                );
+                return {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    middlewareRefs: nextIds,
+                    middlewareRef: nextIds[0],
+                    label: computeMiddlewareRefLabel(
+                      n.data.label,
+                      nextIds,
+                      nds,
+                    ),
+                  },
+                };
+              }),
+            );
+          }
+
           return applyEdgeChanges(changes, eds);
         });
         return;
@@ -364,12 +404,18 @@ export function useCanvasConnections({
         isToolRefSource;
       const isToolTarget = connection.targetHandle === HANDLE_TOOL_IN;
 
+      const isMiddlewareRefSource =
+        sourceNode?.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF ||
+        Boolean(connection.source?.startsWith("mw_ref_"));
+      const isMasterMiddlewareSource =
+        sourceNode?.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE ||
+        (!isMiddlewareRefSource &&
+          Boolean(connection.source?.startsWith("mw_")) &&
+          sourceNode?.type !== LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF);
       const isMiddlewareSource =
         connection.sourceHandle === HANDLE_MIDDLEWARE_OUT ||
-        sourceNode?.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE ||
-        sourceNode?.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF ||
-        connection.source?.startsWith("mw_") ||
-        connection.source?.startsWith("mw_ref_");
+        isMasterMiddlewareSource ||
+        isMiddlewareRefSource;
       const isMiddlewareTarget =
         connection.targetHandle === HANDLE_MIDDLEWARE_IN;
 
@@ -457,36 +503,81 @@ export function useCanvasConnections({
         return false;
       }
 
-      // Only MiddlewareRef nodes can connect to Agent/Step middleware_in
+      // Strict Middleware Rule 1: Master MiddlewareNode ALWAYS connects ONLY to MiddlewareRefNode
+      if (isMasterMiddlewareSource) {
+        if (
+          targetNode?.type !== LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF ||
+          connection.targetHandle !== HANDLE_MIDDLEWARE_IN
+        ) {
+          return false;
+        }
+        if (
+          connection.source &&
+          getMiddlewareRefIds(targetNode.data).includes(connection.source)
+        ) {
+          return false;
+        }
+        return true;
+      }
+
+      // Strict Middleware Rule 2: MiddlewareRefNode ALWAYS connects ONLY to Agent nodes (LangGraphCanvasNode)
+      if (isMiddlewareRefSource) {
+        if (
+          !isAgentMiddlewareTargetNode(targetNode) ||
+          connection.targetHandle !== HANDLE_MIDDLEWARE_IN
+        ) {
+          return false;
+        }
+
+        if (edges) {
+          const alreadySameEdge = edges.some(
+            (e) =>
+              e.source === connection.source &&
+              e.target === connection.target &&
+              e.targetHandle === HANDLE_MIDDLEWARE_IN,
+          );
+          if (alreadySameEdge) return false;
+
+          const sourceMwIds =
+            sourceNode && isMiddlewareRefNode(sourceNode)
+              ? getMiddlewareRefIds(sourceNode.data)
+              : [];
+
+          if (sourceMwIds.length > 0) {
+            const attachedMwIds = new Set<string>();
+            for (const e of edges) {
+              if (
+                e.target !== connection.target ||
+                e.targetHandle !== HANDLE_MIDDLEWARE_IN
+              ) {
+                continue;
+              }
+              const existingNode = nodes.find((n) => n.id === e.source);
+              if (existingNode && isMiddlewareRefNode(existingNode)) {
+                getMiddlewareRefIds(existingNode.data).forEach((mid) =>
+                  attachedMwIds.add(mid),
+                );
+              } else if (existingNode) {
+                attachedMwIds.add(existingNode.id);
+              }
+            }
+            if (sourceMwIds.every((mid) => attachedMwIds.has(mid))) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+
+      // Block non-MiddlewareNode / non-MiddlewareRefNode connections to any middleware_in handle
+      if (isAgentOrStepTarget && connection.targetHandle === HANDLE_MIDDLEWARE_IN) {
+        return false;
+      }
       if (
-        isAgentOrStepTarget &&
+        targetNode?.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF &&
         connection.targetHandle === HANDLE_MIDDLEWARE_IN
       ) {
-        const isMiddlewareRefSource =
-          sourceNode?.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF ||
-          sourceNode?.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE ||
-          Boolean(connection.source?.startsWith("mw_"));
-        if (!isMiddlewareRefSource) return false;
-
-        // Restrict: Cannot attach the same master middleware twice to the same agent
-        if (edges) {
-          const sourceMasterId =
-            sourceNode && isMiddlewareRefNode(sourceNode)
-              ? sourceNode.data.middlewareRef
-              : sourceNode?.id;
-
-          const alreadyAttached = edges.some((e) => {
-            if (e.target !== connection.target || e.targetHandle !== HANDLE_MIDDLEWARE_IN) return false;
-            const existingNode = nodes.find((n) => n.id === e.source);
-            const existingMasterId =
-              existingNode && isMiddlewareRefNode(existingNode)
-                ? existingNode.data.middlewareRef
-                : existingNode?.id;
-            return existingMasterId === sourceMasterId;
-          });
-
-          if (alreadyAttached) return false;
-        }
+        return false;
       }
 
       if (isToolSource && !isToolTarget) return false;
@@ -791,22 +882,42 @@ export function useCanvasConnections({
 
         if (isMiddleware) {
           const srcNode = nodes.find((n) => n.id === params.source);
-          const srcMasterId =
-            srcNode && isMiddlewareRefNode(srcNode)
-              ? srcNode.data.middlewareRef
-              : srcNode?.id;
+          if (targetNode?.type !== LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF) {
+            const alreadySameEdge = eds.some(
+              (e) =>
+                e.source === params.source &&
+                e.target === params.target &&
+                e.targetHandle === HANDLE_MIDDLEWARE_IN,
+            );
+            if (alreadySameEdge) return eds;
 
-          const alreadyAttached = eds.some((e) => {
-            if (e.target !== params.target || e.targetHandle !== HANDLE_MIDDLEWARE_IN) return false;
-            const existingNode = nodes.find((n) => n.id === e.source);
-            const existingMasterId =
-              existingNode && isMiddlewareRefNode(existingNode)
-                ? existingNode.data.middlewareRef
-                : existingNode?.id;
-            return existingMasterId === srcMasterId;
-          });
-
-          if (alreadyAttached) return eds;
+            const srcMwIds =
+              srcNode && isMiddlewareRefNode(srcNode)
+                ? getMiddlewareRefIds(srcNode.data)
+                : [];
+            if (srcMwIds.length > 0) {
+              const attachedMwIds = new Set<string>();
+              for (const e of eds) {
+                if (
+                  e.target !== params.target ||
+                  e.targetHandle !== HANDLE_MIDDLEWARE_IN
+                ) {
+                  continue;
+                }
+                const existingNode = nodes.find((n) => n.id === e.source);
+                if (existingNode && isMiddlewareRefNode(existingNode)) {
+                  getMiddlewareRefIds(existingNode.data).forEach((mid) =>
+                    attachedMwIds.add(mid),
+                  );
+                } else if (existingNode) {
+                  attachedMwIds.add(existingNode.id);
+                }
+              }
+              if (srcMwIds.every((mid) => attachedMwIds.has(mid))) {
+                return eds;
+              }
+            }
+          }
         }
         const isMemory =
           params.sourceHandle === HANDLE_MEMORY_OUT ||
@@ -1051,38 +1162,69 @@ export function useCanvasConnections({
         }
 
         if (isMiddleware) {
+          if (
+            srcNode?.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE &&
+            targetNode?.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF
+          ) {
+            setNodes((nds) =>
+              nds.map((n) => {
+                if (
+                  n.id === params.target &&
+                  n.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF
+                ) {
+                  const currentIds = getMiddlewareRefIds(n.data);
+                  if (currentIds.includes(srcNode.id)) return n;
+                  const nextIds = [...currentIds, srcNode.id];
+                  const nextLabel = computeMiddlewareRefLabel(
+                    n.data.label,
+                    nextIds,
+                    nds,
+                  );
+                  return {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      middlewareRefs: nextIds,
+                      middlewareRef: nextIds[0],
+                      label: nextLabel,
+                    },
+                  };
+                }
+                return n;
+              }),
+            );
+          }
+
           setNodes((nds) =>
             nds.map((n) => {
-              if (
-                n.id === params.target &&
-                (n.type === LANGGRAPH_CANVAS_NODE_NODE ||
-                  n.type === LANGGRAPH_CANVAS_NODE_AGENT)
-              ) {
-                return {
-                  ...n,
-                  data: {
-                    ...n.data,
-                    middlewareConfig: {
-                      ...(n.data.middlewareConfig || {}),
-                      enabled: true,
+              if (n.id === params.target) {
+                if (
+                  n.type === LANGGRAPH_CANVAS_NODE_NODE ||
+                  n.type === LANGGRAPH_CANVAS_NODE_AGENT
+                ) {
+                  return {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      middlewareConfig: {
+                        ...(n.data.middlewareConfig || {}),
+                        enabled: true,
+                      },
                     },
-                  },
-                };
-              }
-              if (
-                n.id === params.target &&
-                n.type === LANGGRAPH_CANVAS_NODE_STEP
-              ) {
-                return {
-                  ...n,
-                  data: {
-                    ...n.data,
-                    middlewareConfig: {
-                      ...(n.data.middlewareConfig || {}),
-                      enabled: true,
+                  };
+                }
+                if (n.type === LANGGRAPH_CANVAS_NODE_STEP) {
+                  return {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      middlewareConfig: {
+                        ...(n.data.middlewareConfig || {}),
+                        enabled: true,
+                      },
                     },
-                  },
-                };
+                  };
+                }
               }
               return n;
             }),
@@ -1149,42 +1291,6 @@ export function useCanvasConnections({
           return eds;
         }
 
-        let edgeSource = params.source;
-        if (
-          isMiddleware &&
-          srcNode &&
-          isMiddlewareNode(srcNode) &&
-          targetNode &&
-          targetNode.type !== LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF
-        ) {
-          const refId = `mw_ref_${Date.now().toString(36).slice(-4)}_${Math.random().toString(36).slice(2, 6)}`;
-          const masterLabel =
-            srcNode.data.name || srcNode.data.label || "Middleware";
-          const newMwRefNode: LangGraphMiddlewareRefNode = {
-            id: refId,
-            type: LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF,
-            position: {
-              x: targetNode.position.x - 320,
-              y: targetNode.position.y + 160,
-            },
-            data: {
-              label: `${masterLabel} (Ref)`,
-              refId,
-              middlewareRef: srcNode.id,
-              onDeleteMiddlewareRef: () => {
-                setNodes((all) => all.filter((n) => n.id !== refId));
-                setEdges((allEds) =>
-                  allEds.filter(
-                    (e) => e.source !== refId && e.target !== refId,
-                  ),
-                );
-              },
-            },
-          };
-          setNodes((nds) => [...nds, newMwRefNode]);
-          edgeSource = refId;
-        }
-
         const filteredEds = isLLM
           ? eds.filter(
               (e) =>
@@ -1195,7 +1301,7 @@ export function useCanvasConnections({
         return addEdge(
           {
             ...params,
-            source: edgeSource,
+            source: params.source,
             sourceHandle,
             targetHandle,
             animated: true,

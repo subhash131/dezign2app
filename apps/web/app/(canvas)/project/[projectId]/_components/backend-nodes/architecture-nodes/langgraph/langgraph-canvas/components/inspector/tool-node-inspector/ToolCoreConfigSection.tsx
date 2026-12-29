@@ -1,5 +1,6 @@
 import React from "react";
-import { BoxSelect, Box, Server, Globe } from "lucide-react";
+import { AlertCircle, BoxSelect, Box, Server, Globe } from "lucide-react";
+import { cn } from "@workspace/ui/lib/utils";
 import { Label } from "@workspace/ui/components/label";
 import {
   Select,
@@ -8,29 +9,48 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import type { ToolNodeData, ToolSource } from "@workspace/canvas";
+import type {
+  LangGraphCanvasNode,
+  ToolNodeData,
+  ToolSource,
+} from "@workspace/canvas";
 import { LocalInput, LocalTextarea } from "../../../../../common";
 import {
   TOOL_SOURCE_INLINE,
   TOOL_SOURCE_MCP_SERVER,
   TOOL_SOURCE_API_ENDPOINT,
 } from "../../../constants";
+import { isDuplicateToolName } from "../../../hooks/utils/toolRefHelpers";
 
 interface ToolCoreConfigSectionProps {
   selectedToolData: ToolNodeData;
   onUpdateTool: (changes: Partial<ToolNodeData>) => void;
+  nodes?: LangGraphCanvasNode[];
+  nodeId?: string;
 }
 
 export function ToolCoreConfigSection({
   selectedToolData,
   onUpdateTool,
+  nodes = [],
+  nodeId,
 }: ToolCoreConfigSectionProps) {
+  const currentNodeId = nodeId || selectedToolData.toolId;
+  const persistedDuplicate = isDuplicateToolName(
+    selectedToolData.name || "",
+    nodes,
+    currentNodeId,
+  );
+  const activeError = persistedDuplicate
+    ? `A tool named "${selectedToolData.name}" already exists. Tool names must be unique.`
+    : null;
+
   const handleNameChange = (val: string) => {
     const snake = val
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9_]/g, "_");
-    onUpdateTool({ name: snake });
+    onUpdateTool({ name: snake, label: snake });
   };
 
   return (
@@ -51,9 +71,22 @@ export function ToolCoreConfigSection({
           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
             handleNameChange(e.target.value)
           }
-          className="h-7 text-xs font-mono bg-background"
+          className={cn(
+            "h-7 text-xs font-mono bg-background",
+            activeError && "border-destructive focus-visible:ring-destructive",
+          )}
           placeholder="my_awesome_tool"
+          aria-invalid={Boolean(activeError)}
         />
+        {activeError && (
+          <p
+            className="text-[11px] text-destructive flex items-center gap-1"
+            role="alert"
+          >
+            <AlertCircle className="w-3 h-3 shrink-0" />
+            <span>{activeError}</span>
+          </p>
+        )}
       </div>
 
       <div className="flex flex-col gap-2">
