@@ -55,6 +55,38 @@ export function computeMiddlewareRefLabel(
 }
 
 /**
+ * Generates a unique middleware name on the canvas (case-insensitive),
+ * appending `_2`, `_3`, ... when `candidate` already exists on another `MiddlewareNode`.
+ */
+export function ensureUniqueMiddlewareName(
+  candidate: string,
+  nodes: readonly LangGraphCanvasNode[],
+  excludeNodeId?: string,
+): string {
+  const base = candidate.trim() || "middleware";
+  const existingNames = new Set(
+    nodes
+      .filter(
+        (n): n is MiddlewareNode =>
+          n.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE && n.id !== excludeNodeId,
+      )
+      .map((n) => (n.data?.name || n.data?.label || "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+
+  if (!existingNames.has(base.toLowerCase())) {
+    return base;
+  }
+
+  const stem = base.replace(/_\d+$/, "") || base;
+  let counter = 2;
+  while (existingNames.has(`${stem}_${counter}`.toLowerCase())) {
+    counter++;
+  }
+  return `${stem}_${counter}`;
+}
+
+/**
  * Removes a deleted master `MiddlewareNode` ID from every `LangGraphMiddlewareRefNode` in `nodes`.
  */
 export function removeMiddlewareIdFromMiddlewareRefNodes(

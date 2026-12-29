@@ -26,6 +26,8 @@ vi.mock("@xyflow/react", () => ({
     <div data-testid={`handle-${id}`} className={className} />
   ),
   Position: { Left: "left", Bottom: "bottom" },
+  useStore: (selector: (s: { nodes: Node[]; edges: Edge[] }) => unknown) =>
+    selector({ nodes: mockNodes, edges: mockEdges }),
   useReactFlow: () => ({
     setNodes: mockSetNodes,
     setEdges: mockSetEdges,
@@ -493,5 +495,85 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
     expect(newTool?.data?.name).toBe("my_tool");
     const updatedRef = updatedNodes?.find((n: Node) => n.id === "tool_ref_1");
     expect(updatedRef?.data?.toolRefs).toEqual([newTool?.id]);
+  });
+
+  it("allows selecting, replacing, and disconnecting target Agent nodes via dropdown", () => {
+    mockNodes = [
+      {
+        id: "tool_1",
+        type: LANGGRAPH_CANVAS_NODE_TOOL,
+        position: { x: 100, y: 100 },
+        data: { name: "search_web", source: "inline", returnType: "string" },
+      },
+      {
+        id: "tool_ref_1",
+        type: LANGGRAPH_CANVAS_NODE_TOOL_REF,
+        position: { x: 350, y: 100 },
+        data: { label: "Tool Ref", refId: "tool_ref_1", toolRefs: ["tool_1"] },
+      },
+      {
+        id: "agent_1",
+        type: "langgraph_node",
+        position: { x: 650, y: 100 },
+        data: { name: "Agent One", label: "Agent One" },
+      },
+      {
+        id: "agent_2",
+        type: "langgraph_node",
+        position: { x: 650, y: 260 },
+        data: { name: "Agent Two", label: "Agent Two" },
+      },
+    ];
+    mockEdges = [];
+
+    const { rerender } = render(
+      <LangGraphCanvasToolRefNode {...createProps({ toolRefs: ["tool_1"] })} />,
+    );
+
+    // 1. Bind to agent_1 from the Target Agent dropdown
+    const addAgentPicker = screen.getByTestId("target-agent-add-picker");
+    fireEvent.click(within(addAgentPicker).getByTestId("item-agent_1"));
+
+    const bindEdgeUpdater = mockSetEdges.mock.calls.find((call) => {
+      const next = call[0]?.(mockEdges);
+      return Array.isArray(next) && next.some((e: Edge) => e.target === "agent_1");
+    });
+    expect(bindEdgeUpdater).toBeDefined();
+    mockEdges = bindEdgeUpdater?.[0]?.(mockEdges);
+    expect(mockEdges).toHaveLength(1);
+    expect(mockEdges[0]?.source).toBe("tool_ref_1");
+    expect(mockEdges[0]?.target).toBe("agent_1");
+
+    // 2. Re-render with agent_1 connected: agent_1 row shows dropdown to switch to agent_2
+    mockSetEdges.mockClear();
+    rerender(
+      <LangGraphCanvasToolRefNode {...createProps({ toolRefs: ["tool_1"] })} />,
+    );
+    const agentRow1 = screen.getByTestId("target-agent-row-agent_1");
+    expect(within(agentRow1).queryByTestId("item-agent_1")).not.toBeInTheDocument();
+    fireEvent.click(within(agentRow1).getByTestId("item-agent_2"));
+
+    const replaceEdgeUpdater = mockSetEdges.mock.calls.find((call) => {
+      const next = call[0]?.(mockEdges);
+      return Array.isArray(next) && next.some((e: Edge) => e.target === "agent_2");
+    });
+    expect(replaceEdgeUpdater).toBeDefined();
+    mockEdges = replaceEdgeUpdater?.[0]?.(mockEdges);
+    expect(mockEdges).toHaveLength(1);
+    expect(mockEdges[0]?.target).toBe("agent_2");
+
+    // 3. Re-render with agent_2 connected and disconnect via button
+    mockSetEdges.mockClear();
+    rerender(
+      <LangGraphCanvasToolRefNode {...createProps({ toolRefs: ["tool_1"] })} />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Disconnect from Agent Two" }),
+    );
+    const unbindUpdater = mockSetEdges.mock.calls.find((call) => {
+      const next = call[0]?.(mockEdges);
+      return Array.isArray(next) && next.length === 0;
+    });
+    expect(unbindUpdater).toBeDefined();
   });
 });

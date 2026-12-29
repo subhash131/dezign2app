@@ -18,6 +18,7 @@ import {
   RefSelectorCombobox,
   type RefSelectorComboboxOption,
 } from "./shared/RefSelectorCombobox";
+import { TargetAgentSelector } from "./shared/TargetAgentSelector";
 import type {
   LangGraphMiddlewareRefNode,
   LangGraphCanvasNode,
@@ -36,6 +37,7 @@ import { toast } from "sonner";
 import { useStudioInspector } from "./shared/StudioNodePrimitives";
 import {
   computeMiddlewareRefLabel,
+  ensureUniqueMiddlewareName,
   isAgentMiddlewareTargetNode,
   removeMiddlewareIdFromMiddlewareRefNodes,
 } from "../hooks/utils/middlewareRefHelpers";
@@ -232,17 +234,7 @@ export const LangGraphCanvasMiddlewareRefNode = ({
     const existingMws = liveNodes.filter(
       (n): n is MiddlewareNode => n.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
     );
-    const existingNames = new Set(
-      existingMws.map((n) => (n.data?.name || "").trim().toLowerCase()),
-    );
-    let mwName = "middleware";
-    if (existingNames.has(mwName)) {
-      let counter = 2;
-      while (existingNames.has(`middleware_${counter}`)) {
-        counter++;
-      }
-      mwName = `middleware_${counter}`;
-    }
+    const mwName = ensureUniqueMiddlewareName("middleware", liveNodes);
 
     const mwId = `mw_${Date.now().toString(36).slice(-4)}_${Math.random().toString(36).slice(2, 5)}`;
     const currentRefNode = liveNodes.find((n) => n.id === id);
@@ -416,11 +408,6 @@ export const LangGraphCanvasMiddlewareRefNode = ({
       <div className="p-3 flex flex-col gap-2 nodrag">
         <div className="text-[9px] font-medium text-muted-foreground flex items-center justify-between">
           <span>Referenced Middlewares ({selectedMasters.length})</span>
-          {selectedMasters.length > 0 && (
-            <span className="text-purple-600 dark:text-purple-400 font-mono text-[9px]">
-              Bound to Agent
-            </span>
-          )}
         </div>
 
         {selectedMasters.length > 0 && (
@@ -545,6 +532,14 @@ export const LangGraphCanvasMiddlewareRefNode = ({
             </button>
           </div>
         )}
+
+        <TargetAgentSelector
+          refNodeId={id}
+          sourceHandle={HANDLE_MIDDLEWARE_OUT}
+          targetHandle={HANDLE_MIDDLEWARE_IN}
+          edgeStroke="#a855f7"
+          accent="purple"
+        />
       </div>
     </StudioNodeCard>
   );

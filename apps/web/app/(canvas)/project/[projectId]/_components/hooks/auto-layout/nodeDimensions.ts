@@ -192,7 +192,7 @@ export function getNodeDimensions(node: LayoutNodeLike): {
               typeof node.data.toolRef === "string"
             ? 1
             : 0;
-      return { width: 300, height: Math.max(140, 110 + toolRefsCount * 36) };
+      return { width: 300, height: Math.max(195, 165 + toolRefsCount * 36) };
     }
     case "langgraph_middleware_ref": {
       const mwRefsCount =
@@ -207,7 +207,7 @@ export function getNodeDimensions(node: LayoutNodeLike): {
               typeof node.data.middlewareRef === "string"
             ? 1
             : 0;
-      return { width: 300, height: Math.max(140, 110 + mwRefsCount * 36) };
+      return { width: 300, height: Math.max(195, 165 + mwRefsCount * 36) };
     }
     case "langgraph_llm_ref":
     case "langgraph_memory_ref":

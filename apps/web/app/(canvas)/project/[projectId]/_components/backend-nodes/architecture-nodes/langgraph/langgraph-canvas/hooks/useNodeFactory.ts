@@ -57,7 +57,10 @@ import {
 import { generateDefaultTransformerCode } from "@/lib/utils/transformerCodeGenerator";
 import { toVarName } from "@/lib/compiler/utils";
 import { removeToolIdFromToolRefNodes } from "./utils/toolRefHelpers";
-import { removeMiddlewareIdFromMiddlewareRefNodes } from "./utils/middlewareRefHelpers";
+import {
+  ensureUniqueMiddlewareName,
+  removeMiddlewareIdFromMiddlewareRefNodes,
+} from "./utils/middlewareRefHelpers";
 
 interface UseNodeFactoryProps {
   setNodes: React.Dispatch<React.SetStateAction<LangGraphCanvasNode[]>>;
@@ -343,14 +346,18 @@ export function useNodeFactory({
         const mwId = `mw_${Date.now().toString(36).slice(-4)}`;
         setNodes((nds) => {
           const position = getCenterPosition(type, nds);
+          const uniqueName = ensureUniqueMiddlewareName(
+            label || "middleware",
+            nds,
+          );
           const newMiddlewareNode: MiddlewareNode = {
             id: mwId,
             type: LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
             position,
             data: {
-              label: label || "Middleware",
+              label: uniqueName,
               middlewareId: mwId,
-              name: "middleware",
+              name: uniqueName,
               type: DEFAULT_MIDDLEWARE_TYPE,
               humanInTheLoopConfig: {
                 interruptOn: { writeFile: true },

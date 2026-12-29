@@ -26,6 +26,8 @@ vi.mock("@xyflow/react", () => ({
     <div data-testid={`handle-${id}`} className={className} />
   ),
   Position: { Left: "left", Bottom: "bottom" },
+  useStore: (selector: (s: { nodes: Node[]; edges: Edge[] }) => unknown) =>
+    selector({ nodes: mockNodes, edges: mockEdges }),
   useReactFlow: () => ({
     setNodes: mockSetNodes,
     setEdges: mockSetEdges,
@@ -496,5 +498,76 @@ describe("LangGraphCanvasMiddlewareRefNode - Multi-Middleware List", () => {
     expect(newMw?.data?.name).toBe("middleware");
     const updatedRef = updatedNodes?.find((n: Node) => n.id === "mw_ref_1");
     expect(updatedRef?.data?.middlewareRefs).toEqual([newMw?.id]);
+  });
+
+  it("allows selecting a target Agent node via dropdown and syncs middlewareConfig", () => {
+    mockNodes = [
+      {
+        id: "mw_1",
+        type: LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
+        position: { x: 100, y: 100 },
+        data: { name: "middleware", type: "summarization" },
+      },
+      {
+        id: "mw_ref_1",
+        type: LANGGRAPH_CANVAS_NODE_MIDDLEWARE_REF,
+        position: { x: 350, y: 100 },
+        data: {
+          label: "middleware (Ref)",
+          refId: "mw_ref_1",
+          middlewareRefs: ["mw_1"],
+        },
+      },
+      {
+        id: "agent_1",
+        type: "langgraph_node",
+        position: { x: 650, y: 100 },
+        data: { name: "agentNode", label: "agentNode" },
+      },
+    ];
+    mockEdges = [];
+
+    const { rerender } = render(
+      <LangGraphCanvasMiddlewareRefNode
+        {...createProps({ middlewareRefs: ["mw_1"] })}
+      />,
+    );
+
+    const addAgentPicker = screen.getByTestId("target-agent-add-picker");
+    fireEvent.click(within(addAgentPicker).getByTestId("item-agent_1"));
+
+    const bindEdgeUpdater = mockSetEdges.mock.calls.find((call) => {
+      const next = call[0]?.(mockEdges);
+      return Array.isArray(next) && next.some((e: Edge) => e.target === "agent_1");
+    });
+    expect(bindEdgeUpdater).toBeDefined();
+    mockEdges = bindEdgeUpdater?.[0]?.(mockEdges);
+    expect(mockEdges).toHaveLength(1);
+    expect(mockEdges[0]?.source).toBe("mw_ref_1");
+    expect(mockEdges[0]?.target).toBe("agent_1");
+
+    // Enabling middlewareConfig on agent_1 should also be triggered
+    const enableAgentUpdater = mockSetNodes.mock.calls.find((call) => {
+      const next = call[0]?.(mockNodes);
+      const ag = next?.find((n: Node) => n.id === "agent_1");
+      return ag?.data?.middlewareConfig?.enabled === true;
+    });
+    expect(enableAgentUpdater).toBeDefined();
+
+    // Disconnect via unlink button
+    mockSetEdges.mockClear();
+    rerender(
+      <LangGraphCanvasMiddlewareRefNode
+        {...createProps({ middlewareRefs: ["mw_1"] })}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Disconnect from agentNode" }),
+    );
+    const unbindUpdater = mockSetEdges.mock.calls.find((call) => {
+      const next = call[0]?.(mockEdges);
+      return Array.isArray(next) && next.length === 0;
+    });
+    expect(unbindUpdater).toBeDefined();
   });
 });

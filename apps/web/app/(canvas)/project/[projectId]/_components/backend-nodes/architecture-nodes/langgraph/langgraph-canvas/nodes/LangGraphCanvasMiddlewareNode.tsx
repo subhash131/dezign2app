@@ -58,12 +58,16 @@ import {
   MIDDLEWARE_TYPE_SUBAGENT,
   MIDDLEWARE_TYPE_CUSTOM,
 } from "../constants";
+import { toast } from "sonner";
 import {
   StudioNodeCard,
   StudioNodeHeader,
   useStudioInspector,
 } from "./shared/StudioNodePrimitives";
-import { removeMiddlewareIdFromMiddlewareRefNodes } from "../hooks/utils/middlewareRefHelpers";
+import {
+  ensureUniqueMiddlewareName,
+  removeMiddlewareIdFromMiddlewareRefNodes,
+} from "../hooks/utils/middlewareRefHelpers";
 
 export const LangGraphCanvasMiddlewareNode = ({
   id,
@@ -105,11 +109,14 @@ export const LangGraphCanvasMiddlewareNode = ({
 
   const handleNameSave = () => {
     setIsEditingName(false);
-    let trimmed = nameValue.trim();
-    if (!trimmed) trimmed = "Middleware";
-    setNameValue(trimmed);
-    if (trimmed !== data.name) {
-      updateMiddlewareData({ name: trimmed });
+    const trimmed = nameValue.trim() || "middleware";
+    const uniqueName = ensureUniqueMiddlewareName(trimmed, getNodes(), id);
+    setNameValue(uniqueName);
+    if (uniqueName !== trimmed) {
+      toast.info(`Middleware name already exists; renamed to "${uniqueName}"`);
+    }
+    if (uniqueName !== data.name || uniqueName !== data.label) {
+      updateMiddlewareData({ name: uniqueName, label: uniqueName });
     }
   };
 

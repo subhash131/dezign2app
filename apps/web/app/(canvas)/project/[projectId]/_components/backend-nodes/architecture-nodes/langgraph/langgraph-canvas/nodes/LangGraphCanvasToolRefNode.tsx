@@ -18,6 +18,7 @@ import {
   RefSelectorCombobox,
   type RefSelectorComboboxOption,
 } from "./shared/RefSelectorCombobox";
+import { TargetAgentSelector } from "./shared/TargetAgentSelector";
 import type {
   LangGraphToolRefNode,
   LangGraphCanvasNode,
@@ -416,11 +417,6 @@ export const LangGraphCanvasToolRefNode = ({
       <div className="p-3 flex flex-col gap-2 nodrag">
         <div className="text-[9px] font-medium text-muted-foreground flex items-center justify-between">
           <span>Referenced Tools ({selectedMasters.length})</span>
-          {selectedMasters.length > 0 && (
-            <span className="text-emerald-600 dark:text-emerald-400 font-mono text-[9px]">
-              Bound to Agent
-            </span>
-          )}
         </div>
 
         {selectedMasters.length > 0 && (
@@ -544,6 +540,14 @@ export const LangGraphCanvasToolRefNode = ({
             </button>
           </div>
         )}
+
+        <TargetAgentSelector
+          refNodeId={id}
+          sourceHandle={HANDLE_TOOL_OUT}
+          targetHandle={HANDLE_TOOL_IN}
+          edgeStroke="#10b981"
+          accent="emerald"
+        />
       </div>
     </StudioNodeCard>
   );

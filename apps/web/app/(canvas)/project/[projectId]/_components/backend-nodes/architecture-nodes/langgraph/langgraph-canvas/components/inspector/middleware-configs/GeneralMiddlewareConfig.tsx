@@ -94,6 +94,11 @@ export function GeneralMiddlewareConfig({
           <LocalInput
             value={selectedMiddlewareData.name || ""}
             onChange={(e) => handleNameChange(e.target.value)}
+            onBlur={() => {
+              if (!selectedMiddlewareData.name?.trim()) {
+                handleNameChange("middleware");
+              }
+            }}
             className="h-7 text-xs font-mono bg-background"
             placeholder="middleware_name"
           />

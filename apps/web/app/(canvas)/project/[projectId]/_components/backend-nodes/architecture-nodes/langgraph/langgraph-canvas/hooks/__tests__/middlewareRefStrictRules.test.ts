@@ -5,6 +5,7 @@ import { useAgentResourceConnections } from "../useAgentResourceConnections";
 import { buildGraphData } from "../utils/serializer";
 import { buildInitialNodes, buildInitialEdges } from "../utils/initializers";
 import { buildContext } from "@/lib/compiler/langgraph/typescript/v1/context";
+import { ensureUniqueMiddlewareName } from "../utils/middlewareRefHelpers";
 import type {
   LangGraphCanvasNode,
   LangGraphCanvasEdge,
@@ -396,5 +397,28 @@ describe("Strict Middleware -> MiddlewareRef -> Agent Connection Rules & Multi-M
       edges,
     });
     expect(ctx.agentMiddlewareMap.get("agent_1")).toEqual(["mw_1", "mw_2"]);
+  });
+
+  it("enforces unique middleware names across canvas nodes", () => {
+    const existing: LangGraphCanvasNode[] = [
+      makeMiddleware("mw_1", "middleware"),
+      makeMiddleware("mw_2", "middleware_2"),
+      makeMiddleware("mw_3", "Rate_Limit"),
+    ];
+
+    expect(ensureUniqueMiddlewareName("middleware", existing)).toBe(
+      "middleware_3",
+    );
+    expect(ensureUniqueMiddlewareName("MIDDLEWARE", existing)).toBe(
+      "MIDDLEWARE_3",
+    );
+    expect(ensureUniqueMiddlewareName("rate_limit", existing)).toBe(
+      "rate_limit_2",
+    );
+    expect(ensureUniqueMiddlewareName("audit_log", existing)).toBe("audit_log");
+    // Excluding itself allows keeping its own current name
+    expect(ensureUniqueMiddlewareName("middleware", existing, "mw_1")).toBe(
+      "middleware",
+    );
   });
 });

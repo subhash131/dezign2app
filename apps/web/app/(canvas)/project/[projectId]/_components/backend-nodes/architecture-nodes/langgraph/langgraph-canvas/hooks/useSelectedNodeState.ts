@@ -43,6 +43,7 @@ import {
   LANGGRAPH_CANVAS_NODE_TYPES,
   LANGGRAPH_CANVAS_NODE_TYPES_REF,
 } from "../constants";
+import { ensureUniqueMiddlewareName } from "./utils/middlewareRefHelpers";
 
 interface UseSelectedNodeStateProps {
   nodes: LangGraphCanvasNode[];
@@ -191,13 +192,21 @@ export function useSelectedNodeState({
 
   const updateSelectedMiddleware = (changes: Partial<MiddlewareNodeData>) => {
     if (!selectedNodeId) return;
-    setNodes((nds) =>
-      nds.map((n) =>
+    setNodes((nds) => {
+      const resolvedName =
+        typeof changes.name === "string" && changes.name.trim().length > 0
+          ? ensureUniqueMiddlewareName(changes.name, nds, selectedNodeId)
+          : undefined;
+      const nextChanges =
+        resolvedName !== undefined
+          ? { ...changes, name: resolvedName, label: resolvedName }
+          : changes;
+      return nds.map((n) =>
         n.id === selectedNodeId && n.type === LANGGRAPH_CANVAS_NODE_MIDDLEWARE
-          ? { ...n, data: { ...n.data, ...changes } }
+          ? { ...n, data: { ...n.data, ...nextChanges } }
           : n,
-      ),
-    );
+      );
+    });
   };
 
   const updateSelectedMemory = (changes: Partial<MemoryNodeData>) => {

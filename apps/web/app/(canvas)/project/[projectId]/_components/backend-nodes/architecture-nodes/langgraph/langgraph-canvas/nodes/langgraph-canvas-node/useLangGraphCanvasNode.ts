@@ -46,8 +46,11 @@ import {
   LLM_PROVIDERS,
 } from "../../constants";
 
-import { removeMiddlewareIdFromMiddlewareRefNodes } from "../../hooks/utils/middlewareRefHelpers";
-import { computeMiddlewareRefLabel } from "../../hooks/utils/middlewareRefHelpers";
+import {
+  computeMiddlewareRefLabel,
+  ensureUniqueMiddlewareName,
+  removeMiddlewareIdFromMiddlewareRefNodes,
+} from "../../hooks/utils/middlewareRefHelpers";
 
 function isStateReducerRefNode(
   node: LangGraphCanvasNodeUnion | undefined,
@@ -544,7 +547,7 @@ export function useLangGraphCanvasNode({
 
     if (!masterMw) {
       masterId = `mw_${Date.now().toString(36).slice(-4)}`;
-      masterLabel = "Logging & Tracing";
+      masterLabel = ensureUniqueMiddlewareName("Logging & Tracing", allNodes);
       masterMw = {
         id: masterId,
         type: LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
@@ -553,8 +556,8 @@ export function useLangGraphCanvasNode({
           y: agentY + 240,
         },
         data: {
-          label: "Logging & Tracing",
-          name: "Logging & Tracing",
+          label: masterLabel,
+          name: masterLabel,
           middlewareId: masterId,
           type: DEFAULT_MIDDLEWARE_TYPE,
           humanInTheLoopConfig: {
