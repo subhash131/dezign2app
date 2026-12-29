@@ -88,6 +88,10 @@ export function getLangGraphStudioDataSignature(
     customReducers: normalized.customReducers ?? [],
     memoryConfig: normalized.memoryConfig ?? {},
     outputChannels: normalized.outputChannels ?? [],
+    startNodePosition: normalized.startNodePosition ?? null,
+    stateNodePosition: normalized.stateNodePosition ?? null,
+    endNodePosition: normalized.endNodePosition ?? null,
+    endNodes: normalized.endNodes ?? [],
     customLlmNodes: normalized.customLlmNodes ?? [],
     customLlmRefNodes: normalized.customLlmRefNodes ?? [],
     customToolRefNodes: normalized.customToolRefNodes ?? [],
@@ -119,6 +123,8 @@ export function useCanvasPersistence({
   onExternalSync,
 }: UseCanvasPersistenceProps) {
   const data = node.data;
+  const dataRef = useRef(data);
+  dataRef.current = data;
 
   // ── Build sanitized graph data ──
   const buildGraphData = useCallback(() => {
@@ -129,21 +135,21 @@ export function useCanvasPersistence({
       stateChannels,
       customReducers,
       memoryConfig,
-      data,
+      data: dataRef.current,
     });
-  }, [nodes, edges, inputChannels, stateChannels, customReducers, memoryConfig, data]);
+  }, [nodes, edges, inputChannels, stateChannels, customReducers, memoryConfig]);
 
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "idle">(
     "idle",
   );
   const isFirstRenderRef = useRef(true);
   const isExternalSyncingRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const saveSeqRef = useRef(0);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initialNormalizedData = normalizeLangGraphStudioData(data);
   const lastSavedDataRef = useRef<BackendNode["data"]>(initialNormalizedData);
-  const lastSavedJsonRef = useRef<string>(
-    JSON.stringify(initialNormalizedData),
-  );
+  const lastSavedSignatureRef = useRef<string | null>(null);
   const lastSyncedSignatureRef = useRef<string>(
     getLangGraphStudioDataSignature(data),
   );
@@ -152,17 +158,51 @@ export function useCanvasPersistence({
   const persistDiffRef = useRef(persistDiff);
   persistDiffRef.current = persistDiff;
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const commitData = useCallback(
-    (nextData: BackendNode["data"]) => {
+    async (nextData: BackendNode["data"], updateStatus = true) => {
       const prevData = lastSavedDataRef.current;
-      lastSyncedSignatureRef.current =
-        getLangGraphStudioDataSignature(nextData);
+      const nextSignature = getLangGraphStudioDataSignature(nextData);
+      lastSyncedSignatureRef.current = nextSignature;
       lastSavedDataRef.current = nextData;
-      lastSavedJsonRef.current = JSON.stringify(nextData);
+      lastSavedSignatureRef.current = nextSignature;
+
+      const seq = ++saveSeqRef.current;
+
       if (persistDiffRef.current) {
-        void persistDiffRef.current(prevData, nextData);
+        if (updateStatus && isMountedRef.current) {
+          setSaveStatus("saving");
+        }
+        try {
+          await persistDiffRef.current(prevData, nextData);
+          if (
+            updateStatus &&
+            isMountedRef.current &&
+            saveSeqRef.current === seq
+          ) {
+            setSaveStatus("saved");
+          }
+        } catch (err) {
+          console.error("[useCanvasPersistence] Auto-save failed:", err);
+          if (
+            updateStatus &&
+            isMountedRef.current &&
+            saveSeqRef.current === seq
+          ) {
+            setSaveStatus("idle");
+          }
+        }
       } else {
         updateNode(node.id, { data: nextData });
+        if (updateStatus && isMountedRef.current && saveSeqRef.current === seq) {
+          setSaveStatus("saved");
+        }
       }
     },
     [node.id, updateNode],
@@ -196,7 +236,8 @@ export function useCanvasPersistence({
         data,
       });
       lastSavedDataRef.current = syncedBuilt;
-      lastSavedJsonRef.current = JSON.stringify(syncedBuilt);
+      lastSavedSignatureRef.current =
+        getLangGraphStudioDataSignature(syncedBuilt);
       setSaveStatus("idle");
     }
   }, [data]);
@@ -205,6 +246,10 @@ export function useCanvasPersistence({
   useEffect(() => {
     if (isFirstRenderRef.current) {
       isFirstRenderRef.current = false;
+      const initialBuilt = buildGraphData();
+      lastSavedDataRef.current = initialBuilt;
+      lastSavedSignatureRef.current =
+        getLangGraphStudioDataSignature(initialBuilt);
       return;
     }
 
@@ -213,22 +258,28 @@ export function useCanvasPersistence({
       return;
     }
 
-    const currentData = buildGraphData();
-    const currentJson = JSON.stringify(currentData);
-
-    if (currentJson === lastSavedJsonRef.current) {
+    // Do not schedule saves or flash "Saving..." mid-drag on every mousemove frame.
+    if (nodes.some((n) => Boolean(n.dragging))) {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
       return;
     }
 
-    setSaveStatus("saving");
+    const currentData = buildGraphData();
+    const currentSignature = getLangGraphStudioDataSignature(currentData);
+
+    if (currentSignature === lastSavedSignatureRef.current) {
+      return;
+    }
 
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
     debounceTimerRef.current = setTimeout(() => {
       debounceTimerRef.current = null;
-      commitDataRef.current(currentData);
-      setSaveStatus("saved");
+      void commitDataRef.current(currentData, true);
     }, 400);
 
     return () => {
@@ -254,9 +305,9 @@ export function useCanvasPersistence({
   useEffect(() => {
     return () => {
       const currentData = buildGraphDataRef.current();
-      const currentJson = JSON.stringify(currentData);
-      if (currentJson !== lastSavedJsonRef.current) {
-        commitDataRef.current(currentData);
+      const currentSignature = getLangGraphStudioDataSignature(currentData);
+      if (currentSignature !== lastSavedSignatureRef.current) {
+        void commitDataRef.current(currentData, false);
       }
     };
   }, [node.id]);
@@ -268,7 +319,7 @@ export function useCanvasPersistence({
       debounceTimerRef.current = null;
     }
     const currentData = buildGraphData();
-    commitDataRef.current(currentData);
+    void commitDataRef.current(currentData, false);
     setSaveStatus("saved");
     toast.success("LangGraph saved!");
     onClose();

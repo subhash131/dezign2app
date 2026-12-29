@@ -109,8 +109,8 @@ export function buildInitialNodes(
       type: LANGGRAPH_CANVAS_NODE_MEMORY,
       position: checkpointerPos,
       data: {
-        label: "Checkpointer",
-        name: "Checkpointer",
+        label: "Graph Checkpointer",
+        name: "Graph Checkpointer",
         enabled: data.memoryConfig?.enabled ?? false,
         checkpointer: data.memoryConfig?.checkpointer || "postgres",
         checkpointerConnectionId: data.memoryConfig?.checkpointerNodeId,

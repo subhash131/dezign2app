@@ -181,4 +181,102 @@ describe("useCanvasPersistence external sync", () => {
 
     expect(onExternalSync).not.toHaveBeenCalled();
   });
+
+  it("does not trigger saving on node/edge selection changes or mid-drag frames, and only shows saving while persisting", async () => {
+    const initialNode = makeLangGraphNode([
+      { id: "step_1", name: "Planner", type: "llm_call" },
+    ]);
+    const initialNodes = buildInitialNodes(initialNode.data);
+    const initialEdges = buildInitialEdges(initialNode.data, initialNodes);
+    const updateNode = vi.fn();
+    const onClose = vi.fn();
+
+    let resolvePersist!: () => void;
+    const persistDiff = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePersist = resolve;
+        }),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ node, nodes, edges }) =>
+        useCanvasPersistence({
+          node,
+          updateNode,
+          persistDiff,
+          onClose,
+          nodes,
+          edges,
+          inputChannels: [...DEFAULT_LANGGRAPH_INPUT_CHANNELS],
+          stateChannels: [...DEFAULT_LANGGRAPH_STATE_CHANNELS],
+          customReducers: [],
+          memoryConfig: { ...DEFAULT_LANGGRAPH_MEMORY_CONFIG },
+        }),
+      {
+        initialProps: {
+          node: initialNode,
+          nodes: initialNodes,
+          edges: initialEdges,
+        },
+      },
+    );
+
+    expect(result.current.saveStatus).toBe("idle");
+
+    // 1. Selection changes on nodes & edges (clicks / Escape) should never trigger saving
+    const selectedNodes = initialNodes.map((n) =>
+      n.id === "step_1" ? { ...n, selected: true } : n,
+    );
+    const selectedEdges = initialEdges.map((e, idx) =>
+      idx === 0 ? { ...e, selected: true } : e,
+    );
+    rerender({ node: initialNode, nodes: selectedNodes, edges: selectedEdges });
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(result.current.saveStatus).toBe("idle");
+    expect(persistDiff).not.toHaveBeenCalled();
+
+    // 2. Active drag frames (dragging: true) should not trigger saving or call persistDiff
+    const draggingNodes = selectedNodes.map((n) =>
+      n.id === "step_1"
+        ? { ...n, dragging: true, position: { x: 500, y: 300 } }
+        : n,
+    );
+    rerender({ node: initialNode, nodes: draggingNodes, edges: selectedEdges });
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(result.current.saveStatus).toBe("idle");
+    expect(persistDiff).not.toHaveBeenCalled();
+
+    // 3. Drag end (dragging: false) schedules 400ms debounce without flashing "saving" prematurely
+    const droppedNodes = draggingNodes.map((n) =>
+      n.id === "step_1"
+        ? { ...n, dragging: false, position: { x: 520, y: 320 } }
+        : n,
+    );
+    rerender({ node: initialNode, nodes: droppedNodes, edges: selectedEdges });
+    expect(result.current.saveStatus).toBe("idle");
+
+    // Before 400ms debounce expires, persistDiff hasn't fired yet
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(persistDiff).not.toHaveBeenCalled();
+    expect(result.current.saveStatus).toBe("idle");
+
+    // After 400ms debounce fires, persistDiff executes and saveStatus becomes "saving" until it resolves
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(persistDiff).toHaveBeenCalledTimes(1);
+    expect(result.current.saveStatus).toBe("saving");
+
+    await act(async () => {
+      resolvePersist();
+    });
+    expect(result.current.saveStatus).toBe("saved");
+  });
 });

@@ -351,7 +351,7 @@ export function useCanvasNodeSync({
               ...n.data,
               label: "Graph Checkpointer",
               name: "Graph Checkpointer",
-              enabled: memoryConfig?.enabled !== false,
+              enabled: Boolean(memoryConfig?.enabled),
               checkpointer: memoryConfig?.checkpointer || "postgres",
               checkpointerConnectionId: memoryConfig?.checkpointerNodeId,
               threadIdKey: "thread_id",
@@ -420,7 +420,7 @@ export function useCanvasNodeSync({
           data: {
             label: "Graph Checkpointer",
             name: "Graph Checkpointer",
-            enabled: memoryConfig?.enabled !== false,
+            enabled: Boolean(memoryConfig?.enabled),
             checkpointer: memoryConfig?.checkpointer || "postgres",
             checkpointerConnectionId: memoryConfig?.checkpointerNodeId,
             threadIdKey: "thread_id",
@@ -442,16 +442,24 @@ export function useCanvasNodeSync({
         updated = [...updated, checkpointerNode];
       }
 
-      // Clean up legacy memory edges without valid handles
-      setEdges((edges) =>
-        edges.filter(
+      // Clean up legacy memory edges without valid handles (avoid creating a new array reference if none exist)
+      setEdges((edges) => {
+        const hasLegacyMemoryEdge = edges.some(
+          (edge) =>
+            edge.targetHandle === HANDLE_MEMORY_IN ||
+            edge.sourceHandle === HANDLE_MEMORY_OUT ||
+            edge.source.startsWith("mem_") ||
+            edge.source === NODE_ID_CHECKPOINTER,
+        );
+        if (!hasLegacyMemoryEdge) return edges;
+        return edges.filter(
           (edge) =>
             edge.targetHandle !== HANDLE_MEMORY_IN &&
             edge.sourceHandle !== HANDLE_MEMORY_OUT &&
             !edge.source.startsWith("mem_") &&
             edge.source !== NODE_ID_CHECKPOINTER,
-        ),
-      );
+        );
+      });
 
       return updated;
     });

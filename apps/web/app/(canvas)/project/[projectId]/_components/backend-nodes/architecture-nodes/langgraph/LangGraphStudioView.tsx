@@ -278,10 +278,14 @@ export function LangGraphStudioView({
     setSelectedNodeId(null);
     setActiveSideTab("inspector");
     setNodes((nds) =>
-      nds.map((n) => (n.selected ? { ...n, selected: false } : n)),
+      nds.some((n) => n.selected)
+        ? nds.map((n) => (n.selected ? { ...n, selected: false } : n))
+        : nds,
     );
     setEdges((eds) =>
-      eds.map((e) => (e.selected ? { ...e, selected: false } : e)),
+      eds.some((e) => e.selected)
+        ? eds.map((e) => (e.selected ? { ...e, selected: false } : e))
+        : eds,
     );
   }, [setSelectedNodeId, setActiveSideTab, setNodes, setEdges]);
 
@@ -813,7 +817,9 @@ export function LangGraphStudioView({
   const handleEdgeClick = useCallback(
     (_: React.MouseEvent, edge: LangGraphCanvasEdge) => {
       setEdges((eds) =>
-        eds.map((e) => ({ ...e, selected: e.id === edge.id })),
+        eds.some((e) => (e.id === edge.id ? !e.selected : Boolean(e.selected)))
+          ? eds.map((e) => ({ ...e, selected: e.id === edge.id }))
+          : eds,
       );
     },
     [setEdges],
