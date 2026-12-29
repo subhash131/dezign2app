@@ -328,6 +328,7 @@ export const langgraphInputChannelValidator = v.object({
       v.literal("transformer"),
     ),
   ),
+  reducerAction: v.optional(v.string()),
   transformerRef: v.optional(v.string()),
 });
 
@@ -1084,6 +1085,7 @@ const langgraphTransformerDefValidator = v.object({
   inputSchema: v.optional(
     v.array(
       v.object({
+        id: v.optional(v.string()),
         name: v.string(),
         type: v.string(),
         required: v.optional(v.boolean()),
@@ -1189,6 +1191,16 @@ export const langgraphResourcePayloadValidator = v.union(
       id: v.string(),
       label: v.optional(v.string()),
       reducerRef: v.optional(v.string()),
+      targetChannelKey: v.optional(v.string()),
+      mode: v.optional(
+        v.union(
+          v.literal("append"),
+          v.literal("set"),
+          v.literal("overwrite"),
+          v.literal("untracked"),
+        ),
+      ),
+      customValue: v.optional(v.string()),
       position: v.optional(langgraphPositionValidator),
     }),
   }),
@@ -1342,6 +1354,16 @@ export const langgraphConvexDataValidator = v.object({
         id: v.string(),
         label: v.optional(v.string()),
         reducerRef: v.optional(v.string()),
+        targetChannelKey: v.optional(v.string()),
+        mode: v.optional(
+          v.union(
+            v.literal("append"),
+            v.literal("set"),
+            v.literal("overwrite"),
+            v.literal("untracked"),
+          ),
+        ),
+        customValue: v.optional(v.string()),
         position: v.optional(langgraphPositionValidator),
       }),
     ),

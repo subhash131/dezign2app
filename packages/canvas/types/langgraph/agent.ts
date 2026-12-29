@@ -251,6 +251,9 @@ export interface CustomStateReducerRefNodeDefinition {
   id: string;
   label?: string;
   reducerRef?: string;
+  targetChannelKey?: string;
+  mode?: "append" | "set" | "overwrite" | "untracked";
+  customValue?: string;
   position?: { x: number; y: number };
 }
 

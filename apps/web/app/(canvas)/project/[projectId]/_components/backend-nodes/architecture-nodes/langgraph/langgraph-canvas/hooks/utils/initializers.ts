@@ -17,6 +17,7 @@ import type {
   LangGraphMiddlewareRefNode,
   LangGraphMemoryRefNode,
   LangGraphAgentRefNode,
+  LangGraphStateReducerRefNode,
   TransformerCanvasNode,
   TransformerRefCanvasNode,
   LangGraphTypesNode,
@@ -41,6 +42,7 @@ import {
   LANGGRAPH_CANVAS_NODE_MEMORY,
   LANGGRAPH_CANVAS_NODE_MEMORY_REF,
   LANGGRAPH_CANVAS_NODE_OUTPUT,
+  LANGGRAPH_CANVAS_NODE_STATE_REDUCER_REF,
   LANGGRAPH_CANVAS_NODE_TRANSFORMER,
   LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF,
   LANGGRAPH_CANVAS_NODE_TYPES,
@@ -232,6 +234,27 @@ export function buildInitialNodes(
     result.push(customAgentRefNode);
   });
 
+  const savedCustomStateReducerRefs = data.customStateReducerRefNodes || [];
+  savedCustomStateReducerRefs.forEach((sRef) => {
+    const reducerRefNode: LangGraphStateReducerRefNode = {
+      id: sRef.id,
+      type: LANGGRAPH_CANVAS_NODE_STATE_REDUCER_REF,
+      position: sRef.position || { x: 340, y: 300 },
+      data: {
+        label:
+          sRef.label ||
+          (sRef.targetChannelKey
+            ? `Mutate: ${sRef.targetChannelKey}`
+            : "State Reducer Ref"),
+        refId: sRef.id,
+        targetChannelKey: sRef.targetChannelKey,
+        mode: sRef.mode,
+        customValue: sRef.customValue,
+      },
+    };
+    result.push(reducerRefNode);
+  });
+
   const savedTools = data.toolDefinitions || [];
   savedTools.forEach((toolDef) => {
     const toolId = toolDef.id || toolDef.toolId || `tool_${Date.now()}`;
@@ -286,7 +309,23 @@ export function buildInitialNodes(
         humanInTheLoopConfig: mwDef.humanInTheLoopConfig,
         rateLimitConfig: mwDef.rateLimitConfig,
         loggingConfig: mwDef.loggingConfig,
+        summarizationConfig: mwDef.summarizationConfig,
+        modelCallLimitConfig: mwDef.modelCallLimitConfig,
+        toolCallLimitConfig: mwDef.toolCallLimitConfig,
+        modelFallbackConfig: mwDef.modelFallbackConfig,
+        piiConfig: mwDef.piiConfig,
+        todoListConfig: mwDef.todoListConfig,
+        llmToolSelectorConfig: mwDef.llmToolSelectorConfig,
+        toolRetryConfig: mwDef.toolRetryConfig,
+        modelRetryConfig: mwDef.modelRetryConfig,
+        toolEmulatorConfig: mwDef.toolEmulatorConfig,
+        contextEditingConfig: mwDef.contextEditingConfig,
+        providerToolSearchConfig: mwDef.providerToolSearchConfig,
+        filesystemConfig: mwDef.filesystemConfig,
+        subagentConfig: mwDef.subagentConfig,
         customBody: mwDef.customBody,
+        implementationMode: mwDef.implementationMode,
+        prompt: mwDef.prompt,
       },
     };
     result.push(mwNode);

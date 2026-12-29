@@ -77,6 +77,7 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
     version: z.number().default(2),
     recursionLimit: z.number().default(25),
     stepTimeoutMs: z.number().default(30000),
+    studioNormalized: z.boolean().optional(),
 
     inputChannels: z.array(inputChannelSchema).default([]),
     outputChannels: z.array(outputChannelSchema).optional().default([]),
@@ -251,6 +252,7 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
           name: z.string(),
           code: z.string(),
           description: z.string().optional(),
+          targetField: z.string().optional(),
         }),
       )
       .optional()
@@ -261,6 +263,9 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
           id: z.string(),
           label: z.string().optional(),
           reducerRef: z.string().optional(),
+          targetChannelKey: z.string().optional(),
+          mode: z.enum(["append", "set", "overwrite", "untracked"]).optional(),
+          customValue: z.string().optional(),
           position: z.object({ x: z.number(), y: z.number() }).optional(),
         }),
       )

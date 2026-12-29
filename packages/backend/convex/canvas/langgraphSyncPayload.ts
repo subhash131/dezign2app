@@ -319,6 +319,117 @@ function toPipelineStep(
   };
 }
 
+function normalizeInputChannelType(
+  value: LangGraphGraphRecord["inputChannels"][number]["type"],
+): SyncGraphPayload["inputChannels"][number]["type"] {
+  switch (value) {
+    case "string":
+    case "messages":
+    case "number":
+    case "boolean":
+    case "object":
+    case "array":
+      return value;
+    default:
+      return "object";
+  }
+}
+
+function normalizeResponseFormatPayload(
+  rf: LangGraphAgentRecord["responseFormat"],
+): SyncAgentPayload["responseFormat"] {
+  if (!rf) return undefined;
+  const schemaType =
+    rf.schemaType === "json_schema" ||
+    rf.schemaType === "zod" ||
+    rf.schemaType === "standard_schema"
+      ? rf.schemaType
+      : undefined;
+  return {
+    ...(rf.enabled !== undefined ? { enabled: rf.enabled } : {}),
+    ...(rf.strategy !== undefined ? { strategy: rf.strategy } : {}),
+    ...(schemaType !== undefined ? { schemaType } : {}),
+    ...(rf.schemaName !== undefined ? { schemaName: rf.schemaName } : {}),
+    ...(rf.schemaJson !== undefined ? { schemaJson: rf.schemaJson } : {}),
+    ...(rf.toolMessageContent !== undefined
+      ? { toolMessageContent: rf.toolMessageContent }
+      : {}),
+    ...(rf.handleErrorMode !== undefined
+      ? { handleErrorMode: rf.handleErrorMode }
+      : {}),
+    ...(rf.customErrorMessage !== undefined
+      ? { customErrorMessage: rf.customErrorMessage }
+      : {}),
+  };
+}
+
+function normalizeStateUpdateModeForSync(
+  mode: string | undefined,
+): "set" | "append" | "expression" | undefined {
+  switch (mode) {
+    case "set":
+    case "append":
+    case "expression":
+      return mode;
+    case "replace":
+    case "merge":
+      return "set";
+    case "custom":
+      return "expression";
+    default:
+      return undefined;
+  }
+}
+
+function normalizeResourcePayloadForSync(
+  payload: LangGraphResourceRecord["payload"],
+): SyncResourcePayload["payload"] {
+  if (payload.kind !== "transformer") {
+    return payload;
+  }
+  const t = payload.transformer;
+  return {
+    kind: "transformer",
+    transformer: {
+      id: t.id,
+      ...(t.label !== undefined ? { label: t.label } : {}),
+      ...(t.functionName !== undefined
+        ? { functionName: t.functionName }
+        : {}),
+      ...(t.scope !== undefined ? { scope: t.scope } : {}),
+      ...(t.isGlobal !== undefined ? { isGlobal: t.isGlobal } : {}),
+      ...(t.code !== undefined ? { code: t.code } : {}),
+      ...(t.inputSchema !== undefined
+        ? {
+            inputSchema: t.inputSchema.map((p) => ({
+              ...("id" in p && typeof p.id === "string" ? { id: p.id } : {}),
+              name: p.name,
+              type: p.type,
+              ...(p.required !== undefined ? { required: p.required } : {}),
+              ...(p.description !== undefined
+                ? { description: p.description }
+                : {}),
+            })),
+          }
+        : {}),
+      ...(t.returnSchema !== undefined
+        ? {
+            returnSchema: t.returnSchema.map((p, idx) => ({
+              id: p.id || `ret_${idx}`,
+              name: p.name,
+              type: p.type,
+              required: Boolean(p.required),
+              ...(p.description !== undefined
+                ? { description: p.description }
+                : {}),
+            })),
+          }
+        : {}),
+      ...(t.position !== undefined ? { position: t.position } : {}),
+    },
+  };
+}
+
 export function toSyncGraphPayload(
   g: LangGraphGraphRecord,
 ): SyncGraphPayload {
@@ -339,15 +450,20 @@ export function toSyncGraphPayload(
     inputChannels: g.inputChannels.map((ch) => ({
       ...(ch.id !== undefined ? { id: ch.id } : {}),
       key: ch.key,
-      type: ch.type,
+      type: normalizeInputChannelType(ch.type),
       ...(ch.required !== undefined ? { required: ch.required } : {}),
       ...(ch.description !== undefined ? { description: ch.description } : {}),
-      ...(ch.defaultValue !== undefined ? { defaultValue: ch.defaultValue } : {}),
+      ...(ch.defaultValue !== undefined && ch.defaultValue !== null
+        ? { defaultValue: ch.defaultValue }
+        : {}),
       ...(ch.source !== undefined ? { source: ch.source } : {}),
       ...(ch.stateChannelKey !== undefined
         ? { stateChannelKey: ch.stateChannelKey }
         : {}),
       ...(ch.transition !== undefined ? { transition: ch.transition } : {}),
+      ...(ch.reducerAction !== undefined
+        ? { reducerAction: ch.reducerAction }
+        : {}),
       ...(ch.transformerRef !== undefined
         ? { transformerRef: ch.transformerRef }
         : {}),
@@ -357,7 +473,9 @@ export function toSyncGraphPayload(
       type: ch.type,
       reducer: ch.reducer,
       ...(ch.description !== undefined ? { description: ch.description } : {}),
-      ...(ch.defaultValue !== undefined ? { defaultValue: ch.defaultValue } : {}),
+      ...(ch.defaultValue !== undefined && ch.defaultValue !== null
+        ? { defaultValue: ch.defaultValue }
+        : {}),
       ...(ch.customReducerCode !== undefined
         ? { customReducerCode: ch.customReducerCode }
         : {}),
@@ -474,10 +592,22 @@ export function toSyncAgentPayload(a: LangGraphAgentRecord): SyncAgentPayload {
       ? { langGraphTrackTokenUsage: a.langGraphTrackTokenUsage }
       : {}),
     ...(a.responseFormat !== undefined
-      ? { responseFormat: a.responseFormat }
+      ? { responseFormat: normalizeResponseFormatPayload(a.responseFormat) }
       : {}),
     ...(a.memoryConfig !== undefined ? { memoryConfig: a.memoryConfig } : {}),
-    ...(a.stateUpdates !== undefined ? { stateUpdates: a.stateUpdates } : {}),
+    ...(a.stateUpdates !== undefined
+      ? {
+          stateUpdates: a.stateUpdates.map((su) => {
+            const normalizedMode = normalizeStateUpdateModeForSync(su.mode);
+            return {
+              ...su,
+              ...(normalizedMode !== undefined
+                ? { mode: normalizedMode }
+                : {}),
+            };
+          }),
+        }
+      : {}),
     ...(a.customCode !== undefined ? { customCode: a.customCode } : {}),
     ...(a.nodeSteps !== undefined ? { nodeSteps: a.nodeSteps } : {}),
     ...(a.pipelineSteps !== undefined
@@ -499,7 +629,7 @@ export function toSyncResourcePayload(
     kind: r.kind,
     ...(r.label !== undefined ? { label: r.label } : {}),
     ...(r.position !== undefined ? { position: r.position } : {}),
-    payload: r.payload,
+    payload: normalizeResourcePayloadForSync(r.payload),
   };
 }
 
@@ -526,18 +656,48 @@ export function toSyncStepPayload(s: LangGraphStepRecord): SyncStepPayload {
     ...(s.transformerRef !== undefined
       ? { transformerRef: s.transformerRef }
       : {}),
-    ...(s.functionRef !== undefined ? { functionRef: s.functionRef } : {}),
+    ...(s.functionRef !== undefined
+      ? {
+          functionRef: {
+            name: s.functionRef.name,
+            ...(s.functionRef.importPath !== undefined
+              ? { importPath: s.functionRef.importPath }
+              : {}),
+          },
+        }
+      : {}),
     ...(s.inputBindings !== undefined
       ? { inputBindings: s.inputBindings.map(toBinding) }
       : {}),
     ...(s.outputVariable !== undefined
       ? { outputVariable: s.outputVariable }
       : {}),
-    ...(s.outputSchema !== undefined ? { outputSchema: s.outputSchema } : {}),
+    ...(s.outputSchema !== undefined
+      ? {
+          outputSchema: s.outputSchema.map((f) => ({
+            name: f.name,
+            type: f.type,
+            ...(f.required !== undefined ? { required: f.required } : {}),
+          })),
+        }
+      : {}),
     ...(s.pipelineSteps !== undefined
       ? { pipelineSteps: s.pipelineSteps.map(toPipelineStep) }
       : {}),
-    ...(s.stateUpdates !== undefined ? { stateUpdates: s.stateUpdates } : {}),
+    ...(s.stateUpdates !== undefined
+      ? {
+          stateUpdates: s.stateUpdates.map((su) => {
+            const normalizedMode = normalizeStateUpdateModeForSync(su.mode);
+            return {
+              channelKey: su.channelKey,
+              ...(su.value !== undefined ? { value: su.value } : {}),
+              ...(normalizedMode !== undefined
+                ? { mode: normalizedMode }
+                : {}),
+            };
+          }),
+        }
+      : {}),
     ...(s.position !== undefined ? { position: s.position } : {}),
   };
 }

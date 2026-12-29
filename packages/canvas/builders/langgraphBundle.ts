@@ -602,7 +602,16 @@ export function mergeLangGraphBundleIntoData(
     return rest;
   });
 
+  const hasNormalizedBundle =
+    graph !== undefined ||
+    bundle.tools.length > 0 ||
+    bundle.agents.length > 0 ||
+    bundle.resources.length > 0 ||
+    bundle.steps.length > 0 ||
+    bundle.edges.length > 0;
+
   const mergedFields: Partial<CanvasLangGraphNodeData> = {
+    ...(hasNormalizedBundle ? { studioNormalized: true } : {}),
     ...(graph?.recursionLimit !== undefined
       ? { recursionLimit: graph.recursionLimit }
       : {}),
