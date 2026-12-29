@@ -259,7 +259,7 @@ export function useCanvasPersistence({
     }
 
     // Do not schedule saves or flash "Saving..." mid-drag on every mousemove frame.
-    if (nodes.some((n) => Boolean(n.dragging))) {
+    if (nodes.some((n) => Reflect.get(n, "dragging") === true)) {
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
