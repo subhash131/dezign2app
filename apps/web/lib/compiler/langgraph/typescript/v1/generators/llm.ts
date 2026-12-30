@@ -1,6 +1,12 @@
 import type { LangGraphLLMNodeData } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/types";
+import { getLangGraphLlmBaseUrlEnvKey } from "@workspace/canvas";
 import type { CompileContext, LLMMeta, ToolMeta } from "../types";
-import { toIdentifier, getProviderPackage, getProviderClass } from "../utils";
+import {
+  toIdentifier,
+  getProviderPackage,
+  getProviderClass,
+  getEnvKey,
+} from "../utils";
 
 export function buildIndividualLLMFile(
   llmNode: { id: string; data: LangGraphLLMNodeData },
@@ -57,13 +63,44 @@ export function buildIndividualLLMFile(
     configLines.push(`  streamUsage: true,`);
   }
 
+  const envKey = getEnvKey(d);
+  if (cls === "ChatOpenAI" && envKey && envKey !== "OPENAI_API_KEY") {
+    configLines.push(
+      `  apiKey: process.env.${envKey} || process.env.OPENAI_API_KEY,`,
+    );
+  } else if (cls === "ChatGoogleGenerativeAI") {
+    const googleEnvKey = envKey || "GEMINI_API_KEY";
+    configLines.push(
+      `  apiKey: process.env.${googleEnvKey} || process.env.GOOGLE_API_KEY,`,
+    );
+  } else if (cls === "ChatGroq" && envKey && envKey !== "GROQ_API_KEY") {
+    configLines.push(
+      `  apiKey: process.env.${envKey} || process.env.GROQ_API_KEY,`,
+    );
+  } else if (
+    cls === "ChatAnthropic" &&
+    envKey &&
+    envKey !== "ANTHROPIC_API_KEY"
+  ) {
+    configLines.push(
+      `  apiKey: process.env.${envKey} || process.env.ANTHROPIC_API_KEY,`,
+    );
+  }
+
   const targetBaseUrl = d.baseUrl || d.url;
   if (targetBaseUrl) {
     if (d.provider === "ollama") {
-      configLines.push(`  baseUrl: "${targetBaseUrl}",`);
-    } else if (cls === "ChatOpenAI") {
+      const baseUrlEnvKey = getLangGraphLlmBaseUrlEnvKey(d);
       configLines.push(
-        `  configuration: {\n    baseURL: "${targetBaseUrl}",\n  },`,
+        `  baseUrl: process.env.${baseUrlEnvKey} || process.env.OLLAMA_BASE_URL || ${JSON.stringify(targetBaseUrl)},`,
+      );
+    } else if (cls === "ChatOpenAI") {
+      const baseUrlExpr =
+        d.provider === "custom"
+          ? `process.env.${getLangGraphLlmBaseUrlEnvKey(d)} || ${JSON.stringify(targetBaseUrl)}`
+          : JSON.stringify(targetBaseUrl);
+      configLines.push(
+        `  configuration: {\n    baseURL: ${baseUrlExpr},\n  },`,
       );
     }
   }

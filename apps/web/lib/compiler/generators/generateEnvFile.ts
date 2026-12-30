@@ -22,6 +22,7 @@ import {
   findEmailNodesForWebApp,
   findPaymentsNodesForWebApp,
   getDefaultNodeEnvVars,
+  resolveLangGraphEnvVarValue,
   EndpointLike,
   PipelineStepDraft,
   INTER_SERVICE_PROTOCOL_GRPC,
@@ -261,7 +262,14 @@ function resolveEnvValue(name: string, packageNode?: BackendNode): string {
   }
 
   const runtimeVal = resolveRuntimeEnvValue(name);
-  if (runtimeVal) {
+  if (
+    runtimeVal &&
+    !(
+      packageNode?.type === "langgraph" &&
+      runtimeVal === "http://localhost:8080" &&
+      resolveLangGraphEnvVarValue(packageNode.data, name)
+    )
+  ) {
     return runtimeVal;
   }
 
@@ -329,47 +337,8 @@ function resolveEnvValue(name: string, packageNode?: BackendNode): string {
   }
 
   if (packageNode?.type === "langgraph") {
-    const customLLMs = packageNode.data?.customLlmNodes || [];
-    for (const llm of customLLMs) {
-      const p = (llm.provider || "openai").toLowerCase();
-      const expectedKey =
-        p === "groq"
-          ? "GROQ_API_KEY"
-          : p === "openai"
-            ? "OPENAI_API_KEY"
-            : p === "anthropic"
-              ? "ANTHROPIC_API_KEY"
-              : p === "google"
-                ? "GEMINI_API_KEY"
-                : "LLM_API_KEY";
-
-      const rawHeader = llm.apiKeyHeader
-        ? String(llm.apiKeyHeader).replace(/^Bearer\s+/i, "").trim()
-        : "";
-
-      if (name === expectedKey || name === rawHeader) {
-        if (
-          rawHeader &&
-          (rawHeader.startsWith("gsk_") ||
-            rawHeader.startsWith("sk-") ||
-            rawHeader.startsWith("AIza") ||
-            rawHeader.length > 25 ||
-            /[^A-Z0-9_]/.test(rawHeader))
-        ) {
-          return rawHeader;
-        }
-        const key = llm.apiKey;
-        if (key) return key;
-      }
-
-      if (
-        (p === "ollama" || p === "custom") &&
-        (name.endsWith("_BASE_URL") || name === "OLLAMA_BASE_URL")
-      ) {
-        const targetUrl = llm.baseUrl || llm.url;
-        if (targetUrl) return targetUrl;
-      }
-    }
+    const resolved = resolveLangGraphEnvVarValue(packageNode.data, name);
+    if (resolved) return resolved;
 
     if (typeof window !== "undefined") {
       try {
@@ -380,11 +349,6 @@ function resolveEnvValue(name: string, packageNode?: BackendNode): string {
         const savedLgKey = localStorage.getItem(`dezign2app_lg_key_${prov}`);
         if (savedLgKey) return savedLgKey;
       } catch { }
-    }
-
-    const mem = packageNode.data?.memoryConfig;
-    if (mem && name === mem.checkpointerEnvVar && mem.connectionString) {
-      return mem.connectionString;
     }
   }
 

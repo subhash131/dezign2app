@@ -58,13 +58,17 @@ vi.mock("@/lib/utils/localEnvSync", () => ({
   fetchLocalEnvVariable: vi.fn().mockResolvedValue(""),
 }));
 
+const mockStoreUpdateNode = vi.fn();
+const mockStoreState = {
+  nodes: [] as Array<{ id: string; type: string; data: Record<string, unknown> }>,
+  edges: [] as Array<{ id: string; source: string; target: string }>,
+  endpoints: [] as Array<{ id: string; nodeId: string; pipelineSteps?: unknown[] }>,
+  updateNode: mockStoreUpdateNode,
+};
+
 vi.mock("@/lib/stores/backendCanvasStore", () => ({
   useBackendCanvasStore: {
-    getState: () => ({
-      nodes: [],
-      edges: [],
-      updateNode: vi.fn(),
-    }),
+    getState: () => mockStoreState,
   },
 }));
 
@@ -275,6 +279,138 @@ describe("LLMNodeInspector - Custom LLM Model Configuration", () => {
 
     expect(onUpdateLLM).toHaveBeenCalledWith(
       expect.objectContaining({ model: "qwen/qwen3.8-27b" })
+    );
+  });
+});
+
+describe("LangGraphCanvasLLMNode & LLMNodeInspector - .env key and value sync to ServiceNode", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockStoreState.nodes = [
+      {
+        id: "lg-1",
+        type: "langgraph",
+        data: {
+          label: "LangGraph Agent",
+          customLlmNodes: [
+            {
+              id: "llm_1",
+              label: "freeai",
+              provider: "custom",
+              url: "http://localhost:8080/v1",
+              baseUrl: "http://localhost:8080/v1",
+            },
+          ],
+          envVars: [],
+        },
+      },
+      {
+        id: "srv-1",
+        type: "service",
+        data: {
+          label: "API Service",
+          envVars: [],
+        },
+      },
+    ];
+    mockStoreState.edges = [
+      { id: "edge-1", source: "lg-1", target: "srv-1" },
+    ];
+    mockStoreState.endpoints = [];
+  });
+
+  it("syncs custom provider API key and base URL from LangGraphCanvasLLMNode to local .env, LangGraphNode, and connected ServiceNode", async () => {
+    const { saveLocalEnvVariable } = await import("@/lib/utils/localEnvSync");
+
+    render(
+      <LangGraphCanvasLLMNode
+        id="llm_1"
+        selected={false}
+        data={{
+          label: "freeai",
+          llmId: "llm_1",
+          provider: "custom",
+          model: "custom-model",
+          url: "http://localhost:8080/v1",
+          baseUrl: "http://localhost:8080/v1",
+        }}
+      />,
+    );
+
+    const urlInput = screen.getByDisplayValue("http://localhost:8080/v1");
+    fireEvent.change(urlInput, {
+      target: { value: "https://www.freeai.com/api/v1" },
+    });
+    fireEvent.blur(urlInput);
+
+    expect(saveLocalEnvVariable).toHaveBeenCalledWith(
+      "FREEAI_BASE_URL",
+      "https://www.freeai.com/api/v1",
+      undefined,
+    );
+
+    const keyInput = screen.getByPlaceholderText(/Bearer sk-... or secret token/i);
+    fireEvent.change(keyInput, {
+      target: { value: "Bearer sk-freeai-999" },
+    });
+    fireEvent.blur(keyInput);
+
+    expect(saveLocalEnvVariable).toHaveBeenCalledWith(
+      "CUSTOM_LLM_API_KEY",
+      "sk-freeai-999",
+      undefined,
+    );
+
+    const srvCalls = mockStoreUpdateNode.mock.calls.filter(
+      ([nodeId]) => nodeId === "srv-1",
+    );
+    expect(srvCalls.length).toBeGreaterThan(0);
+    const updatedEnvNames = (
+      srvCalls[srvCalls.length - 1]?.[1]?.data?.envVars || []
+    ).map((v: { name: string }) => v.name);
+    expect(updatedEnvNames).toContain("FREEAI_BASE_URL");
+    expect(updatedEnvNames).toContain("CUSTOM_LLM_API_KEY");
+  });
+
+  it("syncs custom base URL changes from LLMNodeInspector to FREEAI_BASE_URL and connected ServiceNode", async () => {
+    const { saveLocalEnvVariable } = await import("@/lib/utils/localEnvSync");
+    const onUpdateLLM = vi.fn();
+
+    render(
+      <LLMNodeInspector
+        selectedLLMData={{
+          id: "llm_1",
+          llmId: "llm_1",
+          label: "freeai",
+          provider: "custom",
+          model: "custom-model",
+          baseUrl: "http://localhost:8080/v1",
+        }}
+        onDeleteStep={vi.fn()}
+        onUpdateLLM={onUpdateLLM}
+      />,
+    );
+
+    const urlInput = screen.getByDisplayValue("http://localhost:8080/v1");
+    fireEvent.change(urlInput, {
+      target: { value: "https://api.freeai.dev/v1" },
+    });
+    fireEvent.blur(urlInput);
+
+    expect(saveLocalEnvVariable).toHaveBeenCalledWith(
+      "FREEAI_BASE_URL",
+      "https://api.freeai.dev/v1",
+      undefined,
+    );
+    expect(mockStoreUpdateNode).toHaveBeenCalledWith(
+      "srv-1",
+      expect.objectContaining({
+        data: expect.objectContaining({
+          envVars: expect.arrayContaining([
+            expect.objectContaining({ name: "FREEAI_BASE_URL" }),
+          ]),
+        }),
+      }),
     );
   });
 });

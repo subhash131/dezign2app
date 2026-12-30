@@ -9,6 +9,7 @@ import {
   parseResourceHandle,
 } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
+import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import {
   isBackendNode,
   isBackendEdgeType,
@@ -146,5 +147,6 @@ export function useStoreHydration(
     useSimulationStore
       .getState()
       .setTestCases(canvasElements.testCases || []);
+    useDiskSyncStore.getState().setHydratedScope(`${projectId}:all`);
   }, [canvasElements, storeProjectId, projectId]);
 }

@@ -10,6 +10,7 @@ import {
   EventWithNode,
   IdentityProviderWithNode,
 } from "@/lib/stores/backendCanvasStore";
+import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import {
   ensureLangGraphDataReachability,
   hasLegacyEmbeddedLangGraphData,
@@ -190,6 +191,7 @@ export function useBackendSync(
     if (needsReset) {
       hasHydrated.current = false;
       setIsHydrated(false);
+      useDiskSyncStore.getState().setHydratedScope(null);
       useBackendCanvasStore.getState().reset(projectId);
       useSimulationStore.setState({ testCases: [], selectedCaseId: undefined });
     }
@@ -199,6 +201,12 @@ export function useBackendSync(
     projectId: projectId as Id<"projects">,
     view,
   });
+
+  useEffect(() => {
+    if (initialElements === undefined) {
+      useDiskSyncStore.getState().setHydratedScope(null);
+    }
+  }, [initialElements, projectId, view]);
 
   const upsertNode = useMutation(api.canvas.upsertBackendNode);
   const syncWebPageSubResources = useMutation(api.canvas.syncWebPageSubResources);
@@ -818,6 +826,7 @@ export function useBackendSync(
       .getState()
       .setTestCases(initialElements.testCases || []);
     setIsHydrated(true);
+    useDiskSyncStore.getState().setHydratedScope(`${projectId}:${view}`);
   }, [initialElements, setNodesAndEdges, projectId, isPreviewMode, view]);
 
   // Handle view changes: swap active positions for existing nodes
@@ -957,6 +966,7 @@ export function useBackendSync(
       );
 
       try {
+        useDiskSyncStore.getState().beginLocalMutation(projectId);
         // 1. Execute all removals first so old edges and nodes in Convex are removed before any upserts
         await Promise.all([
           ...uniqueEdgeRemovals.map((id) =>
@@ -1250,6 +1260,8 @@ export function useBackendSync(
         );
       } catch (err) {
         console.error("Canvas backend sync failed:", err);
+      } finally {
+        useDiskSyncStore.getState().endLocalMutation(projectId);
       }
     }, 500);
 

@@ -1,5 +1,9 @@
 import type { LangGraphLLMNodeData, CanvasNodeData, StepNodeData } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/types";
 import {
+  getLangGraphLlmProviderEnvKey,
+  isLangGraphEnvVarRef,
+} from "@workspace/canvas";
+import {
   NODE_ID_START,
   NODE_ID_END,
   LANGGRAPH_CANVAS_NODE_NODE,
@@ -47,19 +51,16 @@ export function getProviderClass(provider?: string): string {
 }
 
 export function getEnvKey(data: LangGraphLLMNodeData): string | null {
-  if (data.apiKeyHeader) return data.apiKeyHeader;
-  switch (data.provider) {
-    case "openai":
-      return "OPENAI_API_KEY";
-    case "anthropic":
-      return "ANTHROPIC_API_KEY";
-    case "google":
-      return "GEMINI_API_KEY";
-    case "groq":
-      return "GROQ_API_KEY";
-    default:
-      return null;
+  if (data.apiKeyHeader) {
+    const cleaned = String(data.apiKeyHeader).replace(/^Bearer\s+/i, "").trim();
+    if (cleaned && isLangGraphEnvVarRef(cleaned)) {
+      return cleaned;
+    }
   }
+  if (data.provider === "ollama") {
+    return null;
+  }
+  return getLangGraphLlmProviderEnvKey(data.provider) || null;
 }
 
 export function getZodType(

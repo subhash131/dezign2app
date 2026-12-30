@@ -20,19 +20,10 @@ import {
   SelectSeparator,
 } from "@workspace/ui/components/select";
 import type { LangGraphLLMNodeData } from "@workspace/canvas";
-import type { BackendNode } from "@/types/canvas";
-
-type NodeEnvVarList = NonNullable<BackendNode["data"]["envVars"]>;
 import { LocalInput, LocalTextarea } from "../../../../common";
 import { LLM_PROVIDER_PRESETS } from "./constants";
-import {
-  saveLocalEnvVariable,
-  getLocalEnvVariable,
-  fetchLocalEnvVariable,
-} from "@/lib/utils/localEnvSync";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { syncLangGraphLlmConfigToEnv } from "@/lib/utils/langGraphEnvSync";
 import { useStudioPersistenceActions } from "../../context/StudioPersistenceContext";
-import { toast } from "sonner";
 
 interface LLMNodeInspectorProps {
   selectedLLMData: LangGraphLLMNodeData;
@@ -73,95 +64,29 @@ export function LLMNodeInspector({
     currentModels,
   ]);
 
+  const syncLlmEnv = (
+    changes: Partial<LangGraphLLMNodeData>,
+    notifyOnApiKeySave = false,
+  ) => {
+    syncLangGraphLlmConfigToEnv({
+      llmId: selectedLlmKey,
+      llmConfig: {
+        ...selectedLLMData,
+        ...changes,
+        id: selectedLlmKey,
+      },
+      prevLlmConfig: {
+        ...selectedLLMData,
+        id: selectedLlmKey,
+      },
+      studioPersistence,
+      notifyOnApiKeySave,
+    });
+  };
+
   const handleApiKeyChange = (val: string) => {
     onUpdateLLM?.({ apiKeyHeader: val });
-
-    const cleanVal = val.replace(/^Bearer\s+/i, "").trim();
-    if (!cleanVal) return;
-
-    const provider = (selectedLLMData.provider || "openai").toLowerCase();
-    const envVarName =
-      LLM_PROVIDER_PRESETS[provider]?.defaultApiKeyEnv ||
-      (provider === "groq" ? "GROQ_API_KEY" : `${provider.toUpperCase()}_API_KEY`);
-
-    if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem(`dezign2app_lg_key_${provider}`, cleanVal);
-        localStorage.setItem(`dezign2app_env_${envVarName}`, cleanVal);
-      } catch {}
-    }
-
-    saveLocalEnvVariable(envVarName, cleanVal)
-      .then((res) => {
-        if (res.success) {
-          toast.success(`Saved ${envVarName} to local .env`);
-        }
-      })
-      .catch(() => {});
-
-    const store = useBackendCanvasStore.getState();
-    const allCanvasNodes = store.nodes;
-    const parentLangGraphNode =
-      allCanvasNodes.find(
-        (n) =>
-          n.type === "langgraph" &&
-          (n.data?.customLlmNodes || []).some(
-            (llm) => llm.id === selectedLlmKey,
-          ),
-      ) || allCanvasNodes.find((n) => n.type === "langgraph");
-
-    const applyEnvVarUpdate = (targetNodeId: string, nextVars: NodeEnvVarList) => {
-      if (studioPersistence) {
-        studioPersistence.patchNodeEnvVars(targetNodeId, nextVars);
-        return;
-      }
-      const targetNode = store.nodes.find((n) => n.id === targetNodeId);
-      if (targetNode) {
-        store.updateNode(targetNodeId, {
-          data: {
-            ...targetNode.data,
-            envVars: nextVars,
-          },
-        });
-      }
-    };
-
-    if (parentLangGraphNode) {
-      const existingVars: NodeEnvVarList = parentLangGraphNode.data?.envVars || [];
-      if (!existingVars.some((v) => v.name === envVarName)) {
-        applyEnvVarUpdate(parentLangGraphNode.id, [
-          ...existingVars,
-          { id: `env-${Date.now()}`, name: envVarName },
-        ]);
-      }
-
-      const allEdges = store.edges;
-      const connectedEdges = allEdges.filter(
-        (e) =>
-          (e.source === parentLangGraphNode.id &&
-            allCanvasNodes.find((n) => n.id === e.target)?.type === "service") ||
-          (e.target === parentLangGraphNode.id &&
-            allCanvasNodes.find((n) => n.id === e.source)?.type === "service"),
-      );
-
-      for (const edge of connectedEdges) {
-        const serviceNodeId =
-          edge.source === parentLangGraphNode.id ? edge.target : edge.source;
-        const serviceNode = allCanvasNodes.find((n) => n.id === serviceNodeId);
-        if (serviceNode && serviceNode.type === "service") {
-          const srvVars: NodeEnvVarList = serviceNode.data?.envVars || [];
-          if (!srvVars.some((v) => v.name === envVarName)) {
-            applyEnvVarUpdate(serviceNode.id, [
-              ...srvVars,
-              {
-                id: `env-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                name: envVarName,
-              },
-            ]);
-          }
-        }
-      }
-    }
+    syncLlmEnv({ apiKeyHeader: val }, true);
   };
 
   const defaultBody = JSON.stringify(
@@ -214,7 +139,11 @@ export function LLMNodeInspector({
         <LocalInput
           className="h-8 text-xs bg-background/50"
           value={selectedLLMData.label || ""}
-          onChange={(e) => onUpdateLLM?.({ label: e.target.value })}
+          onChange={(e) => {
+            const nextLabel = e.target.value;
+            onUpdateLLM?.({ label: nextLabel });
+            syncLlmEnv({ label: nextLabel });
+          }}
         />
       </div>
 
@@ -225,16 +154,16 @@ export function LLMNodeInspector({
           value={activeProviderKey}
           onValueChange={(val: string) => {
             const preset = LLM_PROVIDER_PRESETS[val];
-            if (preset) {
-              onUpdateLLM?.({
-                provider: val,
-                url: preset.defaultUrl,
-                baseUrl: preset.defaultUrl,
-                model: preset.defaultModel,
-              });
-            } else {
-              onUpdateLLM?.({ provider: val });
-            }
+            const changes = preset
+              ? {
+                  provider: val,
+                  url: preset.defaultUrl,
+                  baseUrl: preset.defaultUrl,
+                  model: preset.defaultModel,
+                }
+              : { provider: val };
+            onUpdateLLM?.(changes);
+            syncLlmEnv(changes);
             setIsCustomModel(false);
           }}
         >
@@ -412,9 +341,11 @@ export function LLMNodeInspector({
                 activePreset?.defaultUrl ||
                 ""
               }
-              onChange={(e) =>
-                onUpdateLLM?.({ url: e.target.value, baseUrl: e.target.value })
-              }
+              onChange={(e) => {
+                const nextUrl = e.target.value;
+                onUpdateLLM?.({ url: nextUrl, baseUrl: nextUrl });
+                syncLlmEnv({ url: nextUrl, baseUrl: nextUrl });
+              }}
             />
           </div>
         </div>

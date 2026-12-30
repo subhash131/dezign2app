@@ -49,7 +49,7 @@ export const LLM_PROVIDER_PRESETS: Record<string, ProviderPreset> = {
     label: "Custom RAW API",
     defaultModel: "custom-model",
     defaultUrl: "http://localhost:8080/v1",
-    defaultApiKeyEnv: "CUSTOM_API_KEY",
+    defaultApiKeyEnv: "CUSTOM_LLM_API_KEY",
     models: [],
   },
 };

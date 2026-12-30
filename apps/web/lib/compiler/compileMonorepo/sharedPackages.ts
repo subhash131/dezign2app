@@ -39,8 +39,6 @@ import {
 import { compileGrpcPackages } from "../grpc";
 import { compileTransformerHelpers } from "../compileTransformerHelpers";
 import { compileStorageNodes } from "../compileStorageNodes";
-import { compileLangGraphNode } from "../compileLangGraphNode";
-import { toCamelCase } from "../langgraph/typescript/v1/utils";
 import { SimulationTestCase } from "@/types/canvas";
 import { compileFrontendNodes } from "../compileFrontendHelpers";
 import { compileExternalNodes } from "../compileExternalNodes";
@@ -48,6 +46,10 @@ import {
   compileWebSocketNodes,
   WebSocketPackageMeta,
 } from "../compileWebSocketNodes";
+import {
+  compileSingleLangGraphPackage,
+  mapCompiledDatabaseFiles,
+} from "./scopedPackageHelpers";
 
 export interface LangGraphPackageMeta {
   nodeId: string;
@@ -163,25 +165,7 @@ export function compileSharedPackages(
   // ── step 4 | @workspace/db (database packages) ───────────────────────────
   // ✦ emits: packages/db/** or packages/db/<packageFolder>/**
   const compiledDb = compileDatabaseNodes(nodes, edges, personas);
-  if (compiledDb.packages && compiledDb.packages.length > 0) {
-    compiledDb.packages.forEach((pkg) => {
-      pkg.files.forEach((f) => {
-        const targetPath = !pkg.packageFolder
-          ? `packages/db/${f.filename}`
-          : `packages/db/${pkg.packageFolder}/${f.filename}`;
-        // ✦ step-4 | db-package → packages/db/<path>
-        files.push({ filename: targetPath, language: f.language, content: f.content });
-      });
-    });
-  } else if (compiledDb.files.length > 0) {
-    compiledDb.files.forEach((f) => {
-      const targetPath = f.filename.startsWith("packages/")
-        ? f.filename
-        : `packages/db/${f.filename}`;
-      // ✦ step-4 | db-single → packages/db/<path>
-      files.push({ filename: targetPath, language: f.language, content: f.content });
-    });
-  }
+  files.push(...mapCompiledDatabaseFiles(compiledDb));
 
   // ── step 4.5 | @workspace/logger ─────────────────────────────────────────
   // ✦ emits: packages/logger/**
@@ -313,81 +297,24 @@ export function compileSharedPackages(
   const seenLgFolders = new Set<string>();
 
   langGraphNodes.forEach((lgNode) => {
-    const rawLabel = lgNode.data?.label || lgNode.id || "agent";
-    let folderName: string;
-    if (getUniqueLangGraphFolder) {
-      folderName = getUniqueLangGraphFolder(rawLabel, "agent");
-    } else {
-      const trimmed = rawLabel.trim();
-      const base = trimmed.replace(/[/\\?%*:|"<>]/g, "-").replace(/\s+/g, "-") || "agent";
-      folderName = base;
-      let counter = 1;
-      while (seenLgFolders.has(folderName.toLowerCase())) {
-        counter++;
-        folderName = `${base}-${counter}`;
-      }
-      seenLgFolders.add(folderName.toLowerCase());
-    }
-
-    const pkgSlug = folderName.toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "") || "agent";
-    const packageName = `@workspace/langgraph-${pkgSlug.replace(/^langgraph-/, "")}`;
-    const folderPath = `packages/langgraph/${folderName}`;
-    langGraphPackageFolders.push(folderPath);
-
-    // Resolve DB package name and engine if memoryConfig uses postgres
-    let dbPackageName: string | undefined;
-    let dbEngine: string | undefined;
-
-    const linkedDbNodeId = lgNode.data?.memoryConfig?.checkpointerNodeId;
-    const targetDb =
-      (linkedDbNodeId ? nodes.find((n) => n.id === linkedDbNodeId) : undefined) ||
-      nodes.find((n) => n.type === "database");
-
-    if (targetDb) {
-      dbEngine = targetDb.data?.dbEngine || targetDb.data?.provider || targetDb.data?.dbType;
-    }
-
-    if (lgNode.data?.memoryConfig?.checkpointer === "postgres") {
-      // During SQLite, the DB package uses better-sqlite3 and has no connection pool.
-      // Only link dbPackageName when the database engine is PostgreSQL and a package exists.
-      if (dbEngine !== "sqlite") {
-        const matchPkg = compiledDb.packages?.find((p) => p.dbEngine === "postgres");
-        if (matchPkg) {
-          dbPackageName = matchPkg.packageName;
-        }
-      }
-    }
-
-    // Resolve Redis package name if memoryConfig uses redis
-    let redisPackageName: string | undefined;
-    if (lgNode.data?.memoryConfig?.checkpointer === "redis") {
-      const matchRedis = compiledRedis.packages?.[0];
-      redisPackageName = matchRedis?.packageName || "@workspace/redis";
-    }
-
-    const lgResult = compileLangGraphNode(lgNode, {
+    const pkgOut = compileSingleLangGraphPackage({
+      lgNode,
+      allNodes: nodes,
+      compiledDb,
+      compiledRedis,
       testCases,
-      outputMode: "package",
-      packageName,
-      dbPackageName,
-      dbEngine,
-      redisPackageName,
+      seenFolders: seenLgFolders,
+      getUniqueLangGraphFolder,
     });
 
-    lgResult.files.forEach((f) => {
-      files.push({
-        filename: `${folderPath}/${f.filename}`,
-        language: f.language,
-        content: f.content,
-      });
-    });
-
+    langGraphPackageFolders.push(pkgOut.folderPath);
+    files.push(...pkgOut.files);
     langGraphPackages.push({
-      nodeId: lgNode.id,
-      label: rawLabel,
-      folderName,
-      packageName,
-      graphVarName: `${toCamelCase(rawLabel)}Graph`,
+      nodeId: pkgOut.nodeId,
+      label: pkgOut.label,
+      folderName: pkgOut.folderName,
+      packageName: pkgOut.packageName,
+      graphVarName: pkgOut.graphVarName,
     });
   });
 

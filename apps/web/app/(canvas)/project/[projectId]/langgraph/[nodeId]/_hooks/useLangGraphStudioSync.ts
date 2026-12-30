@@ -24,6 +24,7 @@ import {
   type EventWithNode,
 } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
+import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import type {
   BackendEdge,
   BackendNode,
@@ -123,10 +124,12 @@ export function useLangGraphStudioSync(
   useEffect(() => {
     const store = useBackendCanvasStore.getState();
     store.setPreviewMode(true);
+    useDiskSyncStore.getState().setHydratedScope(null);
     return () => {
       useBackendCanvasStore.getState().setPreviewMode(false);
+      useDiskSyncStore.getState().setHydratedScope(null);
     };
-  }, [projectId]);
+  }, [projectId, nodeId]);
 
   const hydratedParentNode = useMemo<BackendNode | undefined>(() => {
     if (!studioState?.parentNode || studioState.parentNode.type !== "langgraph") {
@@ -203,7 +206,8 @@ export function useLangGraphStudioSync(
       ...tc,
     }));
     useSimulationStore.setState({ testCases });
-  }, [studioState, catalog, hydratedParentNode, projectId]);
+    useDiskSyncStore.getState().setHydratedScope(`${projectId}:langgraph:${nodeId}`);
+  }, [studioState, catalog, hydratedParentNode, projectId, nodeId]);
 
   const isLoading = studioState === undefined || catalog === undefined;
 

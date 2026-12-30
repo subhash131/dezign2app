@@ -1,6 +1,7 @@
 import { PipelineStep, Parameter } from "@workspace/canvas/types";
 import { getDefaultNodeEnvVars } from "@workspace/canvas";
 import { toVarName } from "@/lib/compiler/utils";
+import { syncLangGraphNodeEnvValuesToLocalEnv } from "@/lib/utils/langGraphEnvSync";
 import { ConnectionContext } from "../types";
 import {
   appendStepToWebSocketListener,
@@ -449,6 +450,8 @@ export function handleLangGraphConnect({
       },
     });
   }
+
+  syncLangGraphNodeEnvValuesToLocalEnv(langGraphNode.data);
 
   return false;
 }

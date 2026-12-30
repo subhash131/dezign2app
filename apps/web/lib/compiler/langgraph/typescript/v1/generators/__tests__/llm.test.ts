@@ -31,7 +31,7 @@ function makeContext(): CompileContext {
 }
 
 describe("buildIndividualLLMFile", () => {
-  it("emits configuration.baseURL for ChatOpenAI custom provider", () => {
+  it("emits apiKey and configuration.baseURL from env with fallback for ChatOpenAI custom provider", () => {
     const code = buildIndividualLLMFile(
       {
         id: "llm_1",
@@ -41,6 +41,7 @@ describe("buildIndividualLLMFile", () => {
           provider: "custom",
           model: "auto/coding:free",
           baseUrl: "https://www.freeai.com/api/v1",
+          apiKeyHeader: "Bearer sk-secret-token",
         },
       },
       makeContext(),
@@ -49,11 +50,40 @@ describe("buildIndividualLLMFile", () => {
     );
 
     expect(code).toContain(`new ChatOpenAI({`);
-    expect(code).toContain(`configuration: {\n    baseURL: "https://www.freeai.com/api/v1",\n  },`);
+    expect(code).toContain(
+      `  apiKey: process.env.CUSTOM_LLM_API_KEY || process.env.OPENAI_API_KEY,`,
+    );
+    expect(code).toContain(
+      `configuration: {\n    baseURL: process.env.FREEAI_BASE_URL || "https://www.freeai.com/api/v1",\n  },`,
+    );
+    expect(code).not.toContain("sk-secret-token");
     expect(code).not.toMatch(/^  baseURL:/m);
   });
 
-  it("emits baseUrl for ChatOllama provider", () => {
+  it("uses custom env var reference in apiKeyHeader when provided", () => {
+    const code = buildIndividualLLMFile(
+      {
+        id: "llm_custom_ref",
+        data: {
+          llmId: "llm_custom_ref",
+          label: "freeai",
+          provider: "custom",
+          model: "auto/coding:free",
+          baseUrl: "https://www.freeai.com/api/v1",
+          apiKeyHeader: "FREEAI_API_KEY",
+        },
+      },
+      makeContext(),
+      new Map<string, LLMMeta>([["llm_custom_ref", { varName: "freeai", fileName: "freeai" }]]),
+      new Map<string, ToolMeta>(),
+    );
+
+    expect(code).toContain(
+      `  apiKey: process.env.FREEAI_API_KEY || process.env.OPENAI_API_KEY,`,
+    );
+  });
+
+  it("emits env-aware baseUrl for ChatOllama provider", () => {
     const code = buildIndividualLLMFile(
       {
         id: "llm_2",
@@ -71,6 +101,8 @@ describe("buildIndividualLLMFile", () => {
     );
 
     expect(code).toContain(`new ChatOllama({`);
-    expect(code).toContain(`  baseUrl: "http://localhost:11434",`);
+    expect(code).toContain(
+      `  baseUrl: process.env.LOCALOLLAMA_BASE_URL || process.env.OLLAMA_BASE_URL || "http://localhost:11434",`,
+    );
   });
 });

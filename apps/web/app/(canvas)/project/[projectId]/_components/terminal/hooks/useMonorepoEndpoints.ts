@@ -1,17 +1,23 @@
 "use client";
 
 import { useMemo, useRef } from "react";
+import { usePathname } from "next/navigation";
 import {
   useBackendCanvasStore,
   getCombinedCanvasNodes,
 } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
+import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import { useTestUsersStore } from "../../test-users/useTestUsersStore";
 import { useStudioMergedNodes } from "../../hooks/useStudioMergedNodes";
-import { compileMonorepo, CompiledMonorepoResult } from "@/lib/compiler";
+import { CompiledMonorepoResult } from "@/lib/compiler";
 import { resolveWebAppPort } from "@/lib/compiler/generators/dockerGenerator";
 import type { BackendNode, BackendEdge } from "@/types/canvas";
 import { ServiceEndpoint } from "../types";
+import {
+  compileScopedFilesForAutoSync,
+  resolveDiskAutoSyncScope,
+} from "../utils/scopedAutoSyncCompiler";
 
 function areCompilerNodesStructurallyEqual(a: BackendNode[], b: BackendNode[]): boolean {
   if (a === b) return true;
@@ -55,6 +61,8 @@ export function useMonorepoEndpoints(
 ) {
   // Structural selectors: ignore transient UI fields (position, dragging, selected, measured, zIndex)
   // so 1px node drags and selection changes never trigger full monorepo recompilation.
+  const pathname = usePathname();
+  const canvasView = useBackendCanvasStore((s) => s.canvasView);
   const storeProjectId = useBackendCanvasStore((s) => s.projectId);
   const rawNodes = useBackendCanvasStore(getCombinedCanvasNodes);
   const rawEdges = useBackendCanvasStore((s) => s.edges);
@@ -62,7 +70,31 @@ export function useMonorepoEndpoints(
   const events = useBackendCanvasStore((s) => s.events);
   const testCases = useSimulationStore((s) => s.testCases);
   const personas = useTestUsersStore((s) => s.personas);
+  const hydratedScope = useDiskSyncStore((s) => s.hydratedScope);
   const isProjectMismatch = Boolean(projectId && storeProjectId !== projectId);
+
+  const syncScope = useMemo(
+    () => resolveDiskAutoSyncScope(pathname, canvasView),
+    [pathname, canvasView],
+  );
+
+  const isScopeHydrated = useMemo(() => {
+    if (!projectId || isProjectMismatch || !hydratedScope) return false;
+    if (syncScope.kind === "langgraph") {
+      return hydratedScope === `${projectId}:langgraph:${syncScope.nodeId}`;
+    }
+    if (syncScope.kind === "schema") {
+      return hydratedScope === `${projectId}:schema` || hydratedScope === `${projectId}:all`;
+    }
+    if (pathname?.includes("/compiler")) {
+      return hydratedScope === `${projectId}:all` || hydratedScope === `${projectId}:architecture`;
+    }
+    return (
+      hydratedScope === `${projectId}:architecture` ||
+      hydratedScope === `${projectId}:sequence` ||
+      hydratedScope === `${projectId}:all`
+    );
+  }, [projectId, isProjectMismatch, hydratedScope, syncScope, pathname]);
 
   const stableNodesRef = useRef<BackendNode[]>(rawNodes);
   const baseNodes = useMemo(() => {
@@ -73,7 +105,9 @@ export function useMonorepoEndpoints(
     return rawNodes;
   }, [rawNodes]);
 
-  const nodes = useStudioMergedNodes(isProjectMismatch ? undefined : projectId, baseNodes);
+  const studioProjectId =
+    !isProjectMismatch && syncScope.kind === "architecture" ? projectId : undefined;
+  const nodes = useStudioMergedNodes(studioProjectId, baseNodes);
 
   const stableEdgesRef = useRef<BackendEdge[]>(rawEdges);
   const edges = useMemo(() => {
@@ -90,39 +124,49 @@ export function useMonorepoEndpoints(
     return raw.toLowerCase().endsWith("monorepo") ? raw : `${raw} Monorepo`;
   }, [projectName]);
 
-  // Compile Monorepo result on demand — never crash the canvas UI on stale/invalid nodes
-  const { monorepoResult, compileError } = useMemo((): {
-    monorepoResult: CompiledMonorepoResult;
-    compileError: string | null;
-  } => {
+  // Scoped compilation for live auto-save:
+  // - LangGraph page: only packages/langgraph/<folder>/**
+  // - Schema page: only packages/db/**
+  // - Architecture/other: everything except packages/langgraph/** and packages/db/**
+  const { monorepoResult, autoSyncFiles, compileError } = useMemo(() => {
     const emptyResult: CompiledMonorepoResult = {
       projectName: formattedProjectName,
       files: [],
       services: [],
       webClients: [],
     };
-    if (isProjectMismatch) {
-      return { monorepoResult: emptyResult, compileError: null };
+    if (isProjectMismatch || !isScopeHydrated) {
+      return { monorepoResult: emptyResult, autoSyncFiles: [], compileError: null };
     }
-    try {
-      return {
-        monorepoResult: compileMonorepo(
-          nodes,
-          endpoints,
-          events,
-          edges,
-          testCases,
-          formattedProjectName,
-          personas,
-        ),
-        compileError: null,
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.warn("[useMonorepoEndpoints] Background compilation failed:", message);
-      return { monorepoResult: emptyResult, compileError: message };
+    const result = compileScopedFilesForAutoSync({
+      scope: syncScope,
+      nodes,
+      edges,
+      endpoints,
+      events,
+      testCases,
+      formattedProjectName,
+      personas,
+    });
+    if (result.compileError) {
+      console.warn(
+        "[useMonorepoEndpoints] Background compilation failed:",
+        result.compileError,
+      );
     }
-  }, [isProjectMismatch, nodes, endpoints, events, edges, testCases, formattedProjectName, personas]);
+    return result;
+  }, [
+    isProjectMismatch,
+    isScopeHydrated,
+    syncScope,
+    nodes,
+    edges,
+    endpoints,
+    events,
+    testCases,
+    formattedProjectName,
+    personas,
+  ]);
 
   const files = monorepoResult.files;
 
@@ -219,6 +263,9 @@ export function useMonorepoEndpoints(
     formattedProjectName,
     monorepoResult,
     files,
+    autoSyncFiles,
+    autoSyncReady: isScopeHydrated && compileError === null,
+    syncScope,
     serviceEndpoints,
     compileError,
   };

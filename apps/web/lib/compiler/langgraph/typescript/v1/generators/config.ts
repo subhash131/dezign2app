@@ -64,14 +64,16 @@ export function buildEnvExample(ctx: CompileContext): string {
 
   const lines = envVars.map((v) => `${v}=your_api_key_here`);
 
-  if (ctx.input.memoryConfig?.checkpointer === "postgres") {
-    const envVar =
-      ctx.input.memoryConfig.checkpointerEnvVar || "POSTGRES_CHECKPOINTER_CONN_STRING";
-    lines.push(`${envVar}=postgresql://user:password@localhost:5432/dbname`);
-  } else if (ctx.input.memoryConfig?.checkpointer === "redis") {
-    const envVar =
-      ctx.input.memoryConfig.checkpointerEnvVar || "REDIS_CHECKPOINTER_URL";
-    lines.push(`${envVar}=redis://localhost:6379`);
+  if (ctx.input.memoryConfig?.enabled !== false) {
+    if (ctx.input.memoryConfig?.checkpointer === "postgres") {
+      const envVar =
+        ctx.input.memoryConfig.checkpointerEnvVar || "POSTGRES_CHECKPOINTER_CONN_STRING";
+      lines.push(`${envVar}=postgresql://user:password@localhost:5432/dbname`);
+    } else if (ctx.input.memoryConfig?.checkpointer === "redis") {
+      const envVar =
+        ctx.input.memoryConfig.checkpointerEnvVar || "REDIS_CHECKPOINTER_URL";
+      lines.push(`${envVar}=redis://localhost:6379`);
+    }
   }
 
   return lines.join("\n");

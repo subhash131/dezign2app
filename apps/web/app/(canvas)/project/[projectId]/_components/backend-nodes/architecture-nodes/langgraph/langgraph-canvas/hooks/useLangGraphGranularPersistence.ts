@@ -4,6 +4,7 @@ import { useCallback } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
+import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import {
   hasLegacyEmbeddedLangGraphData,
   splitLangGraphNodeData,
@@ -152,11 +153,16 @@ export function useLangGraphGranularPersistence(
 
       if (needsInitialMigration || totalOps > GRANULAR_DIFF_THRESHOLD) {
         const freshBundle = splitLangGraphNodeData(nodeId, nextData).bundle;
-        await syncStudioState(
-          sanitizeForConvex(
-            toSyncLangGraphStudioArgs(convexProjectId, freshBundle),
-          ),
-        );
+        useDiskSyncStore.getState().beginLocalMutation(projectId);
+        try {
+          await syncStudioState(
+            sanitizeForConvex(
+              toSyncLangGraphStudioArgs(convexProjectId, freshBundle),
+            ),
+          );
+        } finally {
+          useDiskSyncStore.getState().endLocalMutation(projectId);
+        }
         return;
       }
 
@@ -268,7 +274,12 @@ export function useLangGraphGranularPersistence(
         );
       }
 
-      await Promise.all(promises);
+      useDiskSyncStore.getState().beginLocalMutation(projectId);
+      try {
+        await Promise.all(promises);
+      } finally {
+        useDiskSyncStore.getState().endLocalMutation(projectId);
+      }
     },
     [
       nodeId,
