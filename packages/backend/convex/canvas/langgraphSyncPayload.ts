@@ -657,7 +657,6 @@ export function toSyncStepPayload(s: LangGraphStepRecord): SyncStepPayload {
     ...(s.interruptConfig !== undefined
       ? { interruptConfig: s.interruptConfig }
       : {}),
-    ...(s.customCode !== undefined ? { customCode: s.customCode } : {}),
     ...(s.routerConfig !== undefined ? { routerConfig: s.routerConfig } : {}),
     ...(s.tools !== undefined ? { tools: s.tools } : {}),
     ...(s.transformers !== undefined ? { transformers: s.transformers } : {}),

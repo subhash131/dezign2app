@@ -544,12 +544,6 @@ export const langgraphInterruptConfigValidator = v.object({
   timeoutMs: v.optional(v.number()),
 });
 
-export const langgraphCustomCodeValidator = v.object({
-  body: v.string(),
-  timeoutMs: v.optional(v.number()),
-  memoryLimitMb: v.optional(v.number()),
-});
-
 export const langgraphRetryPolicyValidator = v.object({
   maxAttempts: v.number(),
   backoffFactor: v.number(),
@@ -567,7 +561,6 @@ export const langgraphStepFieldsValidator = {
   humanGateConfig: v.optional(langgraphHumanGateConfigValidator),
   interruptConfig: v.optional(langgraphInterruptConfigValidator),
   vectorSearchConfig: v.optional(langgraphVectorStoreConfigValidator),
-  customCode: v.optional(langgraphCustomCodeValidator),
   routerConfig: v.optional(langgraphRouterConfigValidator),
   tools: v.optional(v.array(v.string())),
   transformers: v.optional(v.array(v.string())),
@@ -1417,7 +1410,6 @@ export const langgraphConvexDataValidator = v.object({
         humanGateConfig: v.optional(langgraphHumanGateConfigValidator),
         interruptConfig: v.optional(langgraphInterruptConfigValidator),
         vectorSearchConfig: v.optional(langgraphVectorStoreConfigValidator),
-        customCode: v.optional(langgraphCustomCodeValidator),
         routerConfig: v.optional(langgraphRouterConfigValidator),
         tools: v.optional(v.array(v.string())),
         transformers: v.optional(v.array(v.string())),
