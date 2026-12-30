@@ -342,7 +342,8 @@ export function buildDependencies(ctx: CompileContext): Record<string, string> {
   }
 
   // Checkpointer persistence dependencies
-  if (ctx.input.memoryConfig?.checkpointer === "postgres") {
+  const isCheckpointerEnabled = ctx.input.memoryConfig?.enabled !== false;
+  if (isCheckpointerEnabled && ctx.input.memoryConfig?.checkpointer === "postgres") {
     deps["@langchain/langgraph-checkpoint-postgres"] = "^1.0.5";
     deps["pg"] = "^8.13.1";
     if (
@@ -352,7 +353,7 @@ export function buildDependencies(ctx: CompileContext): Record<string, string> {
     ) {
       deps[ctx.input.dbPackageName] = "workspace:*";
     }
-  } else if (ctx.input.memoryConfig?.checkpointer === "redis") {
+  } else if (isCheckpointerEnabled && ctx.input.memoryConfig?.checkpointer === "redis") {
     deps["@langchain/langgraph-checkpoint-redis"] = "^1.0.11";
     deps["redis"] = "^4.7.0";
     if (ctx.input.redisPackageName && ctx.input.outputMode === "package") {

@@ -79,6 +79,8 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
     version: z.number().default(2),
     recursionLimit: z.number().default(25),
     stepTimeoutMs: z.number().default(30000),
+    trackTokenUsage: z.boolean().optional(),
+    langGraphTrackTokenUsage: z.boolean().optional(),
     studioNormalized: z.boolean().optional(),
 
     inputChannels: z.array(inputChannelSchema).default([]),
@@ -146,11 +148,13 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
     graphEdges: z.array(graphEdgeSchema).default([]),
     memoryConfig: z
       .object({
+        enabled: z.boolean().optional(),
         checkpointer: z.string().default("memory"),
         checkpointerConnectionId: z.string().optional(),
         checkpointerNodeId: z.string().optional(),
         checkpointerEnvVar: z.string().optional(),
         connectionString: z.string().optional(),
+        threadIdKey: z.string().optional(),
         threadScope: z.enum(["session", "user", "global"]).default("session"),
         autoSummarize: z.boolean().default(true),
         maxWindowMessages: z.number().default(10),

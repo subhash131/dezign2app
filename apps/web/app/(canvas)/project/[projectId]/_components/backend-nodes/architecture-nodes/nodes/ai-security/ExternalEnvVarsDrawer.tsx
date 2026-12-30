@@ -30,7 +30,10 @@ import {
   findPaymentsNodesForService,
   findPaymentsNodesForWebApp,
   getDefaultNodeEnvVars,
+  resolveLangGraphEnvVarEntries,
+  resolveLangGraphEnvVarValue,
 } from "@workspace/canvas";
+import { syncLangGraphNodeEnvValuesToLocalEnv } from "@/lib/utils/langGraphEnvSync";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
 import {
   authNodeRequiresBetterAuthSecret,
@@ -92,6 +95,26 @@ export function getFallbackEnvVarValue(node: BackendNode | null | undefined, var
     );
     if (name === fromKey) return node.data.defaultFromEmail || "";
     if (name === domainKey) return node.data.mailboxConfig?.receivingDomain || "";
+  }
+
+  if (node.type === "langgraph") {
+    return resolveLangGraphEnvVarValue(node.data, name);
+  }
+
+  if (node.type === "service" || node.type === "serverless" || node.type === "worker") {
+    try {
+      const store = useBackendCanvasStore.getState();
+      const lgNodes = findLangGraphNodesForService(
+        node,
+        store.nodes || [],
+        store.edges || [],
+        store.endpoints || [],
+      );
+      for (const lg of lgNodes) {
+        const lgVal = resolveLangGraphEnvVarValue(lg.data, name);
+        if (lgVal) return lgVal;
+      }
+    } catch {}
   }
 
   if (node.type === "service" || node.type === "webApp") {
@@ -219,10 +242,19 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
   onDelete,
 }) => {
   const [tempName, setTempName] = useState(name);
+  const prevFallbackRef = React.useRef(fallbackValue);
+  const isStalePlaceholder = useCallback(
+    (val: string) =>
+      val === "http://localhost:8080" &&
+      Boolean(fallbackValue) &&
+      fallbackValue !== "http://localhost:8080",
+    [fallbackValue],
+  );
   const [secretVal, setSecretVal] = useState<string>(() => {
     if (name === "PORT" && fallbackValue) return fallbackValue;
     const cached = getLocalEnvVariable(name);
-    return cached || fallbackValue || "";
+    if (cached && !isStalePlaceholder(cached)) return cached;
+    return fallbackValue || cached || "";
   });
   const [showSecret, setShowSecret] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
@@ -233,19 +265,25 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
   useEffect(() => {
     setTempName(name);
     const cached = getLocalEnvVariable(name);
-    const preferFallback = name === "PORT" && Boolean(fallbackValue);
+    const fallbackChanged =
+      prevFallbackRef.current !== fallbackValue && Boolean(fallbackValue);
+    prevFallbackRef.current = fallbackValue;
+    const preferFallback =
+      (name === "PORT" && Boolean(fallbackValue)) ||
+      fallbackChanged ||
+      isStalePlaceholder(cached);
     const resolved = preferFallback ? fallbackValue! : cached || fallbackValue || "";
     setSecretVal(resolved);
 
-    // If fallback exists (e.g. from node.data.connectionString) and wasn't cached yet,
-    // persist it to local .env and localStorage
+    // If fallback exists (e.g. from node.data.connectionString or LangGraph LLM config)
+    // and wasn't cached yet (or updated from node config), persist it to local .env and localStorage
     if (fallbackValue && (!cached || preferFallback) && name) {
       saveLocalEnvVariable(name, fallbackValue, projectId).catch(() => {});
     }
 
     if (name && !preferFallback) {
       fetchLocalEnvVariable(name, projectId).then((val) => {
-        if (val) {
+        if (val && !isStalePlaceholder(val)) {
           setSecretVal(val);
         } else if (fallbackValue) {
           setSecretVal(fallbackValue);
@@ -253,7 +291,7 @@ const EnvVarRow: React.FC<EnvVarRowProps> = ({
         }
       });
     }
-  }, [name, projectId, fallbackValue]);
+  }, [name, projectId, fallbackValue, isStalePlaceholder]);
 
   useEffect(() => {
     if (!name || isRowEditing) return;
@@ -502,6 +540,7 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
   const envVars = node?.data?.envVars || [];
   const dismissedAutoVarsRef = React.useRef<Set<string>>(new Set());
   const prevRequiresAuthSecretRef = React.useRef<boolean>(false);
+  const prevLgEnvValuesRef = React.useRef<Map<string, string>>(new Map());
   const betterAuthSecretVal = useLocalEnvValue("BETTER_AUTH_SECRET", projectId);
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -607,6 +646,52 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
             },
           });
         }
+        if (node.type === "langgraph") {
+          syncLangGraphNodeEnvValuesToLocalEnv(node.data, projectId, {
+            previousValues: prevLgEnvValuesRef.current,
+          });
+          const nextMap = new Map<string, string>();
+          for (const entry of resolveLangGraphEnvVarEntries(node.data)) {
+            if (entry.value) nextMap.set(entry.name, entry.value);
+          }
+          prevLgEnvValuesRef.current = nextMap;
+        }
+      } else if (node.type === "langgraph") {
+        let nextVars = node.data.envVars;
+        let changed = false;
+        const existingNames = new Set(
+          nextVars.map((v: { name?: string }) => v.name || ""),
+        );
+        for (const def of defaults) {
+          if (!existingNames.has(def.name) && !dismissedAutoVarsRef.current.has(def.name)) {
+            nextVars = [
+              ...nextVars,
+              {
+                id: `${def.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                name: def.name,
+                description: def.description,
+              },
+            ];
+            existingNames.add(def.name);
+            changed = true;
+          }
+        }
+        if (changed) {
+          updateNode(nodeId, {
+            data: {
+              ...node.data,
+              envVars: nextVars,
+            },
+          });
+        }
+        syncLangGraphNodeEnvValuesToLocalEnv(node.data, projectId, {
+          previousValues: prevLgEnvValuesRef.current,
+        });
+        const nextMap = new Map<string, string>();
+        for (const entry of resolveLangGraphEnvVarEntries(node.data)) {
+          if (entry.value) nextMap.set(entry.name, entry.value);
+        }
+        prevLgEnvValuesRef.current = nextMap;
       } else if (node.type === "auth") {
         const synced = syncBetterAuthSecret(
           node.data.envVars,
@@ -707,6 +792,7 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
           const existingNames = new Set(
             nextVars.map((v: { name?: string }) => v.name || ""),
           );
+          const nextLgMap = new Map<string, string>();
           for (const lgNode of connectedLangGraphNodes) {
             const lgVars = buildLangGraphEnvVarEntries(lgNode.data);
             for (const lv of lgVars) {
@@ -723,7 +809,14 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
                 changed = true;
               }
             }
+            syncLangGraphNodeEnvValuesToLocalEnv(lgNode.data, projectId, {
+              previousValues: prevLgEnvValuesRef.current,
+            });
+            for (const entry of resolveLangGraphEnvVarEntries(lgNode.data)) {
+              if (entry.value) nextLgMap.set(entry.name, entry.value);
+            }
           }
+          prevLgEnvValuesRef.current = nextLgMap;
         }
 
         if (changed) {
@@ -1106,6 +1199,10 @@ export const ExternalEnvVarsDrawer: React.FC<ExternalEnvVarsDrawerProps> = ({
                       } else if (clean === "GEMINI_API_KEY") {
                         try {
                           localStorage.setItem("dezign2app_lg_key_google", val);
+                        } catch {}
+                      } else if (clean === "CUSTOM_LLM_API_KEY" || clean === "CUSTOM_API_KEY") {
+                        try {
+                          localStorage.setItem("dezign2app_lg_key_custom", val);
                         } catch {}
                       }
 

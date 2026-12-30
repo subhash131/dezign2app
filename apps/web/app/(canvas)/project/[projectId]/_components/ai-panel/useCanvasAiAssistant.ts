@@ -8,6 +8,7 @@ import {
   getCombinedCanvasNodes,
 } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
+import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import { Id, Doc } from "@workspace/backend/_generated/dataModel";
 import { toast } from "sonner";
 import { BackendCanvasView } from "@/types/canvas";
@@ -58,6 +59,25 @@ import {
 } from "./chatSessionState";
 
 export { serializeBackendCanvasForAI };
+
+const READ_ONLY_AI_TOOLS = new Set([
+  "inspect_canvas_graph",
+  "query_canvas_nodes",
+  "get_node_details",
+  "search_architecture_nodes",
+  "traverse_architecture_graph",
+  "traverse_canvas_graph",
+  "audit_canvas_errors",
+  "get_system_design_context",
+  "get_webpage_sections",
+  "get_webpage_actions",
+  "get_webpage_components",
+  "get_webpage_hooks",
+  "get_webpage_realtime",
+  "inspect_studio_tree",
+  "inspect_studio_components",
+  "deliver_response",
+]);
 
 interface UseCanvasAiAssistantOptions {
   projectId: string;
@@ -1088,6 +1108,10 @@ export function useCanvasAiAssistant({
               status: status === "error" ? "error" : "done",
               error: typeof data.error === "string" ? data.error : undefined,
             });
+
+            if (status !== "error" && toolName && !READ_ONLY_AI_TOOLS.has(toolName)) {
+              useDiskSyncStore.getState().markHardSyncPending(projectId, "ai");
+            }
 
             updateSession(sessionKey, (prev) => ({
               ...prev,

@@ -119,7 +119,7 @@ export function Terminal({
     fallbackPickDirectory;
 
   // 2. Monorepo compilation & endpoints
-  const { formattedProjectName, files, serviceEndpoints } =
+  const { formattedProjectName, files, autoSyncFiles, autoSyncReady, serviceEndpoints } =
     useMonorepoEndpoints(projectName, projectId);
 
   // 3. Dynamic User-Created Terminal Sessions (Persistent across drawers/nodes)
@@ -141,15 +141,19 @@ export function Terminal({
     terminalRefs,
   });
 
-  // 4. Real-time automatic disk synchronization (Electron mode)
+  // 4. Real-time scoped auto-save + on-demand Hard Sync (Electron mode)
   const {
     syncStatus,
     lastSyncedAt,
+    hardSyncPending,
+    hardSyncReason,
     forceSyncNow,
   } = useAutoDiskSync({
     projectId,
+    projectName,
     outputDir,
-    files,
+    files: autoSyncFiles,
+    ready: autoSyncReady,
   });
 
   // Download project as ZIP (Browser / fallback mode)
@@ -338,6 +342,8 @@ export function Terminal({
                 downloadingZip={downloadingZip}
                 syncStatus={syncStatus}
                 lastSyncedAt={lastSyncedAt}
+                hardSyncPending={hardSyncPending}
+                hardSyncReason={hardSyncReason}
                 onForceSync={forceSyncNow}
               />
 
@@ -402,6 +408,12 @@ export function Terminal({
         sessionCount={sessions.length}
         hasRunningSession={hasRunningSession}
         outputDir={outputDir}
+        inElectron={inElectron}
+        syncStatus={syncStatus}
+        lastSyncedAt={lastSyncedAt}
+        hardSyncPending={hardSyncPending}
+        hardSyncReason={hardSyncReason}
+        onForceSync={forceSyncNow}
       />
     </>
   );

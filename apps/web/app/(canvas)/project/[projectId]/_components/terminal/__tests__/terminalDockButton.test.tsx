@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { TerminalDockButton } from "../components/TerminalDockButton";
 
 const mockUsePathname = vi.fn();
@@ -54,5 +54,28 @@ describe("TerminalDockButton", () => {
     );
 
     expect(container.firstChild).toBeNull();
+  });
+
+  it("renders Hard Sync button with pending indicator and triggers onForceSync", () => {
+    mockUsePathname.mockReturnValue("/project/proj-1");
+    const onForceSync = vi.fn();
+
+    render(
+      <TerminalDockButton
+        isOpen={false}
+        onToggleOpen={() => {}}
+        sessionCount={1}
+        hasRunningSession={false}
+        outputDir="/tmp/proj-1"
+        inElectron={true}
+        hardSyncPending={true}
+        hardSyncReason="mcp"
+        onForceSync={onForceSync}
+      />,
+    );
+
+    expect(screen.getByTestId("hard-sync-pending-indicator")).toBeDefined();
+    fireEvent.click(screen.getByText("Hard Sync"));
+    expect(onForceSync).toHaveBeenCalledTimes(1);
   });
 });

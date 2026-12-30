@@ -571,6 +571,164 @@ export function findPaymentsNodesForService<T extends EnvGraphNodeLike>(
   return paymentsNodes.filter((pn) => matchedIds.has(pn.id));
 }
 
+export interface ResolvedLangGraphEnvVar extends EnvVarTemplate {
+  value?: string;
+}
+
+/**
+ * Returns the canonical API key / primary env var name for a LangGraph LLM provider.
+ */
+export function getLangGraphLlmProviderEnvKey(provider?: string): string {
+  switch (provider?.toLowerCase()) {
+    case "groq":
+      return "GROQ_API_KEY";
+    case "openai":
+      return "OPENAI_API_KEY";
+    case "anthropic":
+      return "ANTHROPIC_API_KEY";
+    case "google":
+      return "GEMINI_API_KEY";
+    case "ollama":
+      return "OLLAMA_BASE_URL";
+    case "custom":
+      return "CUSTOM_LLM_API_KEY";
+    default:
+      return "LLM_API_KEY";
+  }
+}
+
+/**
+ * Returns true if the given apiKeyHeader string looks like an env var name reference
+ * (e.g. `MY_LLM_KEY`) rather than a literal secret token.
+ */
+export function isLangGraphEnvVarRef(raw: string): boolean {
+  const cleaned = raw.replace(/^Bearer\s+/i, "").trim();
+  return (
+    /^[A-Z][A-Z0-9_]*$/.test(cleaned) &&
+    !cleaned.startsWith("GSK_") &&
+    !cleaned.startsWith("SK_")
+  );
+}
+
+/**
+ * Returns the canonical `<LABEL>_BASE_URL` env var name for a custom or Ollama LLM node.
+ */
+export function getLangGraphLlmBaseUrlEnvKey(llm: CustomLlmNodeConfig): string {
+  const p = (llm.provider || "openai").toLowerCase();
+  const prefix =
+    (llm.label || p)
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_]+/g, "_")
+      .replace(/^_+|_+$/g, "") || p.toUpperCase();
+  return `${prefix}_BASE_URL`;
+}
+
+/**
+ * Resolves all environment variable entries and their configured values
+ * from a LangGraph node's `customLlmNodes` and `memoryConfig`.
+ */
+export function resolveLangGraphEnvVarEntries(
+  lgData?: NodeEnvDataConfig,
+): ResolvedLangGraphEnvVar[] {
+  const customLLMs = lgData?.customLlmNodes || [];
+  const vars: ResolvedLangGraphEnvVar[] = [];
+  const seen = new Map<string, ResolvedLangGraphEnvVar>();
+
+  const upsertVar = (entry: ResolvedLangGraphEnvVar) => {
+    const existing = seen.get(entry.name);
+    if (!existing) {
+      seen.set(entry.name, entry);
+      vars.push(entry);
+    } else if (!existing.value && entry.value) {
+      existing.value = entry.value;
+    }
+  };
+
+  customLLMs.forEach((llm: CustomLlmNodeConfig, idx: number) => {
+    const p = (llm.provider || "openai").toLowerCase();
+    const rawHeader = llm.apiKeyHeader
+      ? String(llm.apiKeyHeader).replace(/^Bearer\s+/i, "").trim()
+      : "";
+    let key = getLangGraphLlmProviderEnvKey(p);
+    let keyValue = "";
+
+    if (rawHeader && isLangGraphEnvVarRef(rawHeader)) {
+      key = rawHeader;
+      if (llm.apiKey) keyValue = String(llm.apiKey).trim();
+    } else if (p === "ollama") {
+      keyValue = String(llm.baseUrl || llm.url || "").trim();
+    } else if (rawHeader) {
+      keyValue = rawHeader;
+    } else if (llm.apiKey) {
+      keyValue = String(llm.apiKey).trim();
+    }
+
+    upsertVar({
+      id: `lg-llm-key-${idx}`,
+      name: key,
+      description: `API key for ${llm.label || p} (${llm.model || "default model"})`,
+      ...(keyValue ? { value: keyValue } : {}),
+    });
+
+    const targetUrl = String(llm.baseUrl || llm.url || "").trim();
+    if ((p === "ollama" || p === "custom") && targetUrl) {
+      const urlKey = getLangGraphLlmBaseUrlEnvKey(llm);
+      upsertVar({
+        id: `lg-llm-url-${idx}`,
+        name: urlKey,
+        description: `Base URL for ${llm.label || p} LLM endpoint`,
+        value: targetUrl,
+      });
+    }
+  });
+
+  if (vars.length === 0) {
+    upsertVar({
+      id: "lg-groq-key",
+      name: "GROQ_API_KEY",
+      description: "API key for Groq LLM provider",
+    });
+  }
+
+  if (
+    lgData?.memoryConfig?.enabled !== false &&
+    lgData?.memoryConfig?.checkpointerEnvVar
+  ) {
+    const cpConn = String(lgData.memoryConfig.connectionString || "").trim();
+    upsertVar({
+      id: "lg-checkpointer",
+      name: lgData.memoryConfig.checkpointerEnvVar,
+      description: `${lgData.memoryConfig.checkpointer || "Memory"} checkpointer connection string`,
+      ...(cpConn ? { value: cpConn } : {}),
+    });
+  }
+
+  return vars;
+}
+
+/**
+ * Resolves the configured value for a specific env var name from a LangGraph node's
+ * `customLlmNodes` or `memoryConfig`, or `""` if not configured.
+ */
+export function resolveLangGraphEnvVarValue(
+  lgData: NodeEnvDataConfig | undefined,
+  varName: string,
+): string {
+  if (!lgData || !varName) return "";
+  const cleanName = varName.trim().toUpperCase();
+  const entries = resolveLangGraphEnvVarEntries(lgData);
+  const direct = entries.find((e) => e.name.toUpperCase() === cleanName);
+  if (direct?.value) return direct.value;
+
+  // Support legacy CUSTOM_API_KEY lookup when CUSTOM_LLM_API_KEY is configured
+  if (cleanName === "CUSTOM_API_KEY") {
+    const customEntry = entries.find((e) => e.name === "CUSTOM_LLM_API_KEY");
+    if (customEntry?.value) return customEntry.value;
+  }
+  return "";
+}
+
 /**
  * Builds the full list of environment variable entries declared or implied by a LangGraph node
  * (combining its explicit `envVars` with `getDefaultNodeEnvVars("langgraph", lgData)`).
@@ -800,78 +958,11 @@ export function getDefaultNodeEnvVars(
   }
 
   if (nodeType === "langgraph") {
-    const customLLMs = nodeData?.customLlmNodes || [];
-    const vars: EnvVarTemplate[] = [];
-    const seen = new Set<string>();
-
-    const getProviderKey = (p?: string) => {
-      switch (p?.toLowerCase()) {
-        case "groq":
-          return "GROQ_API_KEY";
-        case "openai":
-          return "OPENAI_API_KEY";
-        case "anthropic":
-          return "ANTHROPIC_API_KEY";
-        case "google":
-          return "GEMINI_API_KEY";
-        case "ollama":
-          return "OLLAMA_BASE_URL";
-        case "custom":
-          return "CUSTOM_LLM_API_KEY";
-        default:
-          return "LLM_API_KEY";
-      }
-    };
-
-    customLLMs.forEach((llm: CustomLlmNodeConfig, idx: number) => {
-      const p = (llm.provider || "openai").toLowerCase();
-      let key = getProviderKey(p);
-      if (llm.apiKeyHeader) {
-        const raw = String(llm.apiKeyHeader).replace(/^Bearer\s+/i, "").trim();
-        if (/^[A-Z][A-Z0-9_]*$/.test(raw) && !raw.startsWith("GSK_") && !raw.startsWith("SK_")) {
-          key = raw;
-        }
-      }
-
-      if (!seen.has(key)) {
-        seen.add(key);
-        vars.push({
-          id: `lg-llm-key-${idx}`,
-          name: key,
-          description: `API key for ${llm.label || p} (${llm.model || "default model"})`,
-        });
-      }
-
-      if ((p === "ollama" || p === "custom") && (llm.baseUrl || llm.url)) {
-        const urlKey = `${(llm.label || p).toUpperCase().replace(/[^A-Z0-9_]/g, "_")}_BASE_URL`;
-        if (!seen.has(urlKey)) {
-          seen.add(urlKey);
-          vars.push({
-            id: `lg-llm-url-${idx}`,
-            name: urlKey,
-            description: `Base URL for ${llm.label || p} LLM endpoint`,
-          });
-        }
-      }
-    });
-
-    if (vars.length === 0) {
-      vars.push({
-        id: "lg-groq-key",
-        name: "GROQ_API_KEY",
-        description: "API key for Groq LLM provider",
-      });
-    }
-
-    if (nodeData?.memoryConfig?.enabled !== false && nodeData?.memoryConfig?.checkpointerEnvVar) {
-      vars.push({
-        id: "lg-checkpointer",
-        name: nodeData.memoryConfig.checkpointerEnvVar,
-        description: `${nodeData.memoryConfig.checkpointer || "Memory"} checkpointer connection string`,
-      });
-    }
-
-    return vars;
+    return resolveLangGraphEnvVarEntries(nodeData).map(({ id, name, description }) => ({
+      id,
+      name,
+      description,
+    }));
   }
 
   return [];
