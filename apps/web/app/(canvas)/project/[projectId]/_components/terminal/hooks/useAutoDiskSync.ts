@@ -12,6 +12,10 @@ import {
   type StudioDocumentRecord,
   type StudioNodeRowLike,
 } from "@/lib/compiler/mergeStudioIntoNodes";
+import {
+  mergeLangGraphBundlesIntoNodes,
+  type LangGraphBundleRecord,
+} from "@/lib/compiler/mergeLangGraphIntoNodes";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import { useTestUsersStore } from "../../test-users/useTestUsersStore";
@@ -252,18 +256,22 @@ export function useAutoDiskSync({
 
     try {
       const pid = projectId as Id<"projects">;
-      const [fullElements, dbStudioDocs, dbStudioNodes] = await Promise.all([
-        convex.query(api.canvas.getBackendElements, {
-          projectId: pid,
-          view: "all",
-        }),
-        convex.query(api.canvas.getStudioDocumentsByProject, {
-          projectId: pid,
-        }),
-        convex.query(api.canvas.getStudioNodesByProject, {
-          projectId: pid,
-        }),
-      ]);
+      const [fullElements, dbStudioDocs, dbStudioNodes, lgBundlesByNodeId] =
+        await Promise.all([
+          convex.query(api.canvas.getBackendElements, {
+            projectId: pid,
+            view: "all",
+          }),
+          convex.query(api.canvas.getStudioDocumentsByProject, {
+            projectId: pid,
+          }),
+          convex.query(api.canvas.getStudioNodesByProject, {
+            projectId: pid,
+          }),
+          convex.query(api.langgraph.getLangGraphBundleByProject, {
+            projectId: pid,
+          }),
+        ]);
 
       const fallbackTestCases = useSimulationStore.getState().testCases;
       const personas = useTestUsersStore.getState().personas;
@@ -276,10 +284,17 @@ export function useAutoDiskSync({
         dbStudioDocs as StudioDocumentRecord[] | undefined,
         dbStudioNodes as StudioNodeRowLike[] | undefined,
       );
-      const mergedNodes =
+      const studioMergedNodes =
         Object.keys(docsMap).length > 0
           ? mergeStudioDocumentsIntoNodes(hydrated.nodes, docsMap)
           : hydrated.nodes;
+      const mergedNodes =
+        lgBundlesByNodeId && Object.keys(lgBundlesByNodeId).length > 0
+          ? mergeLangGraphBundlesIntoNodes(
+              studioMergedNodes,
+              lgBundlesByNodeId as Record<string, LangGraphBundleRecord>,
+            )
+          : studioMergedNodes;
 
       const fullCompiled = compileMonorepo(
         mergedNodes,

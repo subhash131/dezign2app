@@ -57,6 +57,7 @@ vi.mock("sonner", () => ({
 
 import { useAutoDiskSync } from "../hooks/useAutoDiskSync";
 import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
+import { getFunctionName } from "convex/server";
 
 describe("useAutoDiskSync", () => {
   beforeEach(() => {
@@ -141,8 +142,8 @@ describe("useAutoDiskSync", () => {
     expect(result.current.hardSyncPending).toBe(false);
   });
 
-  it("runs full view='all' compilation with cleanStale: true and clears pending flag on forceSyncNow", async () => {
-    mockConvexQuery.mockImplementation(async (_fn: unknown, args: { view?: string }) => {
+  it("runs full view='all' + LangGraph bundle compilation with cleanStale: true and preserves checkpointer on forceSyncNow", async () => {
+    mockConvexQuery.mockImplementation(async (fn: unknown, args: { view?: string }) => {
       if (args?.view === "all") {
         return {
           nodes: [
@@ -169,6 +170,29 @@ describe("useAutoDiskSync", () => {
           identityProviders: [],
         };
       }
+      if (getFunctionName(fn as Parameters<typeof getFunctionName>[0]) === "langgraph:getLangGraphBundleByProject") {
+        return {
+          "lg-1": {
+            nodeId: "lg-1",
+            graph: {
+              inputChannels: [],
+              stateChannels: [
+                { key: "messages", type: "messages", reducer: "add_messages", defaultValue: [] },
+              ],
+              memoryConfig: {
+                enabled: true,
+                checkpointer: "postgres",
+                checkpointerNodeId: "db-1",
+              },
+            },
+            tools: [],
+            agents: [],
+            resources: [],
+            steps: [],
+            edges: [],
+          },
+        };
+      }
       return [];
     });
 
@@ -191,12 +215,18 @@ describe("useAutoDiskSync", () => {
       await result.current.forceSyncNow();
     });
 
-    expect(mockConvexQuery).toHaveBeenCalledTimes(3);
+    expect(mockConvexQuery).toHaveBeenCalledTimes(4);
     expect(mockWriteProject).toHaveBeenCalledTimes(1);
-    const writtenFiles = mockWriteProject.mock.calls[0]?.[1] as Array<{ filename: string }>;
-    expect(writtenFiles.some((f) => f.filename.startsWith("packages/langgraph/Agent-One/"))).toBe(
-      true,
+    const writtenFiles = mockWriteProject.mock.calls[0]?.[1] as Array<{
+      filename: string;
+      content: string;
+    }>;
+    const graphFile = writtenFiles.find(
+      (f) => f.filename === "packages/langgraph/Agent-One/src/graph.ts",
     );
+    expect(graphFile).toBeDefined();
+    expect(graphFile!.content).toContain("new PostgresSaver(pool)");
+    expect(graphFile!.content).toContain(".compile({ checkpointer })");
     expect(writtenFiles.some((f) => f.filename.startsWith("packages/db/"))).toBe(true);
     expect(mockWriteProject.mock.calls[0]?.[2]).toEqual({ cleanStale: true });
     expect(result.current.hardSyncPending).toBe(false);

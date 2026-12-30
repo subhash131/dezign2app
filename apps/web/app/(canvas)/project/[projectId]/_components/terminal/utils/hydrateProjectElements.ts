@@ -60,7 +60,11 @@ export function hydrateBackendElementsResult(
       const data: BackendNode["data"] =
         parsed && parsed.success
           ? parsed.data
-          : { label: row.data?.label ?? row.nodeId, position: pos };
+          : ({
+              label: row.data?.label ?? row.nodeId,
+              ...row.data,
+              position: pos,
+            } as BackendNode["data"]);
       return {
         id: row.nodeId,
         type: row.type,

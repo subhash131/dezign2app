@@ -26,6 +26,7 @@ export function buildAgentNodeFile(
   ctx: CompileContext,
   nodeMetaMap: Map<string, NodeMeta>,
   llmMetaMap: Map<string, LLMMeta>,
+  toolMetaMap?: Map<string, ToolMeta>,
 ): string {
   const d = agentNode.data;
   const nodeMeta = nodeMetaMap.get(agentNode.id);
@@ -56,6 +57,19 @@ export function buildAgentNodeFile(
   let bodyLines: string[] = [];
   let responseVar = "response";
   let hasLLM = false;
+  let hasInlineToolLoop = false;
+
+  const boundToolIds = ctx.agentToolsMap.get(agentNode.id) || [];
+  const hasExternalToolNode = ctx.stepNodes.some(
+    (s) => s.data.stepType === "tool_node",
+  );
+  const boundToolVars = [
+    ...new Set(
+      boundToolIds
+        .map((tid) => toolMetaMap?.get(tid)?.varName)
+        .filter((x): x is string => Boolean(x)),
+    ),
+  ];
 
   let outputVarMap = new Map<string, string>();
   if (hasConfiguredSteps) {
@@ -78,6 +92,7 @@ export function buildAgentNodeFile(
       addImport(`../llm/${llmMeta.fileName}`, [llmVar]);
     }
 
+    const inputMessagesExpr = systemPrompt && llmVar ? "messages" : "state.messages";
     if (systemPrompt && llmVar) {
       addImport("@langchain/core/messages", ["SystemMessage"]);
       bodyLines.push(`  const messages = [`);
@@ -86,11 +101,63 @@ export function buildAgentNodeFile(
       );
       bodyLines.push(`    ...state.messages,`);
       bodyLines.push(`  ];`);
-      bodyLines.push(`  const response = await ${llmVar}.invoke(messages);`);
+    }
+
+    if (llmVar && boundToolVars.length > 0 && !hasExternalToolNode) {
+      addImport("@langchain/core/messages", ["BaseMessage", "ToolMessage"]);
+      addImport("@langchain/core/tools", ["StructuredToolInterface"]);
+      addImport("../tools", boundToolVars);
       hasLLM = true;
+      hasInlineToolLoop = true;
+      bodyLines.push(
+        `  const toolRegistry = new Map<string, StructuredToolInterface>([${boundToolVars.join(", ")}].map((t) => [t.name, t]));`,
+      );
+      bodyLines.push(`  const loopMessages: BaseMessage[] = [];`);
+      bodyLines.push(`  let response = await ${llmVar}.invoke(${inputMessagesExpr});`);
+      bodyLines.push(`  loopMessages.push(response);`);
+      bodyLines.push(`  const MAX_TOOL_ITERATIONS = 8;`);
+      bodyLines.push(`  for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {`);
+      bodyLines.push(
+        `    const toolCalls = Array.isArray(response?.tool_calls) ? response.tool_calls : [];`,
+      );
+      bodyLines.push(`    if (toolCalls.length === 0) break;`);
+      bodyLines.push(`    for (const tc of toolCalls) {`);
+      bodyLines.push(`      const matchedTool = toolRegistry.get(tc.name);`);
+      bodyLines.push(`      let toolContent: string;`);
+      bodyLines.push(`      if (!matchedTool) {`);
+      bodyLines.push(
+        `        toolContent = JSON.stringify({ error: \`Tool "\${tc.name}" not found\` });`,
+      );
+      bodyLines.push(`      } else {`);
+      bodyLines.push(`        try {`);
+      bodyLines.push(
+        `          const toolResult = await matchedTool.invoke(tc.args ?? {});`,
+      );
+      bodyLines.push(
+        `          toolContent = typeof toolResult === "string" ? toolResult : JSON.stringify(toolResult);`,
+      );
+      bodyLines.push(`        } catch (err) {`);
+      bodyLines.push(
+        `          toolContent = JSON.stringify({ error: err instanceof Error ? err.message : String(err) });`,
+      );
+      bodyLines.push(`        }`);
+      bodyLines.push(`      }`);
+      bodyLines.push(`      loopMessages.push(`);
+      bodyLines.push(`        new ToolMessage({`);
+      bodyLines.push(`          content: toolContent,`);
+      bodyLines.push(`          tool_call_id: tc.id || "",`);
+      bodyLines.push(`          name: tc.name,`);
+      bodyLines.push(`        }),`);
+      bodyLines.push(`      );`);
+      bodyLines.push(`    }`);
+      bodyLines.push(
+        `    response = await ${llmVar}.invoke([...${inputMessagesExpr}, ...loopMessages]);`,
+      );
+      bodyLines.push(`    loopMessages.push(response);`);
+      bodyLines.push(`  }`);
     } else if (llmVar) {
       bodyLines.push(
-        `  const response = await ${llmVar}.invoke(state.messages);`,
+        `  const response = await ${llmVar}.invoke(${inputMessagesExpr});`,
       );
       hasLLM = true;
     } else {
@@ -118,7 +185,11 @@ export function buildAgentNodeFile(
   const returnEntries: string[] = [];
   const hasExplicitMessagesUpdate = stateUpdates.some((su) => su.channelKey === "messages");
   if (hasLLM && !hasExplicitMessagesUpdate) {
-    returnEntries.push(`    messages: [${responseVar}],`);
+    returnEntries.push(
+      hasInlineToolLoop
+        ? `    messages: loopMessages,`
+        : `    messages: [${responseVar}],`,
+    );
   }
 
   const isAgentStructured = Boolean(d.responseFormat?.enabled);

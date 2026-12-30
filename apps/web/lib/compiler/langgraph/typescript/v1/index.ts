@@ -154,7 +154,7 @@ export function compileLangGraph(input: CompileLangGraphInput): CompiledFile[] {
         files.push({
           filename: `src/nodes/${meta.fileName}.ts`,
           language: "typescript",
-          content: buildAgentNodeFile(agentNode, ctx, nodeMetaMap, llmMetaMap),
+          content: buildAgentNodeFile(agentNode, ctx, nodeMetaMap, llmMetaMap, toolMetaMap),
         });
       }
     }
