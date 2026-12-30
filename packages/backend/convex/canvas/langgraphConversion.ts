@@ -994,15 +994,6 @@ export function convexStepDocToRecord(
     ...(doc.interruptConfig !== undefined
       ? { interruptConfig: doc.interruptConfig }
       : {}),
-    ...(doc.customCode !== undefined
-      ? {
-          customCode: {
-            body: doc.customCode.body,
-            timeoutMs: doc.customCode.timeoutMs ?? 1000,
-            memoryLimitMb: doc.customCode.memoryLimitMb ?? 128,
-          },
-        }
-      : {}),
     ...(doc.routerConfig !== undefined
       ? { routerConfig: doc.routerConfig }
       : {}),
@@ -1781,7 +1772,6 @@ export async function insertLangGraphBundleIntoDb(
       ...(s.interruptConfig !== undefined
         ? { interruptConfig: s.interruptConfig }
         : {}),
-      ...(s.customCode !== undefined ? { customCode: s.customCode } : {}),
       ...(s.routerConfig !== undefined ? { routerConfig: s.routerConfig } : {}),
       ...(s.tools !== undefined ? { tools: s.tools } : {}),
       ...(s.transformers !== undefined ? { transformers: s.transformers } : {}),
@@ -2181,15 +2171,6 @@ export function extractBundleFromLegacyLangGraphDoc(
             : {}),
           ...(s.interruptConfig !== undefined
             ? { interruptConfig: s.interruptConfig }
-            : {}),
-          ...(s.customCode !== undefined
-            ? {
-                customCode: {
-                  body: s.customCode.body,
-                  timeoutMs: s.customCode.timeoutMs ?? 1000,
-                  memoryLimitMb: s.customCode.memoryLimitMb ?? 128,
-                },
-              }
             : {}),
           ...(s.routerConfig !== undefined
             ? { routerConfig: s.routerConfig }
