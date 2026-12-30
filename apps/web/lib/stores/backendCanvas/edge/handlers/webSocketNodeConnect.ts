@@ -38,6 +38,98 @@ function parseClientListenerHandle(handle?: string | null): string | null {
   return m?.[1] || null;
 }
 
+function resolveOrCreateWebSocketEmitStep({
+  existingSteps,
+  wsNode,
+  matchedEmitter,
+  insertBeforeReturn,
+}: {
+  existingSteps: PipelineStep[];
+  wsNode: ConnectionContext["sourceNode"];
+  matchedEmitter?: WebSocketEmitterItem;
+  insertBeforeReturn: boolean;
+}): { step: PipelineStep; nextSteps: PipelineStep[] | null } {
+  const existingStep = existingSteps.find(
+    (s) =>
+      s.type === "websocket_emit" &&
+      s.websocketNodeId === wsNode.id &&
+      (!matchedEmitter || s.websocketResourceId === matchedEmitter.id),
+  );
+  if (existingStep) {
+    return { step: existingStep, nextSteps: null };
+  }
+
+  const newStep = buildStepFromWebSocketEmitter({
+    wsNodeId: wsNode.id,
+    wsNodeLabel: wsNode.data?.label || "WebSocket",
+    emitter: matchedEmitter,
+    existingSteps,
+  });
+
+  const nextSteps = insertBeforeReturn
+    ? insertStepBeforeReturnResponse(existingSteps, newStep)
+    : [...existingSteps, newStep];
+
+  return { step: newStep, nextSteps };
+}
+
+function rewireEdgeToWsOutHandle({
+  set,
+  get,
+  newEdge,
+  invokerNodeId,
+  wsNodeId,
+  wsHandle,
+  stepId,
+}: {
+  set: ConnectionContext["set"];
+  get: ConnectionContext["get"];
+  newEdge: ConnectionContext["newEdge"];
+  invokerNodeId: string;
+  wsNodeId: string;
+  wsHandle?: string | null;
+  stepId: string;
+}): void {
+  const currentEdges = get().edges;
+  if (!currentEdges.some((e) => e.id === newEdge.id)) return;
+
+  const targetHandle = wsHandle ?? newEdge.targetHandle ?? null;
+  const sourceHandle = `ws-out-${stepId}`;
+  const hasDuplicate = currentEdges.some(
+    (e) =>
+      e.id !== newEdge.id &&
+      e.source === invokerNodeId &&
+      e.target === wsNodeId &&
+      (e.sourceHandle ?? null) === sourceHandle &&
+      (e.targetHandle ?? null) === targetHandle,
+  );
+
+  if (hasDuplicate) {
+    set({
+      edges: currentEdges.filter((e) => e.id !== newEdge.id),
+      pendingEdgeUpserts: get().pendingEdgeUpserts.filter(
+        (e) => e.id !== newEdge.id,
+      ),
+    });
+    return;
+  }
+
+  const normalizedEdge = {
+    ...newEdge,
+    source: invokerNodeId,
+    target: wsNodeId,
+    sourceHandle,
+    targetHandle,
+  };
+
+  set({
+    edges: currentEdges.map((e) => (e.id === newEdge.id ? normalizedEdge : e)),
+    pendingEdgeUpserts: get().pendingEdgeUpserts.map((e) =>
+      e.id === newEdge.id ? normalizedEdge : e,
+    ),
+  });
+}
+
 /**
  * Handles connections involving a dedicated `WebSocketNode` (`type: "websocket"`):
  * 0. WebSocketNode <-> WebSocketNode emitter-to-consumer mapping (`ws-emit-out-*` -> `ws-client-listen-in-*`, `ws-client-emit-out-*` -> `ws-listen-in-*`).
@@ -66,8 +158,15 @@ export function handleWebSocketNodeConnect({
     const tgtHandle = connection.targetHandle;
     const srcEmitterId = parseEmitterHandle(srcHandle);
     const srcClientEmitterId = parseClientEmitterHandle(srcHandle);
+    const srcListenerId = parseListenerHandle(srcHandle);
+    const srcClientListenerId = parseClientListenerHandle(srcHandle);
     const tgtClientListenerId = parseClientListenerHandle(tgtHandle);
     const tgtListenerId = parseListenerHandle(tgtHandle);
+    const tgtEmitterId = parseEmitterHandle(tgtHandle);
+    const tgtClientEmitterId = parseClientEmitterHandle(tgtHandle);
+    const isTargetEmitNode =
+      Boolean(tgtEmitterId || tgtClientEmitterId) ||
+      tgtHandle === "ws-node-in";
 
     if (srcEmitterId && tgtClientListenerId) {
       const srcEmitter = (sourceNode.data?.emitters || []).find(
@@ -152,6 +251,53 @@ export function handleWebSocketNodeConnect({
         toast.success(
           `Mapped client emitter "${srcClientEmitter.name || "event"}" to server consumer`,
         );
+      }
+    } else if ((srcListenerId || srcClientListenerId) && isTargetEmitNode) {
+      const isClientConsumer = Boolean(srcClientListenerId);
+      const consumerId = srcClientListenerId || srcListenerId!;
+      const listKey = isClientConsumer ? "clientListeners" : "listeners";
+      const consumerList: WebSocketListenerItem[] = Array.isArray(
+        sourceNode.data?.[listKey],
+      )
+        ? sourceNode.data[listKey]
+        : [];
+      const consumerItem = consumerList.find((l) => l.id === consumerId);
+      if (consumerItem) {
+        const matchedTargetEmitter = tgtEmitterId
+          ? (targetNode.data?.emitters || []).find((e) => e.id === tgtEmitterId)
+          : tgtClientEmitterId
+            ? (targetNode.data?.clientEmitters || []).find(
+                (e) => e.id === tgtClientEmitterId,
+              )
+            : undefined;
+        const { step, nextSteps } = resolveOrCreateWebSocketEmitStep({
+          existingSteps: consumerItem.pipelineSteps ?? [],
+          wsNode: targetNode,
+          matchedEmitter: matchedTargetEmitter,
+          insertBeforeReturn: false,
+        });
+        if (nextSteps) {
+          get().updateNode(sourceNode.id, {
+            data: {
+              ...sourceNode.data,
+              [listKey]: consumerList.map((l) =>
+                l.id === consumerId ? { ...l, pipelineSteps: nextSteps } : l,
+              ),
+            },
+          });
+          toast.success(
+            `Added WebSocket step${matchedTargetEmitter?.name ? ` (${matchedTargetEmitter.name})` : ""} to listener "${consumerItem.name || consumerId}"`,
+          );
+        }
+        rewireEdgeToWsOutHandle({
+          set,
+          get,
+          newEdge,
+          invokerNodeId: sourceNode.id,
+          wsNodeId: targetNode.id,
+          wsHandle: tgtHandle,
+          stepId: step.id,
+        });
       }
     }
     return false;
@@ -486,13 +632,21 @@ export function handleWebSocketNodeConnect({
     return false;
   }
 
-  // Case 3: Service / Serverless / Worker endpoint or event -> WebSocketNode (emitter or node handle)
+  // Case 3: Service / Serverless / Worker / API Gateway endpoint or event -> WebSocketNode (emitter or node handle)
   const isServiceInvoker =
     otherNode.type === "service" ||
     otherNode.type === "serverless" ||
-    otherNode.type === "worker";
+    otherNode.type === "worker" ||
+    otherNode.type === "api_gateway";
 
   if (!isServiceInvoker) {
+    return false;
+  }
+
+  if (
+    wsHandle?.startsWith("ws-listen-in-") ||
+    wsHandle?.startsWith("ws-client-listen-in-")
+  ) {
     return false;
   }
 
@@ -528,45 +682,54 @@ export function handleWebSocketNodeConnect({
     get(),
   );
 
-  const buildNextSteps = (existingSteps: PipelineStep[]): PipelineStep[] | null => {
-    const alreadyExists = existingSteps.some(
-      (s) =>
-        s.type === "websocket_emit" &&
-        s.websocketNodeId === wsNode.id &&
-        (!matchedEmitter || s.websocketResourceId === matchedEmitter.id),
-    );
-    if (alreadyExists) return null;
-
-    const newStep = buildStepFromWebSocketEmitter({
-      wsNodeId: wsNode.id,
-      wsNodeLabel: wsNode.data?.label || "WebSocket",
-      emitter: matchedEmitter,
-      existingSteps,
-    });
-
-    return insertStepBeforeReturnResponse(existingSteps, newStep);
-  };
-
   if (endpointId) {
     const endpoint = get().endpoints.find((e) => e.id === endpointId);
     if (!endpoint) return false;
-    const nextSteps = buildNextSteps(endpoint.pipelineSteps ?? []);
+    const { step, nextSteps } = resolveOrCreateWebSocketEmitStep({
+      existingSteps: endpoint.pipelineSteps ?? [],
+      wsNode,
+      matchedEmitter,
+      insertBeforeReturn: true,
+    });
     if (nextSteps) {
       get().updateEndpoint(endpointId, { pipelineSteps: nextSteps });
       toast.success(
         `Added WebSocket step${matchedEmitter?.name ? ` (${matchedEmitter.name})` : ""} to ${endpoint.name || endpoint.type || "endpoint"}`,
       );
     }
+    rewireEdgeToWsOutHandle({
+      set,
+      get,
+      newEdge,
+      invokerNodeId: otherNode.id,
+      wsNodeId: wsNode.id,
+      wsHandle,
+      stepId: step.id,
+    });
   } else if (consumedEventId) {
     const event = (get().events || []).find((e) => e.id === consumedEventId);
     if (!event) return false;
-    const nextSteps = buildNextSteps(event.pipelineSteps ?? []);
+    const { step, nextSteps } = resolveOrCreateWebSocketEmitStep({
+      existingSteps: event.pipelineSteps ?? [],
+      wsNode,
+      matchedEmitter,
+      insertBeforeReturn: true,
+    });
     if (nextSteps) {
       get().updateEvent(consumedEventId, { pipelineSteps: nextSteps });
       toast.success(
         `Added WebSocket step${matchedEmitter?.name ? ` (${matchedEmitter.name})` : ""} to event "${event.name || consumedEventId}"`,
       );
     }
+    rewireEdgeToWsOutHandle({
+      set,
+      get,
+      newEdge,
+      invokerNodeId: otherNode.id,
+      wsNodeId: wsNode.id,
+      wsHandle,
+      stepId: step.id,
+    });
   }
 
   return false;

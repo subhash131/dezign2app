@@ -1,5 +1,5 @@
-import React from "react";
-import { Handle, Position } from "@xyflow/react";
+import React, { useEffect } from "react";
+import { Handle, Position, useUpdateNodeInternals } from "@xyflow/react";
 import { Settings } from "lucide-react";
 import { PipelineStep } from "@/types/canvas";
 import { cn } from "@workspace/ui/lib/utils";
@@ -48,7 +48,16 @@ export const WebSocketSubHandles: React.FC<WebSocketSubHandlesProps> = ({
     (s) => s.setActiveConfigItem,
   );
   const nodes = useBackendCanvasStore((s) => s.nodes);
+  const updateNodeInternals = useUpdateNodeInternals();
   const wsSteps = getWebSocketEmittingSteps(pipelineSteps);
+  const wsStepsKey = wsSteps.map((s) => s.id).join("|");
+
+  useEffect(() => {
+    if (wsStepsKey && typeof updateNodeInternals === "function") {
+      updateNodeInternals(nodeId);
+    }
+  }, [nodeId, wsStepsKey, updateNodeInternals]);
+
   if (wsSteps.length === 0) return null;
 
   const resolvedPosition =

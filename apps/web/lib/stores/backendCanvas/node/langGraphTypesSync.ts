@@ -9,12 +9,6 @@ import { toPascalCase } from "@/lib/compiler/utils";
 import { toCamelCase } from "@/lib/utils";
 import { getLastIndex } from "../utils";
 
-export interface BuildLangGraphTypesResult {
-  typesNode: BackendNode;
-  typesEdge: BackendEdge;
-  isExistingNode: boolean;
-}
-
 export const LANGGRAPH_MESSAGE_FIELDS: CustomTypeField[] = [
   {
     id: "f-msg-content",
@@ -52,6 +46,12 @@ export const LANGGRAPH_MESSAGE_FIELDS: CustomTypeField[] = [
     description: "Response metadata (token counts, finish reasons, headers)",
   },
 ];
+
+export interface BuildLangGraphTypesResult {
+  typesNode: BackendNode;
+  typesEdge: BackendEdge;
+  isExistingNode: boolean;
+}
 
 /**
  * Checks if a TypesNode was derived from a specific LangGraph node.

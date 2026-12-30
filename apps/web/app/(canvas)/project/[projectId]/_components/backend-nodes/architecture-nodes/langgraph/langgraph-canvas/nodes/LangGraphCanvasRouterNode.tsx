@@ -1,6 +1,6 @@
 import React from "react";
 import { NodeProps, Handle, Position } from "@xyflow/react";
-import { GitBranch } from "lucide-react";
+import { AlertCircle, AlertTriangle, GitBranch } from "lucide-react";
 import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_LEFT_OFFSET_CLASS,
@@ -14,6 +14,7 @@ import {
   StudioNodeHeader,
   useStudioInspector,
 } from "./shared/StudioNodePrimitives";
+import type { GraphNodeError } from "../utils/graphValidation";
 
 export function LangGraphCanvasRouterNode({
   id,
@@ -22,11 +23,14 @@ export function LangGraphCanvasRouterNode({
 }: NodeProps<StepNode>) {
   const openInspector = useStudioInspector();
   const branches = data.routerConfig?.branches || [];
+  const graphError = (data as { graphError?: GraphNodeError }).graphError;
+  const hasError = Boolean(graphError);
 
   return (
     <StudioNodeCard
       accent="sky"
       selected={selected}
+      hasError={hasError}
       className="min-w-[260px] max-w-[340px]"
     >
       <Handle
@@ -36,21 +40,45 @@ export function LangGraphCanvasRouterNode({
         className={cn(
           CANVAS_HANDLE_CLASS,
           CANVAS_HANDLE_LEFT_OFFSET_CLASS,
-          "!bg-sky-500 !border-2 !border-background hover:!scale-125 transition-transform z-10",
+          "!border-2 !border-background hover:!scale-125 transition-transform z-10",
+          graphError?.missingIn ? "!bg-destructive animate-pulse" : "!bg-sky-500",
         )}
-        title="Router input"
+        title={graphError?.missingIn ? "Missing incoming flow from START" : "Router input"}
       />
 
       <StudioNodeHeader
         accent="sky"
+        hasError={hasError}
         icon={GitBranch}
         eyebrow="Conditional Router"
         label={data.label || "Conditional Router"}
+        badges={
+          graphError ? (
+            <span
+              className="text-[8px] font-mono px-1.5 py-0.2 rounded font-semibold bg-destructive/20 text-destructive border border-destructive/30 flex items-center gap-0.5 shrink-0"
+              title={graphError.message}
+            >
+              <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+              {graphError.type === "disconnected"
+                ? "DISCONNECTED"
+                : graphError.type === "unreachable_from_start"
+                  ? "UNREACHABLE"
+                  : "DEAD END"}
+            </span>
+          ) : undefined
+        }
         onConfigure={() => openInspector(id)}
         configureTitle="Configure Router"
         onDelete={data.onDeleteStep}
         deleteTitle="Delete router"
       />
+
+      {graphError && (
+        <div className="px-3 py-1.5 bg-destructive/10 border-b border-destructive/25 flex items-center gap-1.5 text-[10px] text-destructive font-medium leading-tight nodrag">
+          <AlertCircle size={12} className="shrink-0 text-destructive animate-pulse" />
+          <span>{graphError.message}</span>
+        </div>
+      )}
 
       <div className="flex flex-col gap-1.5 p-3">
         {branches.length === 0 ? (

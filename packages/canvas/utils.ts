@@ -1903,6 +1903,29 @@ export function resolveInputTransition(
   return "direct";
 }
 
+/**
+ * Checks if a reducer action name is valueless (e.g. reset, clear, toggle, empty, pop).
+ * Supports composite action labels like "reset | clear".
+ */
+export function isValuelessReducerAction(action?: string): boolean {
+  if (!action) return false;
+  const parts = action
+    .toLowerCase()
+    .trim()
+    .split("|")
+    .map((p) => p.trim());
+  return parts.some(
+    (p) =>
+      p === "reset" ||
+      p === "clear" ||
+      p === "toggle" ||
+      p === "empty" ||
+      p === "pop" ||
+      p.startsWith("clear_") ||
+      p.startsWith("reset_"),
+  );
+}
+
 function mergeAckLayer(
   base: SocketIoEventDeliveryOptions["ack"],
   layer: SocketIoEventDeliveryOptions["ack"] | undefined,

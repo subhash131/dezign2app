@@ -28,10 +28,9 @@ export interface StartNodeTestingTabProps {
   graphLabel?: string;
 }
 
-export type ExecutionMode = "server" | "browser";
 export type LLMProvider = "groq" | "openai" | "anthropic";
 export type ActiveSubTab = "trace" | "logs" | "state" | "checkpoints" | "db";
-export type TraceViewMode = "output" | "logs" | "batches" | "req" | "raw" | "state" | "config";
+export type TraceViewMode = "output" | "tools" | "logs" | "batches" | "req" | "raw" | "state" | "config";
 export type BatchFormatMode = "event" | "delta" | "raw";
 
 export interface AppliedStateUpdate {
@@ -95,6 +94,19 @@ export interface ConnectedTool {
   id: string;
   name: string;
   source?: string;
+  used?: boolean;
+  callCount?: number;
+}
+
+export interface ExecutedToolCall {
+  id?: string;
+  toolId?: string;
+  name: string;
+  args?: Record<string, unknown>;
+  result?: unknown;
+  error?: string;
+  status?: "success" | "error";
+  durationMs?: number;
 }
 
 export interface ConnectedMiddleware {

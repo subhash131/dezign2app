@@ -1,5 +1,5 @@
 import React from "react";
-import { Bot, Settings, Sparkles, Trash } from "lucide-react";
+import { AlertTriangle, Bot, Settings, Sparkles, Trash } from "lucide-react";
 import { LocalInput } from "../../../../common";
 
 interface NodeHeaderProps {
@@ -13,6 +13,9 @@ interface NodeHeaderProps {
   toggleExpand?: () => void;
   onConfigure?: () => void;
   handleDelete: () => void;
+  hasError?: boolean;
+  errorBadgeLabel?: string;
+  errorTitle?: string;
 }
 
 export const NodeHeader: React.FC<NodeHeaderProps> = ({
@@ -24,18 +27,48 @@ export const NodeHeader: React.FC<NodeHeaderProps> = ({
   dataName,
   onConfigure,
   handleDelete,
+  hasError = false,
+  errorBadgeLabel,
+  errorTitle,
 }) => {
   return (
-    <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border/60 bg-sky-500/10 text-sky-700 dark:text-sky-400 rounded-t-[10px] transition-colors duration-200">
+    <div
+      className={`flex items-center justify-between gap-2 px-3 py-2 border-b rounded-t-[10px] transition-colors duration-200 ${
+        hasError
+          ? "border-destructive/30 bg-destructive/10 text-destructive"
+          : "border-border/60 bg-sky-500/10 text-sky-700 dark:text-sky-400"
+      }`}
+    >
       <div className="flex items-center gap-2 min-w-0 flex-1">
-        <div className="p-1 rounded-md border border-sky-500/25 bg-sky-500/15 text-sky-600 dark:text-sky-400 shrink-0">
+        <div
+          className={`p-1 rounded-md border shrink-0 ${
+            hasError
+              ? "border-destructive/30 bg-destructive/15 text-destructive"
+              : "border-sky-500/25 bg-sky-500/15 text-sky-600 dark:text-sky-400"
+          }`}
+        >
           <Bot className="w-3.5 h-3.5" />
         </div>
         <div className="flex flex-col min-w-0 flex-1">
-          <span className="text-[9px] text-sky-600 dark:text-sky-400 uppercase font-bold tracking-wider flex items-center gap-1">
-            <Sparkles className="w-2.5 h-2.5" />
-            LangGraph Node
-          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span
+              className={`text-[9px] uppercase font-bold tracking-wider flex items-center gap-1 ${
+                hasError ? "text-destructive" : "text-sky-600 dark:text-sky-400"
+              }`}
+            >
+              <Sparkles className="w-2.5 h-2.5" />
+              LangGraph Node
+            </span>
+            {hasError && errorBadgeLabel && (
+              <span
+                className="text-[8px] font-mono px-1.5 py-0.2 rounded font-semibold bg-destructive/20 text-destructive border border-destructive/30 flex items-center gap-0.5 shrink-0"
+                title={errorTitle}
+              >
+                <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                {errorBadgeLabel}
+              </span>
+            )}
+          </div>
           {isEditingName ? (
             <div
               className="nodrag nokey nowheel nopan mt-0.5"
@@ -81,7 +114,11 @@ export const NodeHeader: React.FC<NodeHeaderProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-1 shrink-0 nodrag">
+      <div
+        className="flex items-center gap-1 shrink-0 nodrag"
+        onPointerDown={(e: React.PointerEvent) => e.stopPropagation()}
+        onMouseDown={(e: React.MouseEvent) => e.stopPropagation()}
+      >
         {onConfigure && (
           <button
             type="button"
@@ -97,7 +134,7 @@ export const NodeHeader: React.FC<NodeHeaderProps> = ({
         )}
         <button
           type="button"
-          className="p-1 rounded-md hover:bg-destructive/10 text-muted-foreground/70 hover:text-destructive opacity-0 group-hover:opacity-100 transition-all shrink-0 nodrag"
+          className="p-1 rounded-md hover:bg-destructive/10 text-muted-foreground/70 hover:text-destructive opacity-0 group-hover:opacity-100 transition-all shrink-0 nodrag cursor-pointer"
           onClick={(e: React.MouseEvent) => {
             e.stopPropagation();
             handleDelete();

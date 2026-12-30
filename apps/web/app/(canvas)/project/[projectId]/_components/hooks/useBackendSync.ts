@@ -1087,7 +1087,17 @@ export function useBackendSync(
                   });
                 }
               } else if (n.type === "langgraph") {
-                const alreadyNormalized = Boolean(n.data?.studioNormalized);
+                const alreadyNormalizedOnServer = Boolean(
+                  initialElements?.nodes?.some(
+                    (row) =>
+                      row.nodeId === n.id &&
+                      row.data &&
+                      "studioNormalized" in row.data &&
+                      row.data.studioNormalized,
+                  ),
+                );
+                const alreadyNormalized =
+                  Boolean(n.data?.studioNormalized) || alreadyNormalizedOnServer;
                 const split = splitLangGraphNodeData(n.id, baseData);
                 const slimForConvex = sanitizeForConvex(
                   split.slimData,

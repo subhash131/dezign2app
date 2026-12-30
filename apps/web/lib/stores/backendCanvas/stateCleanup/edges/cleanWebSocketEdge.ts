@@ -39,7 +39,8 @@ export function cleanWebSocketEdge(
   const isServiceInvoker =
     invokerNode.type === "service" ||
     invokerNode.type === "serverless" ||
-    invokerNode.type === "worker";
+    invokerNode.type === "worker" ||
+    invokerNode.type === "api_gateway";
   if (!isServiceInvoker) return;
 
   const wsHandle = isSourceWs ? edge.sourceHandle : edge.targetHandle;

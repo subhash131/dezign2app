@@ -453,6 +453,9 @@ export const createEdgeSlice = (
       handleLangGraphConnect(connContext);
       handleRedisCacheConnect(connContext);
       handleWebPageActionConnect(connContext);
+      handleWsSubHandleConnect(connContext);
+      handleWebSocketNodeConnect(connContext);
+      handleWebRtcNodeConnect(connContext);
       handleDatabaseRefConnect(connContext);
 
       // Sync Service base URL env vars if connecting WebApp <-> Service or WebApp <-> WebPage

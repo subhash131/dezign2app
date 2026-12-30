@@ -23,19 +23,35 @@ import {
   getActionMetadata,
   getChannelReducerName,
 } from "../constants";
-import type { CustomTypeItem } from "@workspace/canvas";
+import {
+  DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+  type CustomTypeItem,
+  type NodeDependencyItem,
+  type TransformerPackageImport,
+} from "@workspace/canvas";
 import type { LangGraphStateChannel, LangGraphCustomReducer } from "@/types/canvas";
+import { TransformerPackageImportsSection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/transformer-config/TransformerPackageImportsSection";
+
+const DEFAULT_LANGGRAPH_REDUCER_PACKAGES: NodeDependencyItem[] = [
+  { name: "@langchain/langgraph", version: "^1.1.2" },
+  { name: "@langchain/core/messages", version: "^1.1.17" },
+  { name: "@langchain/core", version: "^1.1.17" },
+  { name: "zod", version: "^3.24.1" },
+];
 
 export interface ChannelReducerConfigProps {
+  graphNodeId?: string;
   channel: LangGraphStateChannel;
   index: number;
   customReducers: LangGraphCustomReducer[];
+  customDependencies?: NodeDependencyItem[];
   availableCustomTypes?: CustomTypeItem[];
   onUpdateField: (
     index: number,
     changes: Partial<LangGraphStateChannel>,
   ) => void;
   onTestChannel?: (channelKey: string, reducerName: string) => void;
+  onOpenPackagesTab?: () => void;
   onAddCustomReducer?: (reducer: LangGraphCustomReducer) => void;
   onUpdateCustomReducer?: (
     idOrName: string,
@@ -61,15 +77,35 @@ export function getBuiltInReducerCode(name: string): string {
 }
 
 export function ChannelReducerConfig({
+  graphNodeId,
   channel: ch,
   index: idx,
   customReducers,
+  customDependencies = [],
   availableCustomTypes,
   onUpdateField,
   onTestChannel,
+  onOpenPackagesTab,
   onAddCustomReducer,
   onUpdateCustomReducer,
 }: ChannelReducerConfigProps) {
+  const availableReducerPackages = useMemo<NodeDependencyItem[]>(() => {
+    const map = new Map<string, NodeDependencyItem>();
+    for (const dep of DEFAULT_LANGGRAPH_REDUCER_PACKAGES) {
+      map.set(dep.name, dep);
+    }
+    for (const dep of customDependencies) {
+      if (dep.name) {
+        map.set(dep.name, dep);
+      }
+    }
+    return Array.from(map.values());
+  }, [customDependencies]);
+
+  const packageImports: TransformerPackageImport[] = useMemo(
+    () => ch.packageImports || [],
+    [ch.packageImports],
+  );
   const activeSchema = useMemo(() => {
     if (ch.customTypeSchema) return ch.customTypeSchema;
     if (availableCustomTypes && (ch.customTypeId || ch.customTypeName)) {
@@ -86,9 +122,18 @@ export function ChannelReducerConfig({
     );
   }, [customReducers, ch.reducer, ch.key]);
 
+  const isNativeAddMessages =
+    (ch.key === "messages" || ch.type === "messages") &&
+    ch.reducer === "add_messages";
+
   // Initial code computation: prefer existing code with action support that is compatible with this channel type
   const resolveInitialCode = useCallback(() => {
     const raw = ch.customReducerCode || matchedCustom?.code;
+    if (isNativeAddMessages) {
+      return raw && raw.trim().length > 0
+        ? raw
+        : "(prev, next) => addMessages(prev, next)";
+    }
     if (activeSchema) {
       const isSchemaAware = Boolean(
         raw &&
@@ -96,7 +141,8 @@ export function ChannelReducerConfig({
           raw.includes("action") &&
           isReducerCodeCompatibleWithType(raw, ch.type) &&
           raw !== REDUCER_CODE_PRESETS.object &&
-          raw.includes("Initial shape guaranteed by type schema"),
+          (raw.includes("Initial shape guaranteed by type schema") ||
+            raw.includes("Array reducer")),
       );
       if (isSchemaAware && raw) {
         return raw;
@@ -115,7 +161,13 @@ export function ChannelReducerConfig({
     return getSuggestedReducerCodeForChannelType(ch.type, activeSchema);
   }, [ch.customReducerCode, matchedCustom?.code, ch.type, activeSchema]);
 
-  const reducerName = useMemo(() => getChannelReducerName(ch.key), [ch.key]);
+  const reducerName = useMemo(
+    () =>
+      ch.key === "messages" && ch.reducer !== "custom"
+        ? ch.reducer || "add_messages"
+        : getChannelReducerName(ch.key),
+    [ch.key, ch.reducer],
+  );
   const [customCode, setCustomCode] = useState<string>(resolveInitialCode());
   const [customDesc, setCustomDesc] = useState<string>(
     matchedCustom?.description || "",
@@ -166,23 +218,53 @@ export function ChannelReducerConfig({
       activeSchema &&
         (!raw ||
           raw === REDUCER_CODE_PRESETS.object ||
-          !raw.includes("Initial shape guaranteed by type schema")),
+          (!raw.includes("Initial shape guaranteed by type schema") &&
+            !raw.includes("Array reducer"))),
     );
 
     const shouldRegenerate =
       !isExplicitPresetOrEditRef.current &&
+      !isNativeAddMessages &&
       (isLegacyOrEmpty ||
         isTypeMismatch ||
         typeChanged ||
         isGenericOnTypedChannel);
 
-    if (shouldRegenerate) {
+    if (isNativeAddMessages) {
+      const missingNativeImports = DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS.filter(
+        (def) => !ch.packageImports?.some((p) => p.packageName === def.packageName),
+      );
+      if (missingNativeImports.length > 0) {
+        onUpdateField(idx, {
+          packageImports: [
+            ...(ch.packageImports || []),
+            ...missingNativeImports,
+          ],
+        });
+      }
+      if (!raw || !raw.trim()) {
+        setCustomCode("(prev, next) => addMessages(prev, next)");
+      }
+    } else if (shouldRegenerate) {
       const suggested = getSuggestedReducerCodeForChannelType(ch.type, activeSchema);
       setCustomCode(suggested);
       const newName = reducerName;
+      const needsMsgImports =
+        (ch.type === "messages" || ch.key === "messages") &&
+        !ch.packageImports?.some(
+          (p) => p.packageName === "@langchain/core/messages",
+        );
       onUpdateField(idx, {
         reducer: newName,
         customReducerCode: suggested,
+        ...(needsMsgImports
+          ? {
+              packageImports: [
+                ...(ch.packageImports || []),
+                ...DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+              ],
+            }
+          : {}),
       });
       if (matchedCustom && onUpdateCustomReducer) {
         onUpdateCustomReducer(matchedCustom.id, {
@@ -216,13 +298,29 @@ export function ChannelReducerConfig({
 
   // Apply a preset template
   const handleApplyPreset = useCallback(
-    (presetCode: string) => {
+    (presetCode: string, overrideReducer?: string) => {
       isExplicitPresetOrEditRef.current = true;
       setCustomCode(presetCode);
-      const targetName = reducerName;
+      const isMessagesChannel = ch.type === "messages" || ch.key === "messages";
+      const targetName =
+        overrideReducer ?? (isMessagesChannel ? "custom" : reducerName);
+      const missingMsgImports = isMessagesChannel
+        ? DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS.filter(
+            (def) =>
+              !ch.packageImports?.some((p) => p.packageName === def.packageName),
+          )
+        : [];
       onUpdateField(idx, {
         reducer: targetName,
         customReducerCode: presetCode,
+        ...(missingMsgImports.length > 0
+          ? {
+              packageImports: [
+                ...(ch.packageImports || []),
+                ...missingMsgImports,
+              ],
+            }
+          : {}),
       });
 
       if (matchedCustom && onUpdateCustomReducer) {
@@ -261,7 +359,16 @@ export function ChannelReducerConfig({
     (newCode: string) => {
       isExplicitPresetOrEditRef.current = true;
       setCustomCode(newCode);
-      const targetName = reducerName;
+      const isMessagesChannel = ch.type === "messages" || ch.key === "messages";
+      const usesNativeAddMessages =
+        isMessagesChannel &&
+        /addMessages\s*\(/.test(newCode) &&
+        !newCode.includes("action ===");
+      const targetName = isMessagesChannel
+        ? usesNativeAddMessages
+          ? "add_messages"
+          : "custom"
+        : reducerName;
       onUpdateField(idx, {
         reducer: targetName,
         customReducerCode: newCode,
@@ -296,6 +403,21 @@ export function ChannelReducerConfig({
           {reducerName}
         </Badge>
       </div>
+
+      {/* ── Package Function Imports ── */}
+      <TransformerPackageImportsSection
+        currentNodeId={graphNodeId || "langgraph"}
+        customDependencies={availableReducerPackages}
+        packageImports={packageImports}
+        onChangePackageImports={(imports) =>
+          onUpdateField(idx, { packageImports: imports })
+        }
+        onNavigateToPackagesTab={onOpenPackagesTab}
+        onInsertCodeSnippet={(snippet) => {
+          const next = customCode ? `${snippet}\n${customCode}` : snippet;
+          handleCodeChange(next);
+        }}
+      />
 
       {/* ── Action Presets / Quick Templates ── */}
       <div className="flex flex-col gap-1">
@@ -380,6 +502,25 @@ export function ChannelReducerConfig({
 
             {(ch.type === "messages" || ch.type === "array") && (
               <>
+                {(ch.type === "messages" || ch.key === "messages") && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleApplyPreset(
+                        "(prev, next) => addMessages(prev, next)",
+                        "add_messages",
+                      )
+                    }
+                    className={`text-[8px] px-1.5 py-0.5 rounded font-mono transition-colors cursor-pointer border font-semibold ${
+                      isNativeAddMessages
+                        ? "bg-blue-500/25 text-blue-200 border-blue-500/50"
+                        : "bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border-blue-500/30"
+                    }`}
+                    title="Standard LangGraph native addMessages (compiles to MessagesAnnotation + addMessages)"
+                  >
+                    ⚡ Native addMessages
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() =>
@@ -572,12 +713,23 @@ export function ChannelReducerConfig({
               type="button"
               onClick={() => {
                 isExplicitPresetOrEditRef.current = false;
-                handleApplyPreset(
-                  getSuggestedReducerCodeForChannelType(ch.type, activeSchema),
-                );
+                if (ch.key === "messages" || ch.type === "messages") {
+                  handleApplyPreset(
+                    "(prev, next) => addMessages(prev, next)",
+                    "add_messages",
+                  );
+                } else {
+                  handleApplyPreset(
+                    getSuggestedReducerCodeForChannelType(ch.type, activeSchema),
+                  );
+                }
               }}
               className="text-[8px] px-1.5 py-0.5 rounded bg-secondary hover:bg-secondary/80 text-muted-foreground font-mono transition-colors cursor-pointer flex items-center gap-0.5"
-              title="Reset code to suggested default action template for this type"
+              title={
+                ch.key === "messages" || ch.type === "messages"
+                  ? "Reset to standard LangGraph native addMessages"
+                  : "Reset code to suggested default action template for this type"
+              }
             >
               <RotateCcw className="w-2.5 h-2.5" />
               <span>Reset</span>

@@ -3,6 +3,7 @@ import type {
   LangGraphCanvasEdge,
   LangGraphStateChannel,
   LangGraphInputChannel,
+  LangGraphCustomReducer,
   LangGraphMemoryConfig,
   LangGraphLLMNodeData,
   LangGraphAgentResponseFormatConfig,
@@ -17,6 +18,7 @@ export interface BrowserExecutionParams {
   edges: LangGraphCanvasEdge[];
   stateChannels: LangGraphStateChannel[];
   inputChannels: LangGraphInputChannel[];
+  customReducers?: LangGraphCustomReducer[];
   memoryConfig?: LangGraphMemoryConfig;
   inputValues: Record<string, unknown>;
   threadId: string;
@@ -41,9 +43,16 @@ export interface BrowserLLMStreamBatch {
   raw?: unknown;
 }
 
+import type {
+  LLMToolCall,
+  LLMToolDefinition,
+  ToolChatMessage,
+} from "../toolCalling";
+
 export interface BrowserLLMResult {
   text: string;
   streamBatches: BrowserLLMStreamBatch[];
+  toolCalls?: LLMToolCall[];
 }
 
 export interface BrowserExecutionResult {
@@ -56,12 +65,7 @@ export interface BrowserExecutionResult {
   error?: string;
 }
 
-export interface GraphChatMessage {
-  role: string;
-  content: string;
-  name?: string;
-  tool_calls?: unknown[];
-}
+export type GraphChatMessage = ToolChatMessage;
 
 export interface CallBrowserLLMArgs {
   provider: LangGraphSimulationProvider;
@@ -70,8 +74,13 @@ export interface CallBrowserLLMArgs {
   systemPrompt: string;
   messages: GraphChatMessage[];
   customUrl?: string;
+  method?: string;
+  headersJson?: string;
+  temperature?: number;
+  maxTokens?: number;
   responseFormat?: LangGraphAgentResponseFormatConfig;
   streamEnabled?: boolean;
+  tools?: LLMToolDefinition[];
 }
 
 export interface ConnectedToolInfo {

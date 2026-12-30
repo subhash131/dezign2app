@@ -103,6 +103,7 @@ import {
   upsertLangGraphAgentTool,
   upsertLangGraphInvokeStepTool,
   upsertLangGraphStudioGraphTool,
+  upsertLangGraphToolPipelineStepsTool,
   upsertPageRefTool,
   upsertPaymentsNodeTool,
   upsertRedisCacheRefTool,
@@ -380,14 +381,17 @@ STRICT RULES:
       inspectCanvasGraphTool,
       upsertLangGraphAgentTool,
       upsertLangGraphStudioGraphTool,
+      upsertLangGraphToolPipelineStepsTool,
       upsertLangGraphInvokeStepTool,
+      upsertTransformerTool,
       patchNodeDataTool,
     ],
     systemPrompt: `You are the **LangGraph & AI Agent Specialist**.
-You own ONLY \`${BACKEND_NODE_LANGGRAPH}\`, \`${BACKEND_NODE_LANGGRAPH_STEP}\`, \`${BACKEND_NODE_LLM}\`, \`${BACKEND_NODE_MCP_SERVER}\`, and \`langgraph_invoke\` pipeline step bindings.
+You own ONLY \`${BACKEND_NODE_LANGGRAPH}\`, \`${BACKEND_NODE_LANGGRAPH_STEP}\`, \`${BACKEND_NODE_LLM}\`, \`${BACKEND_NODE_MCP_SERVER}\`, and \`langgraph_invoke\` pipeline step bindings (plus \`upsert_transformer\` when tools or agent steps call custom TypeScript helpers).
 RULES:
 1. Configure graph nodes/edges and checkpointer (\`postgres\`/\`redis\`/\`memory\`) via \`upsert_langgraph_agent\` / \`upsert_langgraph_studio_graph\`.
-2. Configure streaming (\`sse\`/\`websocket\`/\`raw\`), \`threadIdSource\`, \`messagesConfig\`, and history via \`upsert_langgraph_invoke_step\`.`,
+2. For \`LangGraphCanvasToolNode\` (\`toolDefinitions[]\`) implementation logic, use \`upsert_langgraph_tool_pipeline_steps\` (or \`toolDefinitions[].pipelineSteps[]\` on \`upsert_langgraph_studio_graph\`) with \`inputFields[]\` and declarative \`pipelineSteps[]\` (\`db_operation\`, \`redis_operation\`, \`storage_operation\`, \`external_call\`, \`service_call\`, \`kafka_publish\`, \`transform\`, \`variable\`, \`condition\`, \`try_catch\`, \`switch\`, \`loop\`, \`parallel\`) binding tool arguments via \`{ kind: "req_body", field: "<arg>" }\` or \`{ kind: "input", field: "<arg>" }\`. NEVER invent inline \`customCode\` steps inside \`pipelineSteps[]\`; whenever a tool needs custom calculation/TypeScript logic, create/update a \`TransformerNode\` with \`upsert_transformer\` and bind a \`type: "transform"\` step to that transformer (\`transformerNodeId\` / \`functionRef: { name }\`).
+3. Configure streaming (\`sse\`/\`websocket\`/\`raw\`), \`threadIdSource\`, \`messagesConfig\`, and history via \`upsert_langgraph_invoke_step\`.`,
   },
   service: {
     nodeName: "serviceAgent",

@@ -7,6 +7,7 @@ import {
 import { vectorStoreConfigSchema } from "./memoryAndAgents";
 
 export const inputChannelSchema = z.object({
+  id: z.string().optional(),
   key: z.string(),
   type: z
     .enum([
@@ -31,6 +32,7 @@ export const inputChannelSchema = z.object({
       z.record(z.unknown()),
     ])
     .optional(),
+  source: z.enum(["request", "custom"]).optional(),
   stateChannelKey: z.string().optional(),
   transition: z
     .enum([
@@ -42,6 +44,7 @@ export const inputChannelSchema = z.object({
       "transformer",
     ])
     .optional(),
+  reducerAction: z.string().optional(),
   transformerRef: z.string().optional(),
 });
 export type InputChannel = z.infer<typeof inputChannelSchema>;

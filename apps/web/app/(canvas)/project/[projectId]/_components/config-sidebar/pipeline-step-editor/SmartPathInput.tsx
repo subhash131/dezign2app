@@ -57,19 +57,20 @@ export const SmartPathInput: React.FC<SmartPathInputProps> = ({
   const wholeItemValue = `(whole ${rootVariableName || "object"})`;
 
   const { matchedPaths, remainingPaths, orderedPaths } = useMemo(() => {
+    const namedPaths = suggestedPaths.filter((p) => Boolean(p?.path));
     const q = inputValue.trim().toLowerCase();
     if (!q) {
       return {
         matchedPaths: [] as AvailablePath[],
-        remainingPaths: suggestedPaths,
-        orderedPaths: suggestedPaths,
+        remainingPaths: namedPaths,
+        orderedPaths: namedPaths,
       };
     }
 
     const buckets: AvailablePath[][] = [[], [], [], []];
     const remaining: AvailablePath[] = [];
 
-    for (const p of suggestedPaths) {
+    for (const p of namedPaths) {
       const rank = getPathMatchRank(p, q);
       if (rank < 4) {
         buckets[rank]!.push(p);

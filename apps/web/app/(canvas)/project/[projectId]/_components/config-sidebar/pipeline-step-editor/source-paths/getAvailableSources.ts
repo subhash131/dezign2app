@@ -25,9 +25,22 @@ export function getAvailableSources(
   webSocketListener?: ServiceWebSocketListener,
 ): AvailableSource[] {
   const sources: AvailableSource[] = [];
+  const hasInboundContext = Boolean(
+    endpoint || consumedEvent || webSocketListener,
+  );
+  const hasExtraContext = Array.isArray(extraSources) && extraSources.length > 0;
 
-  // 1-4. Inbound Endpoint / Event / WebSocket listener sources
-  sources.push(...getEndpointSources(endpoint, consumedEvent, allNodes, webSocketListener));
+  // 1-4. Inbound Endpoint / Event / WebSocket listener sources.
+  // Skip Express HTTP defaults when running inside non-HTTP contexts (e.g. LangGraph Tools/Agents)
+  // that inject their own execution sources via `extraSources` (`tool_input`, `state`).
+  if (hasInboundContext || !hasExtraContext) {
+    sources.push(...getEndpointSources(endpoint, consumedEvent, allNodes, webSocketListener));
+  }
+
+  // When non-HTTP context sources exist (e.g. Tool Input `input.*`, Graph State `state.*`), place them first
+  if (!hasInboundContext && hasExtraContext) {
+    sources.push(...extraSources);
+  }
 
   // 5. Environment Variables (.env)
   const hasEnvInExtra = extraSources.some(
@@ -45,8 +58,8 @@ export function getAvailableSources(
     }
   });
 
-  // 7. Injected Context / Extra Sources (e.g. caught error, loop item)
-  if (Array.isArray(extraSources) && extraSources.length > 0) {
+  // 7. Injected Context / Extra Sources alongside HTTP/Event context (e.g. caught error, loop item)
+  if (hasInboundContext && hasExtraContext) {
     sources.push(...extraSources);
   }
 

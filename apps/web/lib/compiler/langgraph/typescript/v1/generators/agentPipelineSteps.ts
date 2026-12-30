@@ -9,7 +9,12 @@ import type {
   LangGraphNodePipelineStep,
   PipelineStepInputBinding,
   CanvasNodeData,
+  TransformerCanvasNode,
 } from "@workspace/canvas";
+import {
+  LANGGRAPH_CANVAS_NODE_TRANSFORMER,
+  LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF,
+} from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/constants";
 import type { CompileContext } from "../types";
 import {
   toCamelCase,
@@ -39,6 +44,24 @@ export interface RenderedAgentPipeline {
 
 export interface ResolveBindingOptions {
   reqBodyRootVar?: string;
+  localTransformerImportPrefix?: string;
+  preserveReqBodyFieldNames?: boolean;
+  reqBodyFieldMap?: Map<string, string>;
+}
+
+function addUniqueStepImport(
+  imports: StepImportItem[],
+  source: string,
+  specifier: string,
+): void {
+  const existing = imports.find((item) => item.source === source);
+  if (existing) {
+    if (!existing.specifiers.includes(specifier)) {
+      existing.specifiers.push(specifier);
+    }
+    return;
+  }
+  imports.push({ source, specifiers: [specifier] });
 }
 
 /**
@@ -62,11 +85,25 @@ export function resolveLangGraphBinding(
     case "req_params":
     case "req_query":
     case "req_headers": {
-      // In LangGraph Agent nodes request fields map to state channels;
-      // inside Tool functions `reqBodyRootVar` maps to `input`.
+      // In LangGraph Agent nodes request fields map to state channels (camelCased);
+      // inside Tool functions `reqBodyRootVar` maps to `input` whose Zod schema keys preserve exact names like `field_1`.
       const rootVar = options?.reqBodyRootVar || "state";
       const field = source.field ? source.field.trim() : "";
-      return field ? `${rootVar}.${toCamelCase(field)}` : rootVar;
+      if (!field) return rootVar;
+
+      if (options?.preserveReqBodyFieldNames || options?.reqBodyFieldMap) {
+        const segments = field.split(".");
+        const firstSeg = segments[0] || field;
+        const resolvedFirst =
+          options.reqBodyFieldMap?.get(firstSeg) ??
+          options.reqBodyFieldMap?.get(toCamelCase(firstSeg)) ??
+          (options.preserveReqBodyFieldNames ? firstSeg : toCamelCase(firstSeg));
+        const rest = segments.slice(1).join(".");
+        const finalPath = rest ? `${resolvedFirst}.${rest}` : resolvedFirst;
+        return `${rootVar}.${finalPath}`;
+      }
+
+      return `${rootVar}.${toCamelCase(field)}`;
     }
 
     case "env": {
@@ -414,6 +451,99 @@ function renderSinglePipelineStep(
 
     case "transform":
     case "transformer": {
+      const targetId = step.transformerNodeId || step.transformerRef;
+      const requestedFnName =
+        step.functionRef?.name?.trim() || step.transformerName?.trim();
+
+      const resolveMasterTransformer = (): TransformerCanvasNode | undefined => {
+        const directMatch = ctx.input.nodes.find((n) => {
+          if (n.type === LANGGRAPH_CANVAS_NODE_TRANSFORMER) {
+            return (
+              (targetId && n.id === targetId) ||
+              (requestedFnName &&
+                (n.data.functionName === requestedFnName ||
+                  n.data.label === requestedFnName))
+            );
+          }
+          if (n.type === LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF) {
+            return targetId ? n.id === targetId : false;
+          }
+          return false;
+        });
+
+        if (!directMatch) return undefined;
+        if (directMatch.type === LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF) {
+          const refTarget = directMatch.data.transformerRef;
+          return ctx.input.nodes.find(
+            (m): m is TransformerCanvasNode =>
+              m.type === LANGGRAPH_CANVAS_NODE_TRANSFORMER &&
+              m.id === refTarget,
+          );
+        }
+        return directMatch as TransformerCanvasNode;
+      };
+
+      const matchedMaster = resolveMasterTransformer();
+      const fnName =
+        step.functionRef?.name?.trim() ||
+        matchedMaster?.data.functionName?.trim() ||
+        matchedMaster?.data.label?.trim() ||
+        step.transformerName?.trim();
+
+      if (fnName) {
+        const localPrefix =
+          bindingOptions?.localTransformerImportPrefix || "../transformers";
+        const isGlobal =
+          Boolean(step.functionRef?.isGlobal) ||
+          Boolean(step.functionRef?.importPath?.startsWith("@workspace/transformers")) ||
+          matchedMaster?.data.scope === "global";
+
+        let importPath = step.functionRef?.importPath?.trim() || "";
+        if (!importPath) {
+          importPath = isGlobal
+            ? "@workspace/transformers"
+            : `${localPrefix}/${fnName}`;
+        } else if (
+          importPath.startsWith("../transformers/") ||
+          importPath.startsWith("./transformers/")
+        ) {
+          importPath = `${localPrefix}/${fnName}`;
+        }
+
+        addUniqueStepImport(imports, importPath, fnName);
+
+        const bindings = step.inputBindings || [];
+        let callExpr = `${fnName}()`;
+        if (bindings.length === 1 && bindings[0]?.argName === "_spread") {
+          callExpr = `${fnName}(${resolveLangGraphBinding(
+            bindings[0],
+            stepOutputVars,
+            bindingOptions,
+          )})`;
+        } else if (bindings.length > 0) {
+          const fields = bindings
+            .map(
+              (b) =>
+                `    ${b.argName}: ${resolveLangGraphBinding(
+                  b,
+                  stepOutputVars,
+                  bindingOptions,
+                )},`,
+            )
+            .join("\n");
+          callExpr = `${fnName}({\n${fields}\n  })`;
+        }
+
+        const isAsyncCall = Boolean(
+          matchedMaster?.data.isAsync ||
+            (step as { isAsync?: boolean }).isAsync,
+        );
+        bodyLines.push(
+          `  ${decl}${outVar} = ${isAsyncCall ? "await " : ""}${callExpr};`,
+        );
+        break;
+      }
+
       const code = step.customCode?.trim();
       if (code) {
         bodyLines.push(`  ${decl}${outVar} = await (async () => {`);

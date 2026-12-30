@@ -128,6 +128,31 @@ const CURATED_PACKAGE_EXPORTS: Record<string, PackageExportSuggestion[]> = {
     { name: "sha256", kind: "function", description: "Lightning-fast WebAssembly SHA256", snippet: "const hash = await sha256(input.data);" },
     { name: "md5", kind: "function", description: "Lightning-fast WebAssembly MD5", snippet: "const hash = await md5(input.data);" },
   ],
+  "@langchain/langgraph": [
+    { name: "addMessages", kind: "function", description: "Built-in LangGraph message list reducer with ID deduplication & Overwrite support", snippet: "return addMessages(prev, next);" },
+    { name: "messagesStateReducer", kind: "function", description: "Alias for addMessages state reducer", snippet: "return messagesStateReducer(prev, next);" },
+    { name: "Overwrite", kind: "class", description: "Wrapper to bypass a reducer and overwrite the channel value directly", snippet: "if (next instanceof Overwrite) return next.value;" },
+    { name: "Annotation", kind: "function", description: "LangGraph StateGraph Annotation builder", snippet: "const reducer = Annotation();" },
+    { name: "Command", kind: "class", description: "LangGraph Command for state updates and routing", snippet: "new Command({ update: {} })" },
+    { name: "StateGraph", kind: "class", description: "LangGraph StateGraph builder" },
+    { name: "START", kind: "variable", description: "LangGraph graph entry node constant" },
+    { name: "END", kind: "variable", description: "LangGraph graph terminal node constant" },
+  ],
+  "@langchain/core/messages": [
+    { name: "BaseMessage", kind: "class", description: "Base LangChain message class" },
+    { name: "HumanMessage", kind: "class", description: "User / human message", snippet: "new HumanMessage(String(next))" },
+    { name: "AIMessage", kind: "class", description: "Assistant / AI message", snippet: "new AIMessage(String(next))" },
+    { name: "SystemMessage", kind: "class", description: "System prompt message", snippet: "new SystemMessage(String(next))" },
+    { name: "ToolMessage", kind: "class", description: "Tool execution result message" },
+    { name: "RemoveMessage", kind: "class", description: "Marker to remove a message by ID in addMessages", snippet: "new RemoveMessage({ id: msgId })" },
+    { name: "trimMessages", kind: "function", description: "Trims a message list to a token/count budget" },
+  ],
+  "@langchain/core": [
+    { name: "BaseMessage", kind: "class", description: "Base LangChain message class (from @langchain/core/messages)" },
+    { name: "HumanMessage", kind: "class", description: "User / human message" },
+    { name: "AIMessage", kind: "class", description: "Assistant / AI message" },
+    { name: "RemoveMessage", kind: "class", description: "Marker to remove a message by ID" },
+  ],
 };
 
 /**

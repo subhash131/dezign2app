@@ -3,6 +3,7 @@ import type {
   LangGraphInputChannel,
   LangGraphMemoryConfig,
   SimulationTestCase,
+  NodeDependencyItem,
 } from "@/types/canvas";
 import type {
   LangGraphCanvasNode,
@@ -79,6 +80,8 @@ export interface CompileLangGraphInput {
   redisPackageName?: string;
   /** Whether to track and emit token usage in compiled server and routes. Defaults to true. */
   trackTokenUsage?: boolean;
+  /** Additional npm dependencies installed on the LangGraph node. */
+  customDependencies?: NodeDependencyItem[];
 }
 
 export interface LLMMeta {

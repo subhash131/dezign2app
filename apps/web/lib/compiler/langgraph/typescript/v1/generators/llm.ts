@@ -57,11 +57,15 @@ export function buildIndividualLLMFile(
     configLines.push(`  streamUsage: true,`);
   }
 
-  if (
-    (d.provider === "ollama" || d.provider === "custom") &&
-    (d.baseUrl || d.url)
-  ) {
-    configLines.push(`  baseURL: "${d.baseUrl || d.url}",`);
+  const targetBaseUrl = d.baseUrl || d.url;
+  if (targetBaseUrl) {
+    if (d.provider === "ollama") {
+      configLines.push(`  baseUrl: "${targetBaseUrl}",`);
+    } else if (cls === "ChatOpenAI") {
+      configLines.push(
+        `  configuration: {\n    baseURL: "${targetBaseUrl}",\n  },`,
+      );
+    }
   }
 
   const parts: string[] = [imports.join("\n"), ""];

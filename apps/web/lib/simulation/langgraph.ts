@@ -2,6 +2,8 @@ import type {
   BackendNode,
   LangGraphCanvasEdge,
   LangGraphCanvasNode,
+  LangGraphLLMNode,
+  LangGraphLLMNodeData,
   SimulationTestCase,
   ToolNode,
 } from "@workspace/canvas";
@@ -88,6 +90,223 @@ export function resolveConnectedToolsForNode(
   }
 
   return result;
+}
+
+export interface ResolvedConnectedLLM {
+  node: LangGraphLLMNode | null;
+  data: LangGraphLLMNodeData | undefined;
+  viaRef: LangGraphCanvasNode | null;
+}
+
+/**
+ * Resolves the master `langgraph_llm` node connected to an agent/step node,
+ * dereferencing `langgraph_llm_ref` nodes via `data.llmRef` / `data.refId`.
+ */
+export function resolveConnectedLLMForNode(
+  nodeId: string,
+  nodes: readonly (LangGraphCanvasNode | BackendNode)[],
+  edges: readonly LangGraphCanvasEdge[],
+): ResolvedConnectedLLM {
+  const llmEdge = edges.find(
+    (e) =>
+      e.target === nodeId &&
+      (e.targetHandle === "llm_in" || e.targetHandle === "llm"),
+  );
+  if (!llmEdge) {
+    return { node: null, data: undefined, viaRef: null };
+  }
+
+  const candidate = nodes.find((n) => n.id === llmEdge.source);
+  if (!candidate) {
+    return { node: null, data: undefined, viaRef: null };
+  }
+
+  if (candidate.type === "langgraph_llm_ref") {
+    const refData = candidate.data as
+      | { llmRef?: string; refId?: string }
+      | undefined;
+    const masterId = refData?.llmRef || refData?.refId;
+    const master = masterId
+      ? nodes.find(
+          (n): n is LangGraphLLMNode =>
+            n.id === masterId && n.type === "langgraph_llm",
+        )
+      : undefined;
+    return {
+      node: master ?? null,
+      data: master?.data as LangGraphLLMNodeData | undefined,
+      viaRef: candidate as LangGraphCanvasNode,
+    };
+  }
+
+  if (candidate.type === "langgraph_llm") {
+    return {
+      node: candidate as LangGraphLLMNode,
+      data: candidate.data as LangGraphLLMNodeData | undefined,
+      viaRef: null,
+    };
+  }
+
+  return { node: null, data: undefined, viaRef: null };
+}
+
+export interface NodeInlineLLMConfig {
+  provider?: string;
+  model?: string;
+  temperature?: number;
+  maxTokens?: number;
+  apiKeyHeader?: string;
+}
+
+export interface ResolvedEffectiveLLMConfig {
+  provider: string;
+  model: string;
+  explicitApiKey?: string;
+  customUrl?: string;
+  method?: string;
+  headersJson?: string;
+  temperature?: number;
+  maxTokens?: number;
+}
+
+function getDefaultModelForProvider(provider: string): string {
+  switch (provider) {
+    case "groq":
+      return "openai/gpt-oss-120b";
+    case "openai":
+      return "gpt-4o-mini";
+    case "anthropic":
+      return "claude-3-5-sonnet-20241022";
+    case "google":
+      return "gemini-1.5-flash";
+    default:
+      return "custom-model";
+  }
+}
+
+function normalizeBearerToken(raw: unknown): string {
+  return typeof raw === "string"
+    ? raw.replace(/^Bearer\s+/i, "").trim()
+    : "";
+}
+
+/**
+ * Resolves effective LLM provider, model, endpoint, and explicit API key
+ * by prioritizing the connected master LLM node (`llmData`), then the node's
+ * inline config, and finally the execution-time fallback parameters.
+ */
+export function resolveEffectiveLLMConfig(params: {
+  llmData?: LangGraphLLMNodeData;
+  nodeModelConfig?: NodeInlineLLMConfig;
+  fallbackProvider?: string;
+  fallbackModelName?: string;
+  fallbackApiKey?: string;
+}): ResolvedEffectiveLLMConfig {
+  const {
+    llmData,
+    nodeModelConfig,
+    fallbackProvider = "groq",
+    fallbackModelName,
+    fallbackApiKey,
+  } = params;
+
+  const provider =
+    llmData?.provider ||
+    nodeModelConfig?.provider ||
+    fallbackProvider ||
+    "groq";
+
+  const model =
+    llmData?.model ||
+    nodeModelConfig?.model ||
+    fallbackModelName ||
+    getDefaultModelForProvider(provider);
+
+  const rawNodeKey =
+    normalizeBearerToken(llmData?.apiKeyHeader) ||
+    normalizeBearerToken(llmData?.apiKey) ||
+    normalizeBearerToken(nodeModelConfig?.apiKeyHeader);
+
+  // Only inherit the Testing-toolbar fallback API key when no different provider
+  // is explicitly configured on the connected LLM node / node config.
+  const configuredProvider = llmData?.provider || nodeModelConfig?.provider;
+  const canUseFallbackKey =
+    !configuredProvider || configuredProvider === fallbackProvider;
+  const explicitApiKey =
+    rawNodeKey || (canUseFallbackKey ? fallbackApiKey : undefined) || undefined;
+
+  return {
+    provider,
+    model,
+    explicitApiKey,
+    customUrl: llmData?.url || llmData?.baseUrl || undefined,
+    method: llmData?.method,
+    headersJson: llmData?.headersJson,
+    temperature: llmData?.temperature ?? nodeModelConfig?.temperature,
+    maxTokens: llmData?.maxTokens ?? nodeModelConfig?.maxTokens,
+  };
+}
+
+/**
+ * Builds HTTP headers for custom/OpenAI-compatible/Anthropic LLM requests,
+ * merging optional JSON headers from an LLM config node with resolved auth.
+ */
+export function buildCustomLLMHeaders(params: {
+  headersJson?: string;
+  apiKey?: string;
+  provider?: string;
+}): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+
+  if (params.headersJson?.trim()) {
+    try {
+      const parsed = JSON.parse(params.headersJson) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v !== "string") continue;
+          const trimmedVal = v.trim();
+          if (!trimmedVal || /^Bearer\s+YOUR_API_KEY$/i.test(trimmedVal)) {
+            continue;
+          }
+          headers[k] = trimmedVal;
+        }
+      }
+    } catch {
+      // Ignore invalid JSON headers and fall back to standard headers
+    }
+  }
+
+  if (params.apiKey) {
+    if (params.provider === "anthropic") {
+      headers["x-api-key"] = params.apiKey;
+      headers["anthropic-version"] = headers["anthropic-version"] || "2023-06-01";
+    } else {
+      headers["Authorization"] = `Bearer ${params.apiKey}`;
+    }
+  }
+
+  return headers;
+}
+
+/**
+ * Normalizes a custom OpenAI-compatible base URL or endpoint into a chat completions URL.
+ * Base URLs ending in a version segment (e.g. `/v1`, `/api/v1`) automatically get
+ * `/chat/completions` appended, while full endpoint URLs are preserved as-is.
+ */
+export function resolveCustomChatCompletionsUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    return "http://localhost:11434/v1/chat/completions";
+  }
+  if (/\/(?:chat\/completions|completions|messages|responses)$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/\/v\d+(?:alpha\d*|beta\d*)?$/i.test(trimmed)) {
+    return `${trimmed}/chat/completions`;
+  }
+  return trimmed;
 }
 
 export function resolveRouterFieldValue(

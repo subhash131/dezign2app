@@ -1,4 +1,14 @@
-import type { CustomTypeItem, CustomTypeField } from "@workspace/canvas";
+import {
+  isTypesNode,
+  isTypesRefNode,
+  type CustomTypeItem,
+  type CustomTypeField,
+  type LangGraphStateChannel,
+  type LangGraphCustomReducer,
+  type LangGraphCanvasNode,
+  type LangGraphTypesNode,
+  isValuelessReducerAction,
+} from "@workspace/canvas";
 
 export interface BuiltInReducer {
   name: string;
@@ -91,11 +101,46 @@ export const REDUCER_CODE_PRESETS = {
     }
   }
 
-  const toItems = (v) =>
-    v == null ? [] :
-    Array.isArray(v) ? v :
-    isObj(v) && Object.keys(v).length === 0 ? [] :
-    [v];
+  const toMessage = (m) => {
+    if (m == null) return m;
+    if (typeof BaseMessage === "function" && m instanceof BaseMessage) return m;
+    if (typeof m === "string") {
+      return typeof HumanMessage === "function"
+        ? new HumanMessage(m)
+        : { role: "user", content: m };
+    }
+    if (isObj(m)) {
+      if (typeof m.getType === "function" || typeof m._getType === "function") return m;
+      const role = typeof m.role === "string"
+        ? m.role.toLowerCase()
+        : (typeof m.sender === "string" ? m.sender.toLowerCase() : "user");
+      const content = m.content ?? m.text ?? "";
+      const msgInit = m.id !== undefined ? { id: String(m.id), content } : content;
+      if (role === "system") {
+        return typeof SystemMessage === "function"
+          ? new SystemMessage(msgInit)
+          : { ...m, role: "system", content };
+      }
+      if (role === "assistant" || role === "ai" || role === "bot" || role === "model") {
+        return typeof AIMessage === "function"
+          ? new AIMessage(msgInit)
+          : { ...m, role: "assistant", content };
+      }
+      return typeof HumanMessage === "function"
+        ? new HumanMessage(msgInit)
+        : { ...m, role: "user", content };
+    }
+    return m;
+  };
+
+  const toItems = (v) => {
+    const raw =
+      v == null ? [] :
+      Array.isArray(v) ? v :
+      isObj(v) && Object.keys(v).length === 0 ? [] :
+      [v];
+    return raw.map(toMessage);
+  };
 
   const sameItems = (a, b) =>
     a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
@@ -185,19 +230,35 @@ export const REDUCER_CODE_PRESETS = {
     if (typeof delta !== "string" || delta === "") return list;
 
     if (i === -1) {
-      return [
-        ...list,
-        {
-          id: src.id ?? ("msg_" + list.length + "_" + Date.now()),
-          role,
-          content: delta,
-          streaming: true,
-        },
-      ];
+      const msgId = src.id ?? ("msg_" + list.length + "_" + Date.now());
+      const normRole = typeof role === "string" ? role.toLowerCase() : "assistant";
+      const msg =
+        normRole === "system" && typeof SystemMessage === "function"
+          ? new SystemMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
+          : (normRole === "user" || normRole === "human") && typeof HumanMessage === "function"
+            ? new HumanMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
+            : typeof AIMessage === "function"
+              ? new AIMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
+              : { id: msgId, role, content: delta, streaming: true };
+      return [...list, msg];
     }
 
     const target = list[i];
     const prevContent = typeof target.content === "string" ? target.content : "";
+    if (typeof BaseMessage === "function" && target instanceof BaseMessage) {
+      const nextContent = prevContent + delta;
+      const msgId = target.id ?? src.id;
+      const normRole = typeof role === "string" ? role.toLowerCase() : "assistant";
+      const updated =
+        target instanceof SystemMessage || (normRole === "system" && typeof SystemMessage === "function")
+          ? new SystemMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
+          : target instanceof HumanMessage || ((normRole === "user" || normRole === "human") && typeof HumanMessage === "function")
+            ? new HumanMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
+            : typeof AIMessage === "function"
+              ? new AIMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
+              : { ...target, content: nextContent, streaming: true };
+      return list.map((m, j) => (j === i ? updated : m));
+    }
     return list.map((m, j) =>
       j === i ? { ...m, content: prevContent + delta, streaming: true } : m
     );
@@ -228,6 +289,7 @@ export const REDUCER_CODE_PRESETS = {
     }
   }
 
+  // 2. Action: reset / clear - empties array
   const toItems = (v) =>
     v == null ? [] :
     Array.isArray(v) ? v :
@@ -846,6 +908,9 @@ export function generateSchemaAwareArrayReducerCode(
 
   // Only message/chat types should have a streaming action block
   const isMsg = isNamedMessage || (hasContentField && hasSenderOrRoleField);
+  const isLangChainMsg = ["basemessage", "humanmessage", "systemmessage", "aimessage"].includes(
+    typeNameLower,
+  );
 
   const hasSender = fields.some((f) => f.name === "sender") || customType.name === "Message";
   const hasRole = fields.some((f) => f.name === "role") || (!hasSender && customType.name === "ChatMessage");
@@ -972,11 +1037,50 @@ ${streamingCode}        },
     }
   }
 
-  const toItems = (v) =>
+  ${isLangChainMsg ? `const toMessage = (m) => {
+    if (m == null) return m;
+    if (typeof BaseMessage === "function" && m instanceof BaseMessage) return m;
+    if (typeof m === "string") {
+      return typeof HumanMessage === "function"
+        ? new HumanMessage(m)
+        : { role: "user", content: m };
+    }
+    if (isObj(m)) {
+      if (typeof m.getType === "function" || typeof m._getType === "function") return m;
+      const role = typeof m.role === "string"
+        ? m.role.toLowerCase()
+        : (typeof m.sender === "string" ? m.sender.toLowerCase() : "user");
+      const content = m.content ?? m.text ?? "";
+      const msgInit = m.id !== undefined ? { id: String(m.id), content } : content;
+      if (role === "system") {
+        return typeof SystemMessage === "function"
+          ? new SystemMessage(msgInit)
+          : { ...m, role: "system", content };
+      }
+      if (role === "assistant" || role === "ai" || role === "bot" || role === "model") {
+        return typeof AIMessage === "function"
+          ? new AIMessage(msgInit)
+          : { ...m, role: "assistant", content };
+      }
+      return typeof HumanMessage === "function"
+        ? new HumanMessage(msgInit)
+        : { ...m, role: "user", content };
+    }
+    return m;
+  };
+
+  const toItems = (v) => {
+    const raw =
+      v == null ? [] :
+      Array.isArray(v) ? v :
+      isObj(v) && Object.keys(v).length === 0 ? [] :
+      [v];
+    return raw.map(toMessage);
+  };` : `const toItems = (v) =>
     v == null ? [] :
     Array.isArray(v) ? v :
     isObj(v) && Object.keys(v).length === 0 ? [] :
-    [v];
+    [v];`}
 
   const sameItems = (a, b) =>
     a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
@@ -1073,6 +1177,7 @@ export function getSuggestedReducerCodeForChannelType(
     isArray ||
     cleanType.endsWith("[]") ||
     cleanType.toLowerCase() === "array" ||
+    cleanType.toLowerCase() === "messages" ||
     cleanType.toLowerCase().startsWith("array<")
   );
 
@@ -1166,6 +1271,7 @@ export function isReducerCodeCompatibleWithType(
     isArray ||
     clean.endsWith("[]") ||
     clean.toLowerCase() === "array" ||
+    clean.toLowerCase() === "messages" ||
     clean.toLowerCase().startsWith("array<")
   );
 
@@ -1249,19 +1355,7 @@ export interface ReducerActionMeta {
  * Supports composite action labels like "reset | clear".
  */
 export function isValuelessAction(action?: string): boolean {
-  if (!action) return false;
-  const lower = action.toLowerCase().trim();
-  const parts = lower.split("|").map((p) => p.trim());
-  return parts.some(
-    (p) =>
-      p === "reset" ||
-      p === "clear" ||
-      p === "toggle" ||
-      p === "empty" ||
-      p === "pop" ||
-      p.startsWith("clear_") ||
-      p.startsWith("reset_")
-  );
+  return isValuelessReducerAction(action);
 }
 
 /**
@@ -1648,5 +1742,141 @@ export function resolveCustomType({
   if (!typeName) return undefined;
   const clean = typeName.replace(/\[\]$/, "").trim();
   return availableTypes.find((t) => t.name === clean);
+}
+
+export interface BackendTypesNodeLike {
+  id?: string;
+  type?: string;
+  data?: {
+    types?: CustomTypeItem[];
+    isPackageNode?: boolean;
+    packageName?: string;
+    packageSources?: unknown[];
+    isExtended?: boolean;
+    isEntitySchemas?: boolean;
+    sourceEntityId?: string;
+    isServiceEndpointSchemas?: boolean;
+    sourceServiceId?: string;
+    isLangGraphPackage?: boolean;
+  };
+}
+
+/**
+ * Collects custom and package types from both local LangGraph Studio nodes
+ * and ArchitectureView (`backendNodes`) TypesNodes (e.g. `@workspace/langgraph-*`, `@langchain/*`).
+ */
+export function collectLangGraphAvailableTypes(
+  studioNodes: LangGraphCanvasNode[] = [],
+  backendNodes: BackendTypesNodeLike[] = [],
+): CustomTypeItem[] {
+  const types: CustomTypeItem[] = [];
+  const pushType = (t?: CustomTypeItem | null) => {
+    if (!t || !t.name) return;
+    if (!types.some((existing) => existing.id === t.id)) {
+      types.push(t);
+    }
+  };
+
+  // 1. Local LangGraph Studio TypesNodes & TypesRefNodes
+  studioNodes.forEach((n) => {
+    if (isTypesNode(n) && Array.isArray(n.data.types)) {
+      n.data.types.forEach(pushType);
+    } else if (isTypesRefNode(n) && n.data.typesRef) {
+      const master = studioNodes.find(
+        (m): m is LangGraphTypesNode =>
+          isTypesNode(m) && m.id === n.data.typesRef,
+      );
+      master?.data.types?.forEach(pushType);
+    }
+  });
+
+  // 2. ArchitectureView TypesNodes (package contracts like BaseMessage, entity/service schemas, custom types)
+  const archTypes = getAvailableCustomTypes(backendNodes);
+  archTypes.forEach(pushType);
+
+  return types;
+}
+
+/**
+ * Resolves the effective CustomTypeItem for a LangGraph state channel,
+ * matching explicit customTypeId/customTypeName first and falling back to
+ * `BaseMessage` from ArchitectureView package TypesNodes for `messages` channels.
+ */
+export function resolveChannelTypeSchema(
+  channel:
+    | Pick<
+        LangGraphStateChannel,
+        "key" | "type" | "customTypeId" | "customTypeName" | "customTypeSchema"
+      >
+    | undefined,
+  availableTypes: CustomTypeItem[] = [],
+): CustomTypeItem | undefined {
+  if (!channel) return undefined;
+  const resolved = resolveCustomType({
+    availableTypes,
+    typeId: channel.customTypeId,
+    typeName: channel.customTypeName,
+  });
+  if (resolved) return resolved;
+  if (channel.customTypeSchema) return channel.customTypeSchema;
+  if (channel.key === "messages" || channel.type === "messages") {
+    return (
+      availableTypes.find((t) => t.name === "BaseMessage") ||
+      availableTypes.find((t) => t.name === "HumanMessage")
+    );
+  }
+  return undefined;
+}
+
+export interface ResolvedChannelReducerInfo {
+  reducerName: string;
+  isCustom: boolean;
+  effectiveCode?: string;
+  actions: ReducerActionMeta[];
+  nonDefaultActions: ReducerActionMeta[];
+}
+
+/**
+ * Resolves a state channel's effective reducer name, custom/suggested code, and supported actions.
+ */
+export function resolveChannelReducerInfo(
+  channel:
+    | Pick<
+        LangGraphStateChannel,
+        | "key"
+        | "type"
+        | "reducer"
+        | "customReducerCode"
+        | "customTypeId"
+        | "customTypeName"
+        | "customTypeSchema"
+      >
+    | undefined,
+  customReducers: LangGraphCustomReducer[] = [],
+  availableTypes: CustomTypeItem[] = [],
+): ResolvedChannelReducerInfo | undefined {
+  if (!channel) return undefined;
+  const reducerName = channel.reducer || "replace";
+  const matchedCustom = customReducers.find((r) => r.name === reducerName);
+  const customCode = matchedCustom?.code || channel.customReducerCode;
+  const isCustom = Boolean(
+    matchedCustom || (channel.customReducerCode && channel.customReducerCode.trim()),
+  );
+  const resolvedSchema = resolveChannelTypeSchema(channel, availableTypes);
+  const effectiveCode =
+    customCode && customCode.trim()
+      ? customCode
+      : getSuggestedReducerCodeForChannelType(
+          channel.type,
+          resolvedSchema,
+        );
+  const actions = getActionsForReducer(channel.type, reducerName, effectiveCode);
+  return {
+    reducerName,
+    isCustom,
+    effectiveCode,
+    actions,
+    nonDefaultActions: actions.filter((a) => a.action !== "default"),
+  };
 }
 

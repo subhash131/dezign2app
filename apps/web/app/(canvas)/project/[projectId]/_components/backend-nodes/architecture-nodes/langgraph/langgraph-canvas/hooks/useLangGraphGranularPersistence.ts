@@ -24,6 +24,8 @@ import {
   toToolMutationArgs,
 } from "@workspace/backend/canvas/langgraphSyncPayload";
 
+import { sanitizeForConvex } from "@/lib/utils/convexSanitizer";
+
 const GRANULAR_DIFF_THRESHOLD = 3;
 
 function diffRecords<T extends object>(
@@ -151,7 +153,9 @@ export function useLangGraphGranularPersistence(
       if (needsInitialMigration || totalOps > GRANULAR_DIFF_THRESHOLD) {
         const freshBundle = splitLangGraphNodeData(nodeId, nextData).bundle;
         await syncStudioState(
-          toSyncLangGraphStudioArgs(convexProjectId, freshBundle),
+          sanitizeForConvex(
+            toSyncLangGraphStudioArgs(convexProjectId, freshBundle),
+          ),
         );
         return;
       }
@@ -161,14 +165,20 @@ export function useLangGraphGranularPersistence(
       if (graphChanged && nextBundle.graph) {
         promises.push(
           upsertGraph(
-            toGraphMutationArgs(convexProjectId, nodeId, nextBundle.graph),
+            sanitizeForConvex(
+              toGraphMutationArgs(convexProjectId, nodeId, nextBundle.graph),
+            ),
           ),
         );
       }
 
       for (const tool of toolDiff.upserts) {
         promises.push(
-          upsertTool(toToolMutationArgs(convexProjectId, nodeId, tool)),
+          upsertTool(
+            sanitizeForConvex(
+              toToolMutationArgs(convexProjectId, nodeId, tool),
+            ),
+          ),
         );
       }
       for (const removedTool of toolDiff.removals) {
@@ -183,7 +193,11 @@ export function useLangGraphGranularPersistence(
 
       for (const agent of agentDiff.upserts) {
         promises.push(
-          upsertAgent(toAgentMutationArgs(convexProjectId, nodeId, agent)),
+          upsertAgent(
+            sanitizeForConvex(
+              toAgentMutationArgs(convexProjectId, nodeId, agent),
+            ),
+          ),
         );
       }
       for (const removedAgent of agentDiff.removals) {
@@ -199,7 +213,9 @@ export function useLangGraphGranularPersistence(
       for (const resource of resourceDiff.upserts) {
         promises.push(
           upsertResource(
-            toResourceMutationArgs(convexProjectId, nodeId, resource),
+            sanitizeForConvex(
+              toResourceMutationArgs(convexProjectId, nodeId, resource),
+            ),
           ),
         );
       }
@@ -216,7 +232,11 @@ export function useLangGraphGranularPersistence(
 
       for (const step of stepDiff.upserts) {
         promises.push(
-          upsertStep(toStepMutationArgs(convexProjectId, nodeId, step)),
+          upsertStep(
+            sanitizeForConvex(
+              toStepMutationArgs(convexProjectId, nodeId, step),
+            ),
+          ),
         );
       }
       for (const removedStep of stepDiff.removals) {
@@ -231,7 +251,11 @@ export function useLangGraphGranularPersistence(
 
       for (const edge of edgeDiff.upserts) {
         promises.push(
-          upsertEdge(toEdgeMutationArgs(convexProjectId, nodeId, edge)),
+          upsertEdge(
+            sanitizeForConvex(
+              toEdgeMutationArgs(convexProjectId, nodeId, edge),
+            ),
+          ),
         );
       }
       for (const removedEdge of edgeDiff.removals) {

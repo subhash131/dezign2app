@@ -67,6 +67,7 @@ export function normalizeLangGraphStudioData(
     customMiddlewareRefNodes: data.customMiddlewareRefNodes || [],
     customMemoryRefNodes: data.customMemoryRefNodes || [],
     customAgentRefNodes: data.customAgentRefNodes || [],
+    customStateReducerRefNodes: data.customStateReducerRefNodes || [],
     toolDefinitions: data.toolDefinitions || [],
     middlewareDefinitions: data.middlewareDefinitions || [],
     memoryDefinitions: data.memoryDefinitions || [],
@@ -98,6 +99,7 @@ export function getLangGraphStudioDataSignature(
     customMiddlewareRefNodes: normalized.customMiddlewareRefNodes ?? [],
     customMemoryRefNodes: normalized.customMemoryRefNodes ?? [],
     customAgentRefNodes: normalized.customAgentRefNodes ?? [],
+    customStateReducerRefNodes: normalized.customStateReducerRefNodes ?? [],
     customTransformerNodes: normalized.customTransformerNodes ?? [],
     customTransformerRefNodes: normalized.customTransformerRefNodes ?? [],
     customTypesNodes: normalized.customTypesNodes ?? [],
@@ -146,6 +148,8 @@ export function useCanvasPersistence({
   const isExternalSyncingRef = useRef(false);
   const isMountedRef = useRef(true);
   const saveSeqRef = useRef(0);
+  const inFlightCommitsRef = useRef(0);
+  const saveChainRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initialNormalizedData = normalizeLangGraphStudioData(data);
   const lastSavedDataRef = useRef<BackendNode["data"]>(initialNormalizedData);
@@ -166,21 +170,31 @@ export function useCanvasPersistence({
   }, []);
 
   const commitData = useCallback(
-    async (nextData: BackendNode["data"], updateStatus = true) => {
-      const prevData = lastSavedDataRef.current;
+    (nextData: BackendNode["data"], updateStatus = true): Promise<boolean> => {
       const nextSignature = getLangGraphStudioDataSignature(nextData);
       lastSyncedSignatureRef.current = nextSignature;
-      lastSavedDataRef.current = nextData;
-      lastSavedSignatureRef.current = nextSignature;
 
       const seq = ++saveSeqRef.current;
 
-      if (persistDiffRef.current) {
+      if (!persistDiffRef.current) {
+        lastSavedDataRef.current = nextData;
+        lastSavedSignatureRef.current = nextSignature;
+        updateNode(node.id, { data: nextData });
+        if (updateStatus && isMountedRef.current && saveSeqRef.current === seq) {
+          setSaveStatus("saved");
+        }
+        return Promise.resolve(true);
+      }
+
+      const runCommit = async (): Promise<boolean> => {
+        const prevData = lastSavedDataRef.current;
         if (updateStatus && isMountedRef.current) {
           setSaveStatus("saving");
         }
         try {
-          await persistDiffRef.current(prevData, nextData);
+          await persistDiffRef.current!(prevData, nextData);
+          lastSavedDataRef.current = nextData;
+          lastSavedSignatureRef.current = nextSignature;
           if (
             updateStatus &&
             isMountedRef.current &&
@@ -188,22 +202,30 @@ export function useCanvasPersistence({
           ) {
             setSaveStatus("saved");
           }
+          return true;
         } catch (err) {
           console.error("[useCanvasPersistence] Auto-save failed:", err);
-          if (
-            updateStatus &&
-            isMountedRef.current &&
-            saveSeqRef.current === seq
-          ) {
-            setSaveStatus("idle");
+          if (saveSeqRef.current === seq) {
+            lastSyncedSignatureRef.current = getLangGraphStudioDataSignature(
+              lastSavedDataRef.current,
+            );
+            if (updateStatus && isMountedRef.current) {
+              setSaveStatus("idle");
+            }
           }
+          return false;
+        } finally {
+          inFlightCommitsRef.current = Math.max(
+            0,
+            inFlightCommitsRef.current - 1,
+          );
         }
-      } else {
-        updateNode(node.id, { data: nextData });
-        if (updateStatus && isMountedRef.current && saveSeqRef.current === seq) {
-          setSaveStatus("saved");
-        }
-      }
+      };
+
+      inFlightCommitsRef.current += 1;
+      const queued = saveChainRef.current.then(runCommit, runCommit);
+      saveChainRef.current = queued;
+      return queued;
     },
     [node.id, updateNode],
   );
@@ -212,6 +234,10 @@ export function useCanvasPersistence({
 
   // ── Re-hydrate local studio state when Convex/AI updates node.data externally ──
   useEffect(() => {
+    if (inFlightCommitsRef.current > 0 || debounceTimerRef.current !== null) {
+      return;
+    }
+
     const incomingSignature = getLangGraphStudioDataSignature(data);
     if (incomingSignature === lastSyncedSignatureRef.current) {
       return;
@@ -303,24 +329,47 @@ export function useCanvasPersistence({
   buildGraphDataRef.current = buildGraphData;
 
   useEffect(() => {
-    return () => {
+    const flushPendingSave = () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
       const currentData = buildGraphDataRef.current();
       const currentSignature = getLangGraphStudioDataSignature(currentData);
       if (currentSignature !== lastSavedSignatureRef.current) {
         void commitDataRef.current(currentData, false);
       }
     };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushPendingSave();
+      }
+    };
+
+    window.addEventListener("pagehide", flushPendingSave);
+    window.addEventListener("beforeunload", flushPendingSave);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("pagehide", flushPendingSave);
+      window.removeEventListener("beforeunload", flushPendingSave);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      flushPendingSave();
+    };
   }, [node.id]);
 
   // ── Manual Save & Close ──
-  const handleSave = () => {
+  const handleSave = async () => {
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
     const currentData = buildGraphData();
-    void commitDataRef.current(currentData, false);
-    setSaveStatus("saved");
+    const ok = await commitDataRef.current(currentData, true);
+    if (!ok) {
+      toast.error("Failed to save LangGraph changes. Please try again.");
+      return;
+    }
     toast.success("LangGraph saved!");
     onClose();
   };

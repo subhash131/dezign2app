@@ -1,12 +1,18 @@
 import React from "react";
-import type { LangGraphStateChannel, LangGraphCustomReducer } from "@/types/canvas";
+import type {
+  LangGraphStateChannel,
+  LangGraphCustomReducer,
+  NodeDependencyItem,
+} from "@workspace/canvas";
 import { StateChannelsEmpty } from "./StateChannelsEmpty";
 import { ChatHistoryCallout } from "./ChatHistoryCallout";
 import { StateChannelItem } from "./StateChannelItem";
 
 interface StateChannelsSectionProps {
+  graphNodeId?: string;
   stateChannels: LangGraphStateChannel[];
   customReducers: LangGraphCustomReducer[];
+  customDependencies?: NodeDependencyItem[];
   hasMessagesChannel: boolean;
   onAddDefaultMessagesChannel: () => void;
   onAddField: () => void;
@@ -16,6 +22,7 @@ interface StateChannelsSectionProps {
   ) => void;
   onDeleteField: (index: number) => void;
   onTestChannel?: (channelKey: string, reducerName: string) => void;
+  onOpenPackagesTab?: () => void;
   onAddCustomReducer?: (reducer: LangGraphCustomReducer) => void;
   onUpdateCustomReducer?: (
     idOrName: string,
@@ -25,14 +32,17 @@ interface StateChannelsSectionProps {
 }
 
 export function StateChannelsSection({
+  graphNodeId,
   stateChannels,
   customReducers,
+  customDependencies,
   hasMessagesChannel,
   onAddDefaultMessagesChannel,
   onAddField,
   onUpdateField,
   onDeleteField,
   onTestChannel,
+  onOpenPackagesTab,
   onAddCustomReducer,
   onUpdateCustomReducer,
   onDeleteCustomReducer,
@@ -58,12 +68,15 @@ export function StateChannelsSection({
           {stateChannels.map((ch, idx) => (
             <StateChannelItem
               key={idx}
+              graphNodeId={graphNodeId}
               channel={ch}
               index={idx}
               customReducers={customReducers}
+              customDependencies={customDependencies}
               onUpdateField={onUpdateField}
               onDeleteField={onDeleteField}
               onTestChannel={onTestChannel}
+              onOpenPackagesTab={onOpenPackagesTab}
               onAddCustomReducer={onAddCustomReducer}
               onUpdateCustomReducer={onUpdateCustomReducer}
               onDeleteCustomReducer={onDeleteCustomReducer}

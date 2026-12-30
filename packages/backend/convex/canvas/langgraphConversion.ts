@@ -1511,6 +1511,9 @@ function toConvexInputChannel(
       ? { stateChannelKey: ch.stateChannelKey }
       : {}),
     ...(ch.transition !== undefined ? { transition: ch.transition } : {}),
+    ...(ch.reducerAction !== undefined
+      ? { reducerAction: ch.reducerAction }
+      : {}),
     ...(ch.transformerRef !== undefined
       ? { transformerRef: ch.transformerRef }
       : {}),
@@ -1530,6 +1533,9 @@ function toConvexStateChannel(
       : {}),
     ...(ch.customReducerCode !== undefined
       ? { customReducerCode: ch.customReducerCode }
+      : {}),
+    ...(ch.packageImports !== undefined
+      ? { packageImports: ch.packageImports }
       : {}),
     ...(ch.customTypeId !== undefined
       ? { customTypeId: ch.customTypeId }
@@ -1919,6 +1925,9 @@ export function extractBundleFromLegacyLangGraphDoc(
             ? { stateChannelKey: ch.stateChannelKey }
             : {}),
           ...(ch.transition !== undefined ? { transition: ch.transition } : {}),
+          ...(ch.reducerAction !== undefined
+            ? { reducerAction: ch.reducerAction }
+            : {}),
           ...(ch.transformerRef !== undefined
             ? { transformerRef: ch.transformerRef }
             : {}),
@@ -1939,6 +1948,9 @@ export function extractBundleFromLegacyLangGraphDoc(
             : {}),
           ...(ch.customReducerCode !== undefined
             ? { customReducerCode: ch.customReducerCode }
+            : {}),
+          ...(ch.packageImports !== undefined
+            ? { packageImports: ch.packageImports }
             : {}),
           ...(ch.customTypeId !== undefined
             ? { customTypeId: ch.customTypeId }

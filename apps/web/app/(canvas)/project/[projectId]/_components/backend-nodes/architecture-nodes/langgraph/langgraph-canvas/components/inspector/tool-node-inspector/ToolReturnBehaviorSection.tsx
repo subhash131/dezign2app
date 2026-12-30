@@ -11,11 +11,14 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import type {
+  BackendNode,
+  LangGraphCanvasNode,
   ToolNodeData,
   ToolReturnType,
   StateUpdateMode,
 } from "@workspace/canvas";
 import type { LangGraphStateChannel, Schema } from "@/types/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { BindingSourceEditor } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor";
 import {
   RequestBodyEditor,
@@ -32,6 +35,7 @@ interface ToolReturnBehaviorSectionProps {
   selectedToolData: ToolNodeData;
   onUpdateTool: (changes: Partial<ToolNodeData>) => void;
   stateChannels: LangGraphStateChannel[];
+  nodes?: LangGraphCanvasNode[];
   handleUpdateCommandConfig: (
     updates: Partial<NonNullable<ToolNodeData["commandConfig"]>>,
   ) => void;
@@ -41,9 +45,22 @@ export function ToolReturnBehaviorSection({
   selectedToolData,
   onUpdateTool,
   stateChannels,
+  nodes = [],
   handleUpdateCommandConfig,
 }: ToolReturnBehaviorSectionProps) {
   const [outputMode, setOutputMode] = useState<RequestBodyMode>("field_builder");
+  const backendNodes = useBackendCanvasStore((s) => s.nodes) || [];
+
+  const allResolvableNodes = useMemo<BackendNode[]>(() => {
+    const combined: BackendNode[] = [];
+    const seen = new Set<string>();
+    for (const n of [...backendNodes, ...(nodes as unknown as BackendNode[])]) {
+      if (!n?.id || seen.has(n.id)) continue;
+      seen.add(n.id);
+      combined.push(n);
+    }
+    return combined;
+  }, [backendNodes, nodes]);
 
   const isObjectReturn = selectedToolData.returnType === "object";
   const isCommandReturn = selectedToolData.returnType === "command";
@@ -62,12 +79,14 @@ export function ToolReturnBehaviorSection({
         selectedToolData.inputFields,
         selectedToolData.inputSchema,
         stateChannels,
+        allResolvableNodes,
       ),
     [
       selectedToolData.pipelineSteps,
       selectedToolData.inputFields,
       selectedToolData.inputSchema,
       stateChannels,
+      allResolvableNodes,
     ],
   );
 

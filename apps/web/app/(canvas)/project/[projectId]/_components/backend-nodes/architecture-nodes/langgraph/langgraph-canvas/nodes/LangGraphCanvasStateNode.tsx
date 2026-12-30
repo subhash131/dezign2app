@@ -11,17 +11,16 @@ import {
   Settings2,
   Lock,
   Braces,
+  Zap,
 } from "lucide-react";
 import {
   type StateGlobalNode,
   type LangGraphStateChannel,
   type LangGraphCanvasNode,
-  type LangGraphTypesNode,
-  type CustomTypeItem,
   isLangGraphChannelType,
-  isTypesNode,
-  isTypesRefNode,
+  DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
 } from "@workspace/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { Button } from "@workspace/ui/components/button";
 import { LocalInput } from "../../../common";
 import { Badge } from "@workspace/ui/components/badge";
@@ -39,7 +38,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@workspace/ui/components/dropdown-menu";
-import { getSuggestedReducerCodeForChannelType } from "../components/inspector/state-inspector/constants";
+import {
+  getSuggestedReducerCodeForChannelType,
+  resolveChannelReducerInfo,
+  collectLangGraphAvailableTypes,
+  resolveChannelTypeSchema,
+} from "../components/inspector/state-inspector/constants";
 import {
   StudioNodeCard,
   StudioNodeHeader,
@@ -54,30 +58,11 @@ export const LangGraphCanvasStateNode = ({
   const openInspector = useStudioInspector();
   const { getNodes } = useReactFlow<LangGraphCanvasNode>();
   const allNodes = getNodes();
-  const availableCustomTypes = useMemo(() => {
-    const types: CustomTypeItem[] = [];
-    allNodes.forEach((n) => {
-      if (isTypesNode(n) && n.data.types) {
-        n.data.types.forEach((t) => {
-          if (t && t.name && !types.some((existing) => existing.id === t.id)) {
-            types.push(t);
-          }
-        });
-      } else if (isTypesRefNode(n) && n.data.typesRef) {
-        const master = allNodes.find(
-          (m): m is LangGraphTypesNode => isTypesNode(m) && m.id === n.data.typesRef,
-        );
-        if (master?.data.types) {
-          master.data.types.forEach((t) => {
-            if (t && t.name && !types.some((existing) => existing.id === t.id)) {
-              types.push(t);
-            }
-          });
-        }
-      }
-    });
-    return types;
-  }, [allNodes]);
+  const backendNodes = useBackendCanvasStore((s) => s.nodes);
+  const availableCustomTypes = useMemo(
+    () => collectLangGraphAvailableTypes(allNodes, backendNodes),
+    [allNodes, backendNodes],
+  );
 
   const channels: LangGraphStateChannel[] =
     data.stateChannels && data.stateChannels.length > 0
@@ -88,6 +73,7 @@ export const LangGraphCanvasStateNode = ({
             type: "messages",
             reducer: "add_messages",
             defaultValue: [],
+            packageImports: DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
           },
         ];
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
@@ -175,7 +161,7 @@ export const LangGraphCanvasStateNode = ({
           </Button>
         </div>
 
-        <div className="max-h-[260px] overflow-y-auto p-2.5 flex flex-col gap-1.5">
+        <div className="max-h-[260px] overflow-y-auto overflow-x-hidden hide-scrollbar p-2.5 flex flex-col gap-1.5">
           {channels.length === 0 ? (
             <div className="text-[10px] text-muted-foreground italic text-center py-2">
               No state fields. Click + to add.
@@ -193,7 +179,7 @@ export const LangGraphCanvasStateNode = ({
                   >
                     <div className="flex items-center gap-1.5">
                       <LocalInput
-                        className="h-7 text-xs font-mono font-semibold bg-background flex-1"
+                        className="h-7 text-xs font-mono font-semibold bg-background flex-1 min-w-0"
                         value={ch.key}
                         placeholder="field_name"
                         autoFocus
@@ -269,6 +255,9 @@ export const LangGraphCanvasStateNode = ({
                               val === "messages"
                                 ? "add_messages"
                                 : `${ch.key || val}_reducer`;
+                            const hasMessageImports = ch.packageImports?.some(
+                              (p) => p.packageName === "@langchain/core/messages",
+                            );
                             handleUpdate(idx, {
                               type: val,
                               reducer: reducerName,
@@ -276,6 +265,14 @@ export const LangGraphCanvasStateNode = ({
                               customTypeId: undefined,
                               customTypeName: undefined,
                               customTypeSchema: undefined,
+                              ...(val === "messages" && !hasMessageImports
+                                ? {
+                                    packageImports: [
+                                      ...(ch.packageImports || []),
+                                      ...DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+                                    ],
+                                  }
+                                : {}),
                             });
                             if (matchedCustom && data.onUpdateCustomReducer) {
                               data.onUpdateCustomReducer(matchedCustom.id, {
@@ -324,16 +321,26 @@ export const LangGraphCanvasStateNode = ({
               }
 
               const isBuiltin = ch.key === "messages";
+              const resolvedTypeSchema = resolveChannelTypeSchema(
+                ch,
+                availableCustomTypes,
+              );
+              const displayTypeName = ch.customTypeName || resolvedTypeSchema?.name;
+              const reducerInfo = resolveChannelReducerInfo(
+                ch,
+                data.customReducers || [],
+                availableCustomTypes,
+              );
 
               return (
                 <div
                   key={idx}
-                  className={`flex items-center justify-between bg-secondary/40 hover:bg-secondary/70 px-2 py-1.5 rounded-lg text-[10px] font-mono border border-border/40 group transition-all nodrag ${
+                  className={`flex items-center justify-between gap-1.5 bg-secondary/40 hover:bg-secondary/70 px-2.5 py-2 rounded-lg text-[10px] font-mono border border-border/40 group transition-all nodrag ${
                     isBuiltin ? "border-blue-500/30 bg-blue-500/5" : ""
                   }`}
                 >
                   <div
-                    className="flex items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
+                    className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
                     onClick={(e) => {
                       e.stopPropagation();
                       if (isBuiltin) {
@@ -348,32 +355,42 @@ export const LangGraphCanvasStateNode = ({
                         : "Click to edit field name and configuration"
                     }
                   >
-                    {isBuiltin && (
-                      <Lock className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                    )}
-                    <span
-                      className={`font-bold truncate ${
-                        isBuiltin
-                          ? "text-blue-600 dark:text-blue-300"
-                          : !ch.key
-                            ? "text-amber-600 dark:text-amber-500 italic max-w-[95px]"
-                            : "text-foreground max-w-[95px]"
-                      }`}
-                    >
-                      {ch.key || "(unnamed)"}
+                    <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+                      {isBuiltin && (
+                        <Lock className="w-2.5 h-2.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                      )}
+                      <span
+                        className={`font-bold truncate min-w-0 ${
+                          isBuiltin
+                            ? "text-blue-600 dark:text-blue-300"
+                            : !ch.key
+                              ? "text-amber-600 dark:text-amber-500 italic"
+                              : "text-foreground"
+                        }`}
+                      >
+                        {ch.key || "(unnamed)"}
+                      </span>
                     </span>
-                    {ch.customTypeName ? (
+                    {displayTypeName ? (
                       <Badge
                         variant="outline"
-                        className="text-[9px] px-1 py-0 h-4 border-cyan-500/40 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 font-mono font-normal shrink-0 flex items-center gap-1"
+                        className="text-[9px] px-1 py-0 h-4 border-cyan-500/40 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 font-mono font-normal inline-flex items-center gap-1 max-w-full min-w-0"
+                        title={
+                          ch.type === "messages"
+                            ? `LangGraph ${displayTypeName}[] (${resolvedTypeSchema?.packageSource || "@langchain/core/messages"})`
+                            : `Custom Type: ${displayTypeName}`
+                        }
                       >
-                        <Braces className="w-2.5 h-2.5" />
-                        {ch.customTypeName}
+                        <Braces className="w-2.5 h-2.5 shrink-0" />
+                        <span className="truncate min-w-0">
+                          {displayTypeName}
+                          {ch.type === "messages" ? "[]" : ""}
+                        </span>
                       </Badge>
                     ) : (
                       <Badge
                         variant="outline"
-                        className="text-[9px] px-1 py-0 h-4 border-border/60 text-muted-foreground font-mono font-normal shrink-0"
+                        className="text-[9px] px-1 py-0 h-4 border-border/60 text-muted-foreground font-mono font-normal max-w-full truncate"
                       >
                         {ch.type}
                       </Badge>
@@ -395,9 +412,34 @@ export const LangGraphCanvasStateNode = ({
                         prompt turn
                       </Badge>
                     )}
+                    {reducerInfo && (
+                      <Badge
+                        variant="outline"
+                        className={`text-[8px] px-1 py-0 h-3.5 font-mono font-normal inline-flex items-center gap-0.5 max-w-full min-w-0 ${
+                          reducerInfo.isCustom
+                            ? "border-violet-500/35 bg-violet-500/10 text-violet-600 dark:text-violet-400"
+                            : "border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400"
+                        }`}
+                        title={
+                          reducerInfo.nonDefaultActions.length > 0
+                            ? `Reducer "${reducerInfo.reducerName}" actions: ${reducerInfo.nonDefaultActions.map((a) => a.label).join(", ")}`
+                            : `Reducer: ${reducerInfo.reducerName}`
+                        }
+                      >
+                        <Zap className="w-2 h-2 shrink-0" />
+                        <span className="truncate max-w-[140px]">
+                          {reducerInfo.reducerName}
+                        </span>
+                        {reducerInfo.nonDefaultActions.length > 0 && (
+                          <span className="opacity-75 shrink-0">
+                            ({reducerInfo.nonDefaultActions.length})
+                          </span>
+                        )}
+                      </Badge>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-0.5 ml-1 shrink-0">
+                  <div className="flex items-center gap-0.5 shrink-0">
                     {!isBuiltin ? (
                       <>
                         <Button

@@ -16,28 +16,32 @@ import {
   BUILT_IN_REDUCERS,
   getSuggestedReducerCodeForChannelType,
   getChannelReducerName,
+  collectLangGraphAvailableTypes,
+  resolveChannelTypeSchema,
 } from "../constants";
 import {
   isLangGraphChannelType,
-  isTypesNode,
-  isTypesRefNode,
+  DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
   type LangGraphCanvasNode,
-  type LangGraphTypesNode,
-  type CustomTypeItem,
+  type NodeDependencyItem,
 } from "@workspace/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { ChannelReducerConfig } from "./ChannelReducerConfig";
 import type { LangGraphStateChannel, LangGraphCustomReducer } from "@/types/canvas";
 
 export interface StateChannelItemProps {
+  graphNodeId?: string;
   channel: LangGraphStateChannel;
   index: number;
   customReducers: LangGraphCustomReducer[];
+  customDependencies?: NodeDependencyItem[];
   onUpdateField: (
     index: number,
     changes: Partial<LangGraphStateChannel>,
   ) => void;
   onDeleteField: (index: number) => void;
   onTestChannel?: (channelKey: string, reducerName: string) => void;
+  onOpenPackagesTab?: () => void;
   onAddCustomReducer?: (reducer: LangGraphCustomReducer) => void;
   onUpdateCustomReducer?: (
     idOrName: string,
@@ -47,12 +51,15 @@ export interface StateChannelItemProps {
 }
 
 export function StateChannelItem({
+  graphNodeId,
   channel: ch,
   index: idx,
   customReducers,
+  customDependencies,
   onUpdateField,
   onDeleteField,
   onTestChannel,
+  onOpenPackagesTab,
   onAddCustomReducer,
   onUpdateCustomReducer,
   onDeleteCustomReducer,
@@ -68,30 +75,15 @@ export function StateChannelItem({
 
   const { getNodes } = useReactFlow<LangGraphCanvasNode>();
   const allNodes = getNodes();
-  const availableCustomTypes = useMemo(() => {
-    const types: CustomTypeItem[] = [];
-    allNodes.forEach((n) => {
-      if (isTypesNode(n) && n.data.types) {
-        n.data.types.forEach((t) => {
-          if (t && t.name && !types.some((existing) => existing.id === t.id)) {
-            types.push(t);
-          }
-        });
-      } else if (isTypesRefNode(n) && n.data.typesRef) {
-        const master = allNodes.find(
-          (m): m is LangGraphTypesNode => isTypesNode(m) && m.id === n.data.typesRef,
-        );
-        if (master?.data.types) {
-          master.data.types.forEach((t) => {
-            if (t && t.name && !types.some((existing) => existing.id === t.id)) {
-              types.push(t);
-            }
-          });
-        }
-      }
-    });
-    return types;
-  }, [allNodes]);
+  const backendNodes = useBackendCanvasStore((s) => s.nodes);
+  const availableCustomTypes = useMemo(
+    () => collectLangGraphAvailableTypes(allNodes, backendNodes),
+    [allNodes, backendNodes],
+  );
+  const activeChannelSchema = useMemo(
+    () => resolveChannelTypeSchema(ch, availableCustomTypes),
+    [ch, availableCustomTypes],
+  );
 
   const initialValueString = useMemo(() => {
     if (isBuiltin || ch.key === "messages" || ch.type === "messages") {
@@ -324,6 +316,9 @@ export function StateChannelItem({
               if (isLangGraphChannelType(v)) {
                 const suggestedCode = getSuggestedReducerCodeForChannelType(v);
                 const reducerName = `${ch.key || v}_reducer`;
+                const hasMessageImports = ch.packageImports?.some(
+                  (p) => p.packageName === "@langchain/core/messages",
+                );
                 onUpdateField(idx, {
                   type: v,
                   reducer: reducerName,
@@ -331,6 +326,14 @@ export function StateChannelItem({
                   customTypeId: undefined,
                   customTypeName: undefined,
                   customTypeSchema: undefined,
+                  ...(v === "messages" && !hasMessageImports
+                    ? {
+                        packageImports: [
+                          ...(ch.packageImports || []),
+                          ...DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+                        ],
+                      }
+                    : {}),
                 });
                 if (matchedCustom && onUpdateCustomReducer) {
                   onUpdateCustomReducer(matchedCustom.id, {
@@ -374,12 +377,18 @@ export function StateChannelItem({
               )}
             </SelectContent>
           </Select>
-          {ch.customTypeName && (
+          {(ch.customTypeName || activeChannelSchema?.name) && (
             <Badge
               variant="secondary"
               className="text-[9px] h-5 px-1.5 font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shrink-0"
+              title={
+                activeChannelSchema?.packageSource
+                  ? `From ${activeChannelSchema.packageSource}`
+                  : undefined
+              }
             >
-              {ch.customTypeName}
+              {ch.customTypeName || activeChannelSchema?.name}
+              {ch.type === "messages" ? "[]" : ""}
             </Badge>
           )}
         </div>
@@ -472,24 +481,22 @@ export function StateChannelItem({
         {isExpanded && (
           <div className="animate-in fade-in-50 slide-in-from-top-1 duration-150 pt-1">
             <ChannelReducerConfig
+              graphNodeId={graphNodeId}
               channel={
-                ch.customTypeId || ch.customTypeName
+                activeChannelSchema
                   ? {
                       ...ch,
-                      customTypeSchema:
-                        availableCustomTypes.find(
-                          (t) =>
-                            t.id === ch.customTypeId ||
-                            t.name === ch.customTypeName,
-                        ) || ch.customTypeSchema,
+                      customTypeSchema: activeChannelSchema,
                     }
                   : ch
               }
               index={idx}
               customReducers={customReducers}
+              customDependencies={customDependencies}
               availableCustomTypes={availableCustomTypes}
               onUpdateField={onUpdateField}
               onTestChannel={onTestChannel}
+              onOpenPackagesTab={onOpenPackagesTab}
               onAddCustomReducer={onAddCustomReducer}
               onUpdateCustomReducer={onUpdateCustomReducer}
               onDeleteCustomReducer={onDeleteCustomReducer}

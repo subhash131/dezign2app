@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Activity,
   AlertCircle,
@@ -8,6 +8,7 @@ import {
   Check,
   Copy,
   Terminal,
+  Radio,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
@@ -23,10 +24,9 @@ import {
   useBackendCanvasStore,
   selectSchemaNodes,
 } from "@/lib/stores/backendCanvasStore";
-import {
-  executeBrowserLangGraph,
-  BrowserExecutionResult,
-} from "@/lib/simulation/browserLangGraphRunner";
+import type { BrowserExecutionResult } from "@/lib/simulation/browserLangGraphRunner";
+import type { ServerExecutionStreamEvent } from "@/lib/simulation/server-runner/types";
+import { mergeGlobalTransformerNodes } from "@/lib/simulation/transformerRuntime";
 import {
   getBrowserCheckpoints,
   clearBrowserThread,
@@ -34,11 +34,14 @@ import {
   BrowserCheckpoint,
 } from "@/lib/simulation/indexedDBCheckpointer";
 import { getSimulationTable } from "@/lib/simulation/database";
-import type { SimulationStepLogEntry, SimulationStepLogLevel } from "@/lib/simulation/types";
+import type {
+  SimulationStepLogEntry,
+  SimulationStepLogLevel,
+  SimulationTraceEntry,
+} from "@/lib/simulation/types";
 
 import {
   StartNodeTestingTabProps,
-  ExecutionMode,
   LLMProvider,
   ActiveSubTab,
   TraceViewMode,
@@ -61,14 +64,11 @@ export function StartNodeTestingTab({
   memoryConfig,
 }: StartNodeTestingTabProps) {
   // Execution state
-  const [executionMode, setExecutionMode] = useState<ExecutionMode>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("dezign2app_lg_exec_mode");
-      if (saved === "browser" || saved === "server") return saved;
-    }
-    return "server";
-  });
   const [isRunning, setIsRunning] = useState(false);
+  const [streamEnabled, setStreamEnabled] = useState<boolean>(true);
+  const [streamingResponse, setStreamingResponse] = useState<string>("");
+  const [streamingNodeLabel, setStreamingNodeLabel] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const [threadId, setThreadId] = useState("session-1");
   const [knownThreads, setKnownThreads] = useState<string[]>(["session-1"]);
   const [activeSubTab, setActiveSubTab] = useState<ActiveSubTab>("trace");
@@ -116,11 +116,33 @@ export function StartNodeTestingTab({
         savedKey = process.env.NEXT_PUBLIC_GROQ_API_KEY;
       }
       if (savedKey) setApiKey(savedKey);
+
+      const savedStream = localStorage.getItem("dezign2app_lg_testing_stream");
+      if (savedStream === "false") {
+        setStreamEnabled(false);
+      } else if (savedStream === "true") {
+        setStreamEnabled(true);
+      }
     }
     loadThreads();
     loadCheckpoints(threadId);
     loadDbTables();
+
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, []);
+
+  const handleStreamEnabledChange = (enabled: boolean) => {
+    setStreamEnabled(enabled);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("dezign2app_lg_testing_stream", String(enabled));
+    }
+  };
+
+  const handleStop = () => {
+    abortControllerRef.current?.abort();
+  };
 
   // Update checkpointer when thread changes
   useEffect(() => {
@@ -210,21 +232,19 @@ export function StartNodeTestingTab({
   };
 
   const handleClearThread = async () => {
-    if (executionMode === "server") {
-      try {
-        const checkpointerConnection = resolveCheckpointerConnection();
-        await fetch("/api/langgraph/execute", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "clear",
-            threadId,
-            memoryConfig,
-            checkpointerConnection,
-          }),
-        });
-      } catch {}
-    }
+    try {
+      const checkpointerConnection = resolveCheckpointerConnection();
+      await fetch("/api/langgraph/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "clear",
+          threadId,
+          memoryConfig,
+          checkpointerConnection,
+        }),
+      });
+    } catch {}
     await clearBrowserThread(threadId);
     setCheckpoints([]);
     setExecutionResult(null);
@@ -236,6 +256,8 @@ export function StartNodeTestingTab({
     if (isRunning) return;
     setIsRunning(true);
     setCurrentStepNode(null);
+    setStreamingResponse("");
+    setStreamingNodeLabel(null);
 
     const explicitMsg =
       typeof overrideMsg === "string" ? overrideMsg : undefined;
@@ -272,36 +294,213 @@ export function StartNodeTestingTab({
       activeEdgeIds: [],
     });
 
-    try {
-      let result: BrowserExecutionResult & { checkpoints?: BrowserCheckpoint[] };
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
-      if (executionMode === "server") {
-        const checkpointerConnection = resolveCheckpointerConnection();
-        // Execute real Node.js StateGraph via Next.js backend API
-        const res = await fetch("/api/langgraph/execute", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            nodes,
-            edges,
-            stateChannels,
-            inputChannels,
-            memoryConfig,
-            checkpointerConnection,
-            inputValues: finalInputs,
-            threadId: effectiveThreadId,
-            provider,
-            apiKey: apiKey.trim() || undefined,
-            modelName,
-          }),
+    try {
+      const checkpointerConnection = resolveCheckpointerConnection();
+      const executionNodes = mergeGlobalTransformerNodes(
+        nodes,
+        useBackendCanvasStore.getState().nodes,
+      );
+      // Execute real Node.js StateGraph via Next.js backend API
+      const res = await fetch("/api/langgraph/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          nodes: executionNodes,
+          edges,
+          stateChannels,
+          inputChannels,
+          memoryConfig,
+          checkpointerConnection,
+          inputValues: finalInputs,
+          threadId: effectiveThreadId,
+          provider,
+          apiKey: apiKey.trim() || undefined,
+          modelName,
+          stream: streamEnabled,
+        }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Server returned HTTP ${res.status}: ${errText}`);
+      }
+
+      const contentType = res.headers.get("content-type") || "";
+      let result: (BrowserExecutionResult & { checkpoints?: BrowserCheckpoint[] }) | null = null;
+
+      if (streamEnabled && contentType.includes("text/event-stream") && res.body) {
+        setExecutionResult({
+          finalState: {},
+          trace: [],
+          logs: [],
+          totalDurationMs: 0,
+          visitedNodes: ["START"],
         });
 
-        if (!res.ok) {
-          const errText = await res.text();
-          throw new Error(`Server returned HTTP ${res.status}: ${errText}`);
-        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuffer = "";
 
-        result = await res.json();
+        const applyStreamEvent = (event: ServerExecutionStreamEvent) => {
+          switch (event.type) {
+            case "node_start": {
+              setCurrentStepNode(event.nodeId);
+              const startedNode = nodes.find((n) => n.id === event.nodeId);
+              const startedStepType =
+                startedNode?.data && "stepType" in startedNode.data
+                  ? startedNode.data.stepType
+                  : undefined;
+              const isLlmNode =
+                startedNode?.type === "langgraph_agent" ||
+                startedNode?.type === "langgraph_node" ||
+                (startedNode?.type === "step" &&
+                  (startedStepType === "llm_call" ||
+                    startedStepType === "summarizer" ||
+                    startedStepType === "evaluator"));
+              if (isLlmNode) {
+                setStreamingNodeLabel(event.nodeLabel);
+              }
+              useSimulationStore.setState((prev) => ({
+                currentNodeId: event.nodeId,
+                activeNodeIds: Array.from(new Set([...prev.activeNodeIds, event.nodeId])),
+              }));
+              break;
+            }
+            case "llm_delta": {
+              setStreamingResponse(event.content);
+              setStreamingNodeLabel(event.nodeLabel);
+              setExecutionResult((prev) => {
+                const base = prev || {
+                  finalState: {},
+                  trace: [],
+                  logs: [],
+                  totalDurationMs: 0,
+                  visitedNodes: ["START"],
+                };
+                const liveId = `live_${event.nodeId}`;
+                const existingIdx = base.trace.findIndex((t) => t.id === liveId);
+                const prevBatches =
+                  existingIdx >= 0 &&
+                  base.trace[existingIdx]?.output &&
+                  typeof base.trace[existingIdx].output === "object" &&
+                  Array.isArray((base.trace[existingIdx].output as { streamBatches?: unknown[] }).streamBatches)
+                    ? ((base.trace[existingIdx].output as { streamBatches: unknown[] }).streamBatches)
+                    : [];
+                const liveEntry: SimulationTraceEntry = {
+                  id: liveId,
+                  kind: "step",
+                  label: event.nodeLabel,
+                  status: "completed",
+                  nodeId: event.nodeId,
+                  output: {
+                    response: event.content,
+                    streamBatches: [...prevBatches, event.batch],
+                    streamBatchCount: prevBatches.length + 1,
+                  },
+                };
+                const nextTrace =
+                  existingIdx >= 0
+                    ? base.trace.map((item, i) => (i === existingIdx ? liveEntry : item))
+                    : [...base.trace, liveEntry];
+                return {
+                  ...base,
+                  latestAssistantResponse: event.content,
+                  trace: nextTrace,
+                };
+              });
+              break;
+            }
+            case "log": {
+              setExecutionResult((prev) => {
+                const base = prev || {
+                  finalState: {},
+                  trace: [],
+                  logs: [],
+                  totalDurationMs: 0,
+                  visitedNodes: ["START"],
+                };
+                return {
+                  ...base,
+                  logs: [...(base.logs || []), event.entry],
+                };
+              });
+              break;
+            }
+            case "node_complete": {
+              setExecutionResult((prev) => {
+                const base = prev || {
+                  finalState: {},
+                  trace: [],
+                  logs: [],
+                  totalDurationMs: 0,
+                  visitedNodes: ["START"],
+                };
+                const liveId = `live_${event.traceEntry.nodeId}`;
+                const filtered = base.trace.filter((t) => t.id !== liveId);
+                return {
+                  ...base,
+                  trace: [...filtered, event.traceEntry],
+                  visitedNodes: event.visitedNodes,
+                };
+              });
+              break;
+            }
+            case "result": {
+              result = event.result as BrowserExecutionResult & { checkpoints?: BrowserCheckpoint[] };
+              setExecutionResult(result);
+              break;
+            }
+            case "error": {
+              result = (event.result as BrowserExecutionResult & { checkpoints?: BrowserCheckpoint[] }) || {
+                finalState: {},
+                trace: [],
+                totalDurationMs: 0,
+                visitedNodes: [],
+                error: event.error,
+              };
+              setExecutionResult(result);
+              break;
+            }
+          }
+        };
+
+        const processBlock = (block: string) => {
+          const lines = block.split("\n");
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith("data:")) continue;
+            const jsonText = line.slice(5).trim();
+            if (!jsonText) continue;
+            try {
+              const parsed = JSON.parse(jsonText) as ServerExecutionStreamEvent;
+              applyStreamEvent(parsed);
+            } catch {
+              // ignore malformed SSE JSON line
+            }
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+          const blocks = sseBuffer.split("\n\n");
+          sseBuffer = blocks.pop() || "";
+          for (const block of blocks) {
+            if (block.trim()) processBlock(block);
+          }
+        }
+        if (sseBuffer.trim()) {
+          processBlock(sseBuffer);
+        }
+      } else {
+        result = (await res.json()) as BrowserExecutionResult & {
+          checkpoints?: BrowserCheckpoint[];
+        };
 
         // Animate executed steps smoothly on the canvas
         if (Array.isArray(result.trace)) {
@@ -317,39 +516,17 @@ export function StartNodeTestingTab({
             }
           }
         }
-
-        if (Array.isArray(result.checkpoints) && result.checkpoints.length > 0) {
-          setCheckpoints(result.checkpoints);
-        }
-      } else {
-        // Client-side in-browser simulation runner fallback
-        result = await executeBrowserLangGraph({
-          nodes,
-          edges,
-          stateChannels,
-          inputChannels,
-          memoryConfig,
-          inputValues: finalInputs,
-          threadId: effectiveThreadId,
-          provider,
-          apiKey: apiKey.trim() || undefined,
-          modelName,
-          onStepStart: (nodeId) => {
-            setCurrentStepNode(nodeId);
-            useSimulationStore.setState((prev) => ({
-              currentNodeId: nodeId,
-              activeNodeIds: Array.from(new Set([...prev.activeNodeIds, nodeId])),
-            }));
-          },
-          onStepEnd: (_nodeId, _name, _delta) => {},
-          onCheckpoint: (cp) => {
-            setCheckpoints((prev) => [...prev, cp]);
-          },
-        });
-        await loadCheckpoints(effectiveThreadId);
+        setExecutionResult(result);
       }
 
-      setExecutionResult(result);
+      if (!result) {
+        return;
+      }
+
+      if (Array.isArray(result.checkpoints) && result.checkpoints.length > 0) {
+        setCheckpoints(result.checkpoints);
+      }
+
       useSimulationStore.setState({
         status: result.error ? "failed" : "completed",
         currentNodeId: undefined,
@@ -362,27 +539,32 @@ export function StartNodeTestingTab({
         toast.error(`Execution error: ${result.error}`);
       } else {
         toast.success(
-          `Graph completed in ${result.totalDurationMs}ms (${
-            executionMode === "server" ? "Node.js @langchain/langgraph" : "in-browser"
-          })`,
+          `Graph completed in ${result.totalDurationMs}ms (Node.js @langchain/langgraph)`,
         );
       }
       setChatMessage("");
     } catch (err) {
-      console.error(err);
-      const errMsg = err instanceof Error ? err.message : String(err);
-      toast.error(`Execution failed: ${errMsg}`);
-      useSimulationStore.setState({ status: "failed", currentNodeId: undefined });
-      setExecutionResult({
-        finalState: {},
-        trace: [],
-        totalDurationMs: 0,
-        visitedNodes: [],
-        error: errMsg,
-      });
+      if (err instanceof DOMException && err.name === "AbortError") {
+        toast.info("Streaming execution stopped");
+        useSimulationStore.setState({ status: "completed", currentNodeId: undefined });
+      } else {
+        console.error(err);
+        const errMsg = err instanceof Error ? err.message : String(err);
+        toast.error(`Execution failed: ${errMsg}`);
+        useSimulationStore.setState({ status: "failed", currentNodeId: undefined });
+        setExecutionResult({
+          finalState: {},
+          trace: [],
+          totalDurationMs: 0,
+          visitedNodes: [],
+          error: errMsg,
+        });
+      }
     } finally {
+      abortControllerRef.current = null;
       setIsRunning(false);
       setCurrentStepNode(null);
+      setStreamingNodeLabel(null);
     }
   };
 
@@ -394,9 +576,14 @@ export function StartNodeTestingTab({
     toast.success("State copied to clipboard");
   };
 
+  const displayedResponse =
+    isRunning && streamEnabled
+      ? streamingResponse
+      : executionResult?.latestAssistantResponse || streamingResponse;
+
   const copyResponseText = () => {
-    if (!executionResult?.latestAssistantResponse) return;
-    navigator.clipboard.writeText(executionResult.latestAssistantResponse);
+    if (!displayedResponse) return;
+    navigator.clipboard.writeText(displayedResponse);
     setCopiedResponse(true);
     setTimeout(() => setCopiedResponse(false), 2000);
     toast.success("Response copied to clipboard");
@@ -481,16 +668,14 @@ export function StartNodeTestingTab({
     <div className="flex flex-col h-full overflow-hidden text-xs bg-card/40">
       {/* ── Top Header Toolbar ── */}
       <TestingHeaderToolbar
-        executionMode={executionMode}
-        setExecutionMode={setExecutionMode}
         memoryConfig={memoryConfig}
-        isRunning={isRunning}
-        handleClearThread={handleClearThread}
-        handleExecute={handleExecute}
         threadId={threadId}
         setThreadId={handleThreadIdChange}
         knownThreads={knownThreads}
         handleNewThread={handleNewThread}
+        streamEnabled={streamEnabled}
+        setStreamEnabled={handleStreamEnabledChange}
+        isRunning={isRunning}
       />
 
       {/* ── Scrollable Body ── */}
@@ -532,30 +717,67 @@ export function StartNodeTestingTab({
         )}
 
         {/* ── Actual Response Display ── */}
-        {executionResult?.latestAssistantResponse && (
-          <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 flex flex-col gap-2 shadow-sm animate-in fade-in">
+        {(Boolean(displayedResponse) || (isRunning && streamEnabled && Boolean(streamingNodeLabel))) && (
+          <div
+            className={`p-3.5 rounded-xl border flex flex-col gap-2 shadow-sm animate-in fade-in ${
+              isRunning && streamEnabled
+                ? "border-cyan-500/40 bg-cyan-500/5"
+                : "border-emerald-500/30 bg-emerald-500/5"
+            }`}
+          >
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 font-bold text-xs text-emerald-400">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Actual Output Response</span>
+              <div
+                className={`flex items-center gap-1.5 font-bold text-xs ${
+                  isRunning && streamEnabled ? "text-cyan-400" : "text-emerald-400"
+                }`}
+              >
+                {isRunning && streamEnabled ? (
+                  <Radio className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                )}
+                <span>
+                  {isRunning && streamEnabled
+                    ? `Streaming Response${streamingNodeLabel ? ` (${streamingNodeLabel})` : ""}`
+                    : "Actual Output Response"}
+                </span>
               </div>
               <div className="flex items-center gap-1.5">
-                <Badge variant="outline" className="text-[9px] bg-emerald-500/10 text-emerald-400 border-emerald-500/20 px-1.5 py-0 h-4">
-                  200 OK · {executionResult.totalDurationMs}ms
-                </Badge>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-5 text-[10px] px-1.5 gap-1 text-muted-foreground hover:text-foreground"
-                  onClick={copyResponseText}
-                >
-                  {copiedResponse ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
-                  Copy
-                </Button>
+                {isRunning && streamEnabled ? (
+                  <Badge
+                    variant="outline"
+                    className="text-[9px] bg-cyan-500/10 text-cyan-400 border-cyan-500/30 px-1.5 py-0 h-4 animate-pulse"
+                  >
+                    Live SSE
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className="text-[9px] bg-emerald-500/10 text-emerald-400 border-emerald-500/20 px-1.5 py-0 h-4"
+                  >
+                    200 OK · {executionResult?.totalDurationMs ?? 0}ms
+                  </Badge>
+                )}
+                {displayedResponse && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-5 text-[10px] px-1.5 gap-1 text-muted-foreground hover:text-foreground"
+                    onClick={copyResponseText}
+                  >
+                    {copiedResponse ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
+                    Copy
+                  </Button>
+                )}
               </div>
             </div>
             <div className="text-xs leading-relaxed text-foreground bg-background/90 p-3 rounded-lg border border-border/60 select-text whitespace-pre-wrap font-sans max-h-[220px] overflow-y-auto hide-scrollbar">
-              {executionResult.latestAssistantResponse}
+              {displayedResponse || (
+                <span className="text-muted-foreground italic">Waiting for first token...</span>
+              )}
+              {isRunning && streamEnabled && displayedResponse && (
+                <span className="inline-block w-1.5 h-3.5 ml-0.5 align-middle bg-cyan-400 animate-pulse" />
+              )}
             </div>
           </div>
         )}
@@ -568,6 +790,9 @@ export function StartNodeTestingTab({
           chatMessage={chatMessage}
           setChatMessage={setChatMessage}
           handleExecute={handleExecute}
+          handleStop={handleStop}
+          isRunning={isRunning}
+          handleClearThread={handleClearThread}
           isInputCollapsed={isInputCollapsed}
           setIsInputCollapsed={setIsInputCollapsed}
           threadId={threadId}

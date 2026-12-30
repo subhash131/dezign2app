@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildLangGraphData,
   hasLegacyEmbeddedLangGraphData,
+  langgraphDataSchema,
   mergeLangGraphBundleIntoData,
   mergeLangGraphBundlesIntoNodes,
   mergeLangGraphSummariesIntoNodes,
@@ -149,5 +150,61 @@ describe("langgraphBundle split & merge helpers", () => {
     // Preserves non-langgraph nodes and falls back safely
     const fullMerged = mergeLangGraphBundlesIntoNodes(slimNodes, {});
     expect(fullMerged[0]?.data.label).toBe("Support Agent");
+  });
+
+  it("preserves studioNormalized, inputChannel ids/sources, and stateReducerRef nodes through langgraphDataSchema and bundle hydration", () => {
+    const parsed = langgraphDataSchema.parse({
+      label: "Support Agent",
+      studioNormalized: true,
+      inputChannels: [
+        { id: "in_1", key: "message", type: "string", source: "request" },
+      ],
+      customReducers: [
+        {
+          id: "red_1",
+          name: "appendUnique",
+          code: "(a, b) => a",
+          targetField: "items",
+        },
+      ],
+      customStateReducerRefNodes: [
+        {
+          id: "state_ref_1",
+          label: "Mutate: messages",
+          targetChannelKey: "messages",
+          mode: "append",
+          position: { x: 100, y: 200 },
+        },
+      ],
+    });
+
+    expect(parsed.studioNormalized).toBe(true);
+    expect(parsed.inputChannels[0]?.id).toBe("in_1");
+    expect(parsed.inputChannels[0]?.source).toBe("request");
+    expect(parsed.customReducers[0]?.targetField).toBe("items");
+    expect(parsed.customStateReducerRefNodes[0]?.targetChannelKey).toBe(
+      "messages",
+    );
+
+    const hydratedWithoutFlag = mergeLangGraphBundleIntoData(
+      { label: "Support Agent" },
+      {
+        nodeId: "lg_1",
+        graph: {
+          nodeId: "lg_1",
+          inputChannels: [{ id: "in_1", key: "message", type: "string" }],
+          stateChannels: [
+            { key: "messages", type: "messages", reducer: "add_messages" },
+          ],
+          updatedAt: 1,
+        },
+        tools: [],
+        agents: [],
+        resources: [],
+        steps: [],
+        edges: [],
+      },
+    );
+    expect(hydratedWithoutFlag.studioNormalized).toBe(true);
   });
 });
