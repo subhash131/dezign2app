@@ -28,7 +28,6 @@ export interface StartNodeTestingTabProps {
   graphLabel?: string;
 }
 
-export type ExecutionMode = "server" | "browser";
 export type LLMProvider = "groq" | "openai" | "anthropic";
 export type ActiveSubTab = "trace" | "logs" | "state" | "checkpoints" | "db";
 export type TraceViewMode = "output" | "tools" | "logs" | "batches" | "req" | "raw" | "state" | "config";

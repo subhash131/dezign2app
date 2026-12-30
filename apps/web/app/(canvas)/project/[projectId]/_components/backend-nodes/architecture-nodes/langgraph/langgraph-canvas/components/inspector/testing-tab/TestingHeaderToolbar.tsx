@@ -2,7 +2,6 @@ import React from "react";
 import {
   Play,
   Plus,
-  AlertCircle,
 } from "lucide-react";
 import {
   Select,
@@ -12,17 +11,13 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { Badge } from "@workspace/ui/components/badge";
-import { toast } from "sonner";
 import type { LangGraphMemoryConfig } from "@workspace/canvas";
 import { LocalInput } from "../../../../../common";
 import {
-  ExecutionMode,
   LLMProvider,
 } from "./types";
 
 export interface TestingHeaderToolbarProps {
-  executionMode: ExecutionMode;
-  setExecutionMode: (mode: ExecutionMode) => void;
   memoryConfig?: LangGraphMemoryConfig;
   threadId: string;
   setThreadId: (tid: string) => void;
@@ -39,8 +34,6 @@ export interface TestingHeaderToolbarProps {
 }
 
 export function TestingHeaderToolbar({
-  executionMode,
-  setExecutionMode,
   memoryConfig,
   threadId,
   setThreadId,
@@ -59,29 +52,19 @@ export function TestingHeaderToolbar({
     <div className="p-3.5 border-b border-border/60 bg-background/50 flex flex-col gap-2.5 shrink-0">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div
-            className={`p-1.5 rounded-lg border ${
-              executionMode === "server"
-                ? "bg-primary/10 text-primary border-primary/20"
-                : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-            }`}
-          >
+          <div className="p-1.5 rounded-lg border bg-primary/10 text-primary border-primary/20">
             <Play className="w-3.5 h-3.5" />
           </div>
           <div>
             <div className="flex items-center gap-1.5">
               <h3 className="font-bold text-foreground text-xs">
-                {executionMode === "server" ? "Generated LangGraph Code" : "In-Browser Preview"}
+                Generated LangGraph Code
               </h3>
               <Badge
                 variant="outline"
-                className={`text-[8.5px] px-1 py-0 h-3.5 font-mono ${
-                  executionMode === "server"
-                    ? "bg-primary/15 text-primary border-primary/30"
-                    : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                }`}
+                className="text-[8.5px] px-1 py-0 h-3.5 font-mono bg-primary/15 text-primary border-primary/30"
               >
-                {executionMode === "server" ? "Node.js v1.4" : "Browser"}
+                Node.js v1.4
               </Badge>
               {memoryConfig?.enabled !== false && memoryConfig?.checkpointer === "postgres" && (
                 <Badge
@@ -101,83 +84,11 @@ export function TestingHeaderToolbar({
               )}
             </div>
             <p className="text-[10px] text-muted-foreground">
-              {executionMode === "server"
-                ? "Running official @langchain/langgraph StateGraph"
-                : "Actual LLM calls · Client-side preview"}
+              Running official @langchain/langgraph StateGraph
             </p>
           </div>
         </div>
       </div>
-
-      {/* ── Runtime Engine Switcher ── */}
-      <div className="flex items-center justify-between p-1 bg-muted/40 rounded-lg border border-border/50 text-[10px]">
-        <span className="text-muted-foreground font-mono text-[9px] px-1.5 uppercase font-semibold">
-          Execution Engine:
-        </span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setExecutionMode("server");
-              if (typeof window !== "undefined") {
-                localStorage.setItem("dezign2app_lg_exec_mode", "server");
-              }
-              toast.info("Switched to Generated LangGraph (Node.js runtime)");
-            }}
-            className={`px-2 py-0.5 rounded text-[10px] transition-all font-medium ${
-              executionMode === "server"
-                ? "bg-primary text-primary-foreground font-semibold shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            ⚡ Generated Code (Node.js)
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setExecutionMode("browser");
-              if (typeof window !== "undefined") {
-                localStorage.setItem("dezign2app_lg_exec_mode", "browser");
-              }
-              toast.info("Switched to Browser Preview");
-            }}
-            className={`px-2 py-0.5 rounded text-[10px] transition-all font-medium ${
-              executionMode === "browser"
-                ? "bg-background text-foreground font-semibold shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            🌐 Browser Preview
-          </button>
-        </div>
-      </div>
-
-      {/* ── Browser Mode Storage Notice ── */}
-      {executionMode === "browser" &&
-        memoryConfig?.enabled !== false &&
-        (memoryConfig?.checkpointer === "postgres" || memoryConfig?.checkpointer === "redis") && (
-          <div className="flex items-center justify-between p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 text-amber-400 text-[10px] animate-in fade-in">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                {memoryConfig.checkpointer === "postgres" ? "PostgreSQL" : "Redis"} checkpointer requires the Node.js runtime.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setExecutionMode("server");
-                if (typeof window !== "undefined") {
-                  localStorage.setItem("dezign2app_lg_exec_mode", "server");
-                }
-                toast.info("Switched to Generated LangGraph (Node.js runtime)");
-              }}
-              className="text-primary hover:underline font-semibold text-[9.5px] shrink-0 ml-1"
-            >
-              Switch to Node.js ↗
-            </button>
-          </div>
-        )}
 
       {/* ── Thread & Memory Config ── */}
       <div className="flex flex-col gap-1 pt-1">

@@ -23,10 +23,7 @@ import {
   useBackendCanvasStore,
   selectSchemaNodes,
 } from "@/lib/stores/backendCanvasStore";
-import {
-  executeBrowserLangGraph,
-  BrowserExecutionResult,
-} from "@/lib/simulation/browserLangGraphRunner";
+import type { BrowserExecutionResult } from "@/lib/simulation/browserLangGraphRunner";
 import {
   getBrowserCheckpoints,
   clearBrowserThread,
@@ -38,7 +35,6 @@ import type { SimulationStepLogEntry, SimulationStepLogLevel } from "@/lib/simul
 
 import {
   StartNodeTestingTabProps,
-  ExecutionMode,
   LLMProvider,
   ActiveSubTab,
   TraceViewMode,
@@ -61,13 +57,6 @@ export function StartNodeTestingTab({
   memoryConfig,
 }: StartNodeTestingTabProps) {
   // Execution state
-  const [executionMode, setExecutionMode] = useState<ExecutionMode>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("dezign2app_lg_exec_mode");
-      if (saved === "browser" || saved === "server") return saved;
-    }
-    return "server";
-  });
   const [isRunning, setIsRunning] = useState(false);
   const [threadId, setThreadId] = useState("session-1");
   const [knownThreads, setKnownThreads] = useState<string[]>(["session-1"]);
@@ -210,21 +199,19 @@ export function StartNodeTestingTab({
   };
 
   const handleClearThread = async () => {
-    if (executionMode === "server") {
-      try {
-        const checkpointerConnection = resolveCheckpointerConnection();
-        await fetch("/api/langgraph/execute", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "clear",
-            threadId,
-            memoryConfig,
-            checkpointerConnection,
-          }),
-        });
-      } catch {}
-    }
+    try {
+      const checkpointerConnection = resolveCheckpointerConnection();
+      await fetch("/api/langgraph/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "clear",
+          threadId,
+          memoryConfig,
+          checkpointerConnection,
+        }),
+      });
+    } catch {}
     await clearBrowserThread(threadId);
     setCheckpoints([]);
     setExecutionResult(null);
@@ -273,80 +260,51 @@ export function StartNodeTestingTab({
     });
 
     try {
-      let result: BrowserExecutionResult & { checkpoints?: BrowserCheckpoint[] };
-
-      if (executionMode === "server") {
-        const checkpointerConnection = resolveCheckpointerConnection();
-        // Execute real Node.js StateGraph via Next.js backend API
-        const res = await fetch("/api/langgraph/execute", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            nodes,
-            edges,
-            stateChannels,
-            inputChannels,
-            memoryConfig,
-            checkpointerConnection,
-            inputValues: finalInputs,
-            threadId: effectiveThreadId,
-            provider,
-            apiKey: apiKey.trim() || undefined,
-            modelName,
-          }),
-        });
-
-        if (!res.ok) {
-          const errText = await res.text();
-          throw new Error(`Server returned HTTP ${res.status}: ${errText}`);
-        }
-
-        result = await res.json();
-
-        // Animate executed steps smoothly on the canvas
-        if (Array.isArray(result.trace)) {
-          for (const step of result.trace) {
-            const stepNodeId = step.nodeId;
-            if (stepNodeId) {
-              setCurrentStepNode(stepNodeId);
-              useSimulationStore.setState((prev) => ({
-                currentNodeId: stepNodeId,
-                activeNodeIds: Array.from(new Set([...prev.activeNodeIds, stepNodeId])),
-              }));
-              await new Promise((r) => setTimeout(r, 100));
-            }
-          }
-        }
-
-        if (Array.isArray(result.checkpoints) && result.checkpoints.length > 0) {
-          setCheckpoints(result.checkpoints);
-        }
-      } else {
-        // Client-side in-browser simulation runner fallback
-        result = await executeBrowserLangGraph({
+      const checkpointerConnection = resolveCheckpointerConnection();
+      // Execute real Node.js StateGraph via Next.js backend API
+      const res = await fetch("/api/langgraph/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           nodes,
           edges,
           stateChannels,
           inputChannels,
           memoryConfig,
+          checkpointerConnection,
           inputValues: finalInputs,
           threadId: effectiveThreadId,
           provider,
           apiKey: apiKey.trim() || undefined,
           modelName,
-          onStepStart: (nodeId) => {
-            setCurrentStepNode(nodeId);
+        }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(`Server returned HTTP ${res.status}: ${errText}`);
+      }
+
+      const result: BrowserExecutionResult & { checkpoints?: BrowserCheckpoint[] } =
+        await res.json();
+
+      // Animate executed steps smoothly on the canvas
+      if (Array.isArray(result.trace)) {
+        for (const step of result.trace) {
+          const stepNodeId = step.nodeId;
+          if (stepNodeId) {
+            setCurrentStepNode(stepNodeId);
             useSimulationStore.setState((prev) => ({
-              currentNodeId: nodeId,
-              activeNodeIds: Array.from(new Set([...prev.activeNodeIds, nodeId])),
+              currentNodeId: stepNodeId,
+              activeNodeIds: Array.from(new Set([...prev.activeNodeIds, stepNodeId])),
             }));
-          },
-          onStepEnd: (_nodeId, _name, _delta) => {},
-          onCheckpoint: (cp) => {
-            setCheckpoints((prev) => [...prev, cp]);
-          },
-        });
-        await loadCheckpoints(effectiveThreadId);
+            await new Promise((r) => setTimeout(r, 100));
+          }
+        }
+      }
+
+      if (Array.isArray(result.checkpoints) && result.checkpoints.length > 0) {
+        setCheckpoints(result.checkpoints);
       }
 
       setExecutionResult(result);
@@ -362,9 +320,7 @@ export function StartNodeTestingTab({
         toast.error(`Execution error: ${result.error}`);
       } else {
         toast.success(
-          `Graph completed in ${result.totalDurationMs}ms (${
-            executionMode === "server" ? "Node.js @langchain/langgraph" : "in-browser"
-          })`,
+          `Graph completed in ${result.totalDurationMs}ms (Node.js @langchain/langgraph)`,
         );
       }
       setChatMessage("");
@@ -481,8 +437,6 @@ export function StartNodeTestingTab({
     <div className="flex flex-col h-full overflow-hidden text-xs bg-card/40">
       {/* ── Top Header Toolbar ── */}
       <TestingHeaderToolbar
-        executionMode={executionMode}
-        setExecutionMode={setExecutionMode}
         memoryConfig={memoryConfig}
         threadId={threadId}
         setThreadId={handleThreadIdChange}
