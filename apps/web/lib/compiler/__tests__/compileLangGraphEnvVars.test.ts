@@ -144,4 +144,44 @@ describe("LangGraph Environment Variable Compiler & Detection", () => {
     expect(env).toContain("GROQ_API_KEY=gsk_live_secret_key_99999");
     expect(env).toContain("# Custom user-supplied description");
   });
+
+  it("resolves CUSTOM_LLM_API_KEY and <LABEL>_BASE_URL for custom LangGraphCanvasLLMNode configs", () => {
+    const customLgNode: BackendNode = {
+      id: "agent-freeai",
+      type: "langgraph",
+      position: { x: 300, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "FreeAIAgent",
+        customLlmNodes: [
+          {
+            id: "llm-freeai",
+            label: "freeai",
+            provider: "custom",
+            model: "auto/coding:free",
+            baseUrl: "https://www.freeai.com/api/v1",
+            apiKeyHeader: "Bearer sk-freeai-live-token",
+          },
+        ],
+      },
+    };
+
+    const edge: BackendEdge = {
+      id: "edge-freeai",
+      source: serviceNode.id,
+      target: customLgNode.id,
+      type: "connection",
+      fractionalIndex: "a0",
+    };
+
+    const { env, envExample } = generateEnvFilesForNode(
+      serviceNode,
+      [serviceNode, customLgNode],
+      [edge],
+    );
+
+    expect(env).toContain("CUSTOM_LLM_API_KEY=sk-freeai-live-token");
+    expect(env).toContain("FREEAI_BASE_URL=https://www.freeai.com/api/v1");
+    expect(envExample).not.toContain("sk-freeai-live-token");
+  });
 });

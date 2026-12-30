@@ -90,25 +90,28 @@ export function buildGraphFile(
   lines[lines.length - 1] = lastLine + ";";
 
   if (isPostgres) {
+    lines.push(``);
     if (hasDbPkg) {
-      lines.push(``);
       lines.push(`const checkpointer = new PostgresSaver(pool);`);
-      lines.push(`// Ensure checkpointer tables exist in PostgreSQL`);
-      lines.push(`void checkpointer.setup();`);
-      lines.push(``);
-      lines.push(`export const ${graphVarName} = ${builderVarName}.compile({ checkpointer });`);
     } else {
       const envVar =
         ctx.input.memoryConfig?.checkpointerEnvVar || "POSTGRES_CHECKPOINTER_CONN_STRING";
-      lines.push(``);
       lines.push(`const checkpointer = PostgresSaver.fromConnString(`);
       lines.push(`  process.env.${envVar} || process.env.DATABASE_URL || "postgresql://postgres:postgres@localhost:5432/postgres"`);
       lines.push(`);`);
-      lines.push(`// Ensure checkpointer tables exist in PostgreSQL`);
-      lines.push(`void checkpointer.setup();`);
-      lines.push(``);
-      lines.push(`export const ${graphVarName} = ${builderVarName}.compile({ checkpointer });`);
     }
+    lines.push(`// Ensure checkpointer tables exist in PostgreSQL`);
+    lines.push(`void checkpointer.setup().catch((err: unknown) => {`);
+    lines.push(`  const details =`);
+    lines.push(`    err instanceof AggregateError`);
+    lines.push(`      ? err.errors.map((e) => (e instanceof Error ? e.message : String(e))).join("; ")`);
+    lines.push(`      : err instanceof Error`);
+    lines.push(`        ? err.message`);
+    lines.push(`        : String(err);`);
+    lines.push(`  console.error("[LangGraph] PostgresSaver.setup() failed — verify PostgreSQL is running and DATABASE_URL is reachable:", details || err);`);
+    lines.push(`});`);
+    lines.push(``);
+    lines.push(`export const ${graphVarName} = ${builderVarName}.compile({ checkpointer });`);
   } else if (isRedis) {
     if (hasRedisPkg) {
       lines.push(``);

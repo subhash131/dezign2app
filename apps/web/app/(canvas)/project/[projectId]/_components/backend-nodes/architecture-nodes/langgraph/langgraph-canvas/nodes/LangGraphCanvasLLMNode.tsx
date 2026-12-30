@@ -32,7 +32,7 @@ import {
   TabsTrigger,
   TabsContent,
 } from "@workspace/ui/components/tabs";
-import { isBackendNodeOfType, type LangGraphLLMNode, type LangGraphCanvasNode } from "@workspace/canvas";
+import { type LangGraphLLMNode, type LangGraphCanvasNode } from "@workspace/canvas";
 import {
   LANGGRAPH_CANVAS_NODE_LLM,
   LANGGRAPH_CANVAS_NODE_LLM_REF,
@@ -41,9 +41,8 @@ import {
 } from "../constants";
 import { LLM_PROVIDER_PRESETS } from "../components/inspector/constants";
 import { LocalInput, LocalTextarea } from "../../../common";
-import { saveLocalEnvVariable } from "@/lib/utils/localEnvSync";
-import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { toast } from "sonner";
+import { syncLangGraphLlmConfigToEnv } from "@/lib/utils/langGraphEnvSync";
+import { useStudioPersistenceActions } from "../context/StudioPersistenceContext";
 import {
   CANVAS_HANDLE_CLASS,
   CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
@@ -61,6 +60,7 @@ export const LangGraphCanvasLLMNode = ({
   selected,
 }: NodeProps<LangGraphLLMNode>) => {
   const openInspector = useStudioInspector();
+  const studioPersistence = useStudioPersistenceActions();
   const { setNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.label || "LLM");
@@ -110,91 +110,22 @@ export const LangGraphCanvasLLMNode = ({
   };
 
 
+  const syncLlmEnv = (
+    changes: Partial<typeof data>,
+    notifyOnApiKeySave = false,
+  ) => {
+    syncLangGraphLlmConfigToEnv({
+      llmId: id,
+      llmConfig: { ...data, ...changes, id },
+      prevLlmConfig: { ...data, id },
+      studioPersistence,
+      notifyOnApiKeySave,
+    });
+  };
+
   const handleApiKeyChange = (val: string) => {
     updateLLMData({ apiKeyHeader: val });
-
-    const cleanVal = val.replace(/^Bearer\s+/i, "").trim();
-    if (!cleanVal) return;
-
-    const provider = (data.provider || "openai").toLowerCase();
-    const envVarName =
-      LLM_PROVIDER_PRESETS[provider]?.defaultApiKeyEnv ||
-      (provider === "groq" ? "GROQ_API_KEY" : `${provider.toUpperCase()}_API_KEY`);
-
-    // 1. Immediately cache in localStorage for browser simulation
-    if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem(`dezign2app_lg_key_${provider}`, cleanVal);
-        localStorage.setItem(`dezign2app_env_${envVarName}`, cleanVal);
-      } catch {}
-    }
-
-    // 2. Automatically sync to local .env file on disk via /api/env
-    saveLocalEnvVariable(envVarName, cleanVal)
-      .then((res) => {
-        if (res.success) {
-          toast.success(`Saved ${envVarName} to local .env`);
-        }
-      })
-      .catch(() => {});
-
-    // 3. Ensure parent LangGraphNode has this env var in data.envVars
-    const store = useBackendCanvasStore.getState();
-    const allCanvasNodes = store.nodes;
-    const parentLangGraphNode =
-      allCanvasNodes.find(
-        (n) =>
-          isBackendNodeOfType(n, "langgraph") &&
-          (n.data?.customLlmNodes || []).some((llm) => llm.id === id),
-      ) || allCanvasNodes.find((n) => isBackendNodeOfType(n, "langgraph"));
-
-    if (parentLangGraphNode && isBackendNodeOfType(parentLangGraphNode, "langgraph")) {
-      const existingVars = parentLangGraphNode.data?.envVars || [];
-      if (!existingVars.some((v) => v.name === envVarName)) {
-        store.updateNode(parentLangGraphNode.id, {
-          data: {
-            ...parentLangGraphNode.data,
-            envVars: [
-              ...existingVars,
-              { id: `env-${Date.now()}`, name: envVarName },
-            ],
-          },
-        });
-      }
-
-      // 4. Also propagate to any connected Service nodes
-      const allEdges = store.edges;
-      const connectedEdges = allEdges.filter(
-        (e) =>
-          (e.source === parentLangGraphNode.id &&
-            allCanvasNodes.find((n) => n.id === e.target)?.type === "service") ||
-          (e.target === parentLangGraphNode.id &&
-            allCanvasNodes.find((n) => n.id === e.source)?.type === "service"),
-      );
-
-      for (const edge of connectedEdges) {
-        const serviceNodeId =
-          edge.source === parentLangGraphNode.id ? edge.target : edge.source;
-        const serviceNode = allCanvasNodes.find((n) => n.id === serviceNodeId);
-        if (serviceNode && isBackendNodeOfType(serviceNode, "service")) {
-          const srvVars = serviceNode.data?.envVars || [];
-          if (!srvVars.some((v) => v.name === envVarName)) {
-            store.updateNode(serviceNode.id, {
-              data: {
-                ...serviceNode.data,
-                envVars: [
-                  ...srvVars,
-                  {
-                    id: `env-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                    name: envVarName,
-                  },
-                ],
-              },
-            });
-          }
-        }
-      }
-    }
+    syncLlmEnv({ apiKeyHeader: val }, true);
   };
 
   const handleNameSave = () => {
@@ -203,6 +134,7 @@ export const LangGraphCanvasLLMNode = ({
     setNameValue(trimmed);
     if (trimmed !== data.label) {
       updateLLMData({ label: trimmed });
+      syncLlmEnv({ label: trimmed });
     }
   };
 
@@ -336,16 +268,16 @@ export const LangGraphCanvasLLMNode = ({
           value={activeProviderKey}
           onValueChange={(val: string) => {
             const preset = LLM_PROVIDER_PRESETS[val];
-            if (preset) {
-              updateLLMData({
-                provider: val,
-                url: preset.defaultUrl,
-                baseUrl: preset.defaultUrl,
-                model: preset.defaultModel,
-              });
-            } else {
-              updateLLMData({ provider: val });
-            }
+            const changes = preset
+              ? {
+                  provider: val,
+                  url: preset.defaultUrl,
+                  baseUrl: preset.defaultUrl,
+                  model: preset.defaultModel,
+                }
+              : { provider: val };
+            updateLLMData(changes);
+            syncLlmEnv(changes);
             setIsCustomModel(false);
           }}
         >
@@ -429,12 +361,14 @@ export const LangGraphCanvasLLMNode = ({
                   value={
                     data.url || data.baseUrl || activePreset?.defaultUrl || ""
                   }
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextUrl = e.target.value;
                     updateLLMData({
-                      url: e.target.value,
-                      baseUrl: e.target.value,
-                    })
-                  }
+                      url: nextUrl,
+                      baseUrl: nextUrl,
+                    });
+                    syncLlmEnv({ url: nextUrl, baseUrl: nextUrl });
+                  }}
                 />
               </div>
             </div>
@@ -449,9 +383,7 @@ export const LangGraphCanvasLLMNode = ({
                 className="h-6 text-[10px] bg-background border border-border/60 rounded px-1.5 font-mono text-foreground nodrag"
                 placeholder="Bearer sk-... or secret token"
                 value={data.apiKeyHeader || ""}
-                onChange={(e) =>
-                  updateLLMData({ apiKeyHeader: e.target.value })
-                }
+                onChange={(e) => handleApiKeyChange(e.target.value)}
               />
             </div>
           </TabsContent>

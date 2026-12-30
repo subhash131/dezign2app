@@ -219,7 +219,7 @@ describe("compileMonorepo: LangGraph Package Compilation & Service Integration",
     expect(lgGraphFile).toBeDefined();
     expect(lgGraphFile!.content).toContain('import { pool } from "@workspace/db";');
     expect(lgGraphFile!.content).toContain("const checkpointer = new PostgresSaver(pool);");
-    expect(lgGraphFile!.content).toContain("void checkpointer.setup();");
+    expect(lgGraphFile!.content).toContain("void checkpointer.setup().catch(");
   });
 
   it("does NOT import pool from @workspace/db when database engine is sqlite", () => {
