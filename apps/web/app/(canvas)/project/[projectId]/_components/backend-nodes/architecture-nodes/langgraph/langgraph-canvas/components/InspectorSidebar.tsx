@@ -94,6 +94,11 @@ export interface InspectorSidebarProps {
   onToggleMemory?: (memId: string, connect: boolean) => void;
   onDeleteStep: () => void;
   onUpdateStep: (changes: Partial<StepNodeData>) => void;
+  onSyncRouterBranchEdge?: (
+    branchId: string,
+    targetCanvasNodeId: string | null | undefined,
+    edgeLabel?: string,
+  ) => void;
   onUpdateLLM?: (changes: Partial<LangGraphLLMNodeData>) => void;
   onUpdateTool?: (changes: Partial<ToolNodeData>) => void;
   onUpdateMiddleware?: (changes: Partial<MiddlewareNodeData>) => void;
@@ -166,6 +171,7 @@ export function InspectorSidebar({
   onToggleMemory,
   onDeleteStep,
   onUpdateStep,
+  onSyncRouterBranchEdge,
   onUpdateLLM,
   onUpdateTool,
   onUpdateMiddleware,
@@ -418,6 +424,7 @@ export function InspectorSidebar({
           onToggleMemory={onToggleMemory}
           onDeleteStep={onDeleteStep}
           onUpdateStep={onUpdateStep}
+          onSyncRouterBranchEdge={onSyncRouterBranchEdge}
           onUpdateLLM={onUpdateLLM}
           onUpdateTool={onUpdateTool}
           onUpdateMiddleware={onUpdateMiddleware}

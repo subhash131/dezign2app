@@ -80,6 +80,8 @@ import {
   HANDLE_TOOL_IN,
   HANDLE_MIDDLEWARE_IN,
   HANDLE_MEMORY_IN,
+  LANGGRAPH_CANVAS_NODE_AGENT_REF,
+  LANGGRAPH_CANVAS_NODE_NODE_REF,
 } from "./langgraph-canvas/constants";
 import type { LangGraphStepConfig } from "@/types/canvas";
 
@@ -275,6 +277,75 @@ export function LangGraphStudioView({
     connectedCallers,
     handleRefreshInputs,
   } = useLangGraphCanvasState({ node, updateNode, persistDiff, onClose });
+
+  const handleSyncRouterBranchEdge = useCallback(
+    (
+      branchId: string,
+      targetCanvasNodeId: string | null | undefined,
+      edgeLabel?: string,
+    ) => {
+      if (!selectedNodeId) return;
+      setEdges((prev) => {
+        if (targetCanvasNodeId === undefined) {
+          let changed = false;
+          const next = prev.map((e) => {
+            if (e.source === selectedNodeId && e.sourceHandle === branchId) {
+              changed = true;
+              return {
+                ...e,
+                ...(edgeLabel
+                  ? {
+                      label: edgeLabel,
+                      labelStyle: {
+                        fill: "#bae6fd",
+                        fontSize: 10,
+                        fontWeight: "bold",
+                      },
+                      labelBgStyle: { fill: "#0c4a6e", rx: 4, ry: 4 },
+                    }
+                  : { label: undefined }),
+              };
+            }
+            return e;
+          });
+          return changed ? next : prev;
+        }
+
+        const remaining = prev.filter(
+          (e) => !(e.source === selectedNodeId && e.sourceHandle === branchId),
+        );
+        if (targetCanvasNodeId === null) return remaining;
+
+        const targetNode = nodes.find((n) => n.id === targetCanvasNodeId);
+        const isRefTarget =
+          targetNode?.type === LANGGRAPH_CANVAS_NODE_AGENT_REF ||
+          targetNode?.type === LANGGRAPH_CANVAS_NODE_NODE_REF;
+
+        const nextEdge: LangGraphCanvasEdge = {
+          id: `edge_${selectedNodeId}_${branchId}_${targetCanvasNodeId}`,
+          source: selectedNodeId,
+          sourceHandle: branchId,
+          target: targetCanvasNodeId,
+          targetHandle: isRefTarget ? "target" : "in",
+          animated: true,
+          style: { stroke: "#38bdf8", strokeWidth: 2 },
+          ...(edgeLabel
+            ? {
+                label: edgeLabel,
+                labelStyle: {
+                  fill: "#bae6fd",
+                  fontSize: 10,
+                  fontWeight: "bold",
+                },
+                labelBgStyle: { fill: "#0c4a6e", rx: 4, ry: 4 },
+              }
+            : {}),
+        };
+        return [...remaining, nextEdge];
+      });
+    },
+    [selectedNodeId, nodes, setEdges],
+  );
 
   const [outputMode, setOutputMode] = useState<"app" | "package">("app");
 
@@ -1291,6 +1362,7 @@ export function LangGraphStudioView({
           }
           onDeleteStep={handleDeleteStep}
           onUpdateStep={updateSelectedStep}
+          onSyncRouterBranchEdge={handleSyncRouterBranchEdge}
           onUpdateLLM={updateSelectedLLM}
           onUpdateTool={updateSelectedTool}
           onUpdateMiddleware={updateSelectedMiddleware}

@@ -12,7 +12,11 @@ import {
 import { Switch } from "@workspace/ui/components/switch";
 import { LocalInput, LocalTextarea } from "../../../../common";
 import type { LangGraphStateChannel } from "@/types/canvas";
-import type { StepNodeData } from "@workspace/canvas";
+import type {
+  StepNodeData,
+  LangGraphCanvasNode,
+  LangGraphCanvasEdge,
+} from "@workspace/canvas";
 import { STEP_TYPE_ROUTER, STEP_TYPE_LLM_CALL } from "../../constants";
 import { RouterNodeInspector } from "./RouterNodeInspector";
 import { BusinessLogicBlock } from "../../../../../../shared/BusinessLogicBlock";
@@ -22,6 +26,14 @@ interface StepNodeInspectorProps {
   onDeleteStep: () => void;
   onUpdateStep: (changes: Partial<StepNodeData>) => void;
   stateChannels: LangGraphStateChannel[];
+  selectedNodeId?: string | null;
+  nodes?: LangGraphCanvasNode[];
+  edges?: LangGraphCanvasEdge[];
+  onSyncRouterBranchEdge?: (
+    branchId: string,
+    targetCanvasNodeId: string | null | undefined,
+    edgeLabel?: string,
+  ) => void;
 }
 
 export function StepNodeInspector({
@@ -29,6 +41,10 @@ export function StepNodeInspector({
   onDeleteStep,
   onUpdateStep,
   stateChannels,
+  selectedNodeId,
+  nodes,
+  edges,
+  onSyncRouterBranchEdge,
 }: StepNodeInspectorProps) {
   const isRouter = selectedStepData.stepType === STEP_TYPE_ROUTER;
 
@@ -116,6 +132,10 @@ export function StepNodeInspector({
           selectedStepData={selectedStepData}
           onUpdateStep={onUpdateStep}
           stateChannels={stateChannels}
+          selectedNodeId={selectedNodeId}
+          nodes={nodes}
+          edges={edges}
+          onSyncRouterBranchEdge={onSyncRouterBranchEdge}
         />
       )}
 
