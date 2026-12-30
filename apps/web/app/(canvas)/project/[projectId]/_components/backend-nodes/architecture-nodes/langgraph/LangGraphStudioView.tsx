@@ -53,6 +53,7 @@ import { LangGraphCanvasHeader } from "./langgraph-canvas/components/LangGraphCa
 import { ToolsSidebar } from "./langgraph-canvas/components/ToolsSidebar";
 import { InspectorSidebar } from "./langgraph-canvas/components/InspectorSidebar";
 import { LangGraphReferenceEdge } from "./langgraph-canvas/components/LangGraphReferenceEdge";
+import { LangGraphFlowEdge } from "./langgraph-canvas/components/LangGraphFlowEdge";
 import { CompilerDialog } from "../../../compiler";
 import { compileLangGraph } from "@/lib/compiler";
 import { simulateLangGraphTestCase } from "@/lib/simulation/runtime";
@@ -75,6 +76,12 @@ import type {
 import {
   getToolRefIds,
   getMiddlewareRefIds,
+  HANDLE_LLM_IN,
+  HANDLE_TOOL_IN,
+  HANDLE_MIDDLEWARE_IN,
+  HANDLE_MEMORY_IN,
+  LANGGRAPH_CANVAS_NODE_AGENT_REF,
+  LANGGRAPH_CANVAS_NODE_NODE_REF,
 } from "./langgraph-canvas/constants";
 import type { LangGraphStepConfig } from "@/types/canvas";
 
@@ -87,6 +94,7 @@ import {
 
 const langGraphCanvasEdgeTypes = {
   "langgraph-reference": LangGraphReferenceEdge,
+  "langgraph-flow": LangGraphFlowEdge,
 };
 
 const DEFAULT_EDGE_OPTIONS = {
@@ -269,6 +277,75 @@ export function LangGraphStudioView({
     connectedCallers,
     handleRefreshInputs,
   } = useLangGraphCanvasState({ node, updateNode, persistDiff, onClose });
+
+  const handleSyncRouterBranchEdge = useCallback(
+    (
+      branchId: string,
+      targetCanvasNodeId: string | null | undefined,
+      edgeLabel?: string,
+    ) => {
+      if (!selectedNodeId) return;
+      setEdges((prev) => {
+        if (targetCanvasNodeId === undefined) {
+          let changed = false;
+          const next = prev.map((e) => {
+            if (e.source === selectedNodeId && e.sourceHandle === branchId) {
+              changed = true;
+              return {
+                ...e,
+                ...(edgeLabel
+                  ? {
+                      label: edgeLabel,
+                      labelStyle: {
+                        fill: "#bae6fd",
+                        fontSize: 10,
+                        fontWeight: "bold",
+                      },
+                      labelBgStyle: { fill: "#0c4a6e", rx: 4, ry: 4 },
+                    }
+                  : { label: undefined }),
+              };
+            }
+            return e;
+          });
+          return changed ? next : prev;
+        }
+
+        const remaining = prev.filter(
+          (e) => !(e.source === selectedNodeId && e.sourceHandle === branchId),
+        );
+        if (targetCanvasNodeId === null) return remaining;
+
+        const targetNode = nodes.find((n) => n.id === targetCanvasNodeId);
+        const isRefTarget =
+          targetNode?.type === LANGGRAPH_CANVAS_NODE_AGENT_REF ||
+          targetNode?.type === LANGGRAPH_CANVAS_NODE_NODE_REF;
+
+        const nextEdge: LangGraphCanvasEdge = {
+          id: `edge_${selectedNodeId}_${branchId}_${targetCanvasNodeId}`,
+          source: selectedNodeId,
+          sourceHandle: branchId,
+          target: targetCanvasNodeId,
+          targetHandle: isRefTarget ? "target" : "in",
+          animated: true,
+          style: { stroke: "#38bdf8", strokeWidth: 2 },
+          ...(edgeLabel
+            ? {
+                label: edgeLabel,
+                labelStyle: {
+                  fill: "#bae6fd",
+                  fontSize: 10,
+                  fontWeight: "bold",
+                },
+                labelBgStyle: { fill: "#0c4a6e", rx: 4, ry: 4 },
+              }
+            : {}),
+        };
+        return [...remaining, nextEdge];
+      });
+    },
+    [selectedNodeId, nodes, setEdges],
+  );
 
   const [outputMode, setOutputMode] = useState<"app" | "package">("app");
 
@@ -558,6 +635,102 @@ export function LangGraphStudioView({
     [nodes],
   );
 
+  const nodeXKey = useMemo(
+    () =>
+      nodes
+        .map((n) => `${n.id}:${n.type}:${Math.round(n.position.x)}`)
+        .join("\0"),
+    [nodes],
+  );
+
+  const RESOURCE_WIRING_SOURCE_TYPES = useMemo(
+    () =>
+      new Set([
+        "langgraph_llm",
+        "langgraph_llm_ref",
+        "langgraph_tool",
+        "langgraph_tool_ref",
+        "langgraph_middleware",
+        "langgraph_middleware_ref",
+        "langgraph_memory",
+        "langgraph_memory_ref",
+        "langgraph_types_ref",
+        "langgraph_state_reducer_ref",
+        "langgraph_transformer_ref",
+        "state_global",
+        "database",
+        "redis_instance",
+        "entity",
+        "redis_schema",
+      ]),
+    [],
+  );
+
+  const isResourceWiringEdge = useCallback(
+    (edge: LangGraphCanvasEdge, nodeTypeMap?: Map<string, string>) => {
+      if (
+        edge.targetHandle === HANDLE_LLM_IN ||
+        edge.targetHandle === HANDLE_TOOL_IN ||
+        edge.targetHandle === HANDLE_MIDDLEWARE_IN ||
+        edge.targetHandle === HANDLE_MEMORY_IN
+      ) {
+        return true;
+      }
+      if (
+        edge.source.startsWith("llm_") ||
+        edge.source.startsWith("tool_") ||
+        edge.source.startsWith("mw_") ||
+        edge.source.startsWith("mem_") ||
+        edge.source.startsWith("db_") ||
+        edge.source.startsWith("state_")
+      ) {
+        return true;
+      }
+      const srcType = nodeTypeMap?.get(edge.source);
+      return Boolean(srcType && RESOURCE_WIRING_SOURCE_TYPES.has(srcType));
+    },
+    [RESOURCE_WIRING_SOURCE_TYPES],
+  );
+
+  const { backEdgeLaneMap, nodeTypeMap } = useMemo(() => {
+    const xMap = new Map<string, number>();
+    const typeMap = new Map<string, string>();
+    for (const part of nodeXKey ? nodeXKey.split("\0") : []) {
+      const lastSep = part.lastIndexOf(":");
+      const prevSep = lastSep > 0 ? part.lastIndexOf(":", lastSep - 1) : -1;
+      if (prevSep > 0 && lastSep > prevSep) {
+        const id = part.slice(0, prevSep);
+        const type = part.slice(prevSep + 1, lastSep);
+        const x = Number(part.slice(lastSep + 1));
+        xMap.set(id, x);
+        typeMap.set(id, type);
+      }
+    }
+
+    const backEdges: Array<{ id: string; span: number }> = [];
+    for (const edge of edges) {
+      if (edge.type === "langgraph-reference") continue;
+      if (isResourceWiringEdge(edge, typeMap)) continue;
+      const sx = xMap.get(edge.source);
+      const tx = xMap.get(edge.target);
+      if (
+        edge.source === edge.target ||
+        (sx !== undefined && tx !== undefined && sx > tx + 24)
+      ) {
+        backEdges.push({
+          id: edge.id,
+          span: sx !== undefined && tx !== undefined ? Math.abs(sx - tx) : 0,
+        });
+      }
+    }
+
+    // Shorter inner loops sit closest to the nodes; wider loops nest underneath
+    backEdges.sort((a, b) => a.span - b.span || a.id.localeCompare(b.id));
+    const laneMap = new Map<string, number>();
+    backEdges.forEach((b, idx) => laneMap.set(b.id, idx));
+    return { backEdgeLaneMap: laneMap, nodeTypeMap: typeMap };
+  }, [edges, nodeXKey, isResourceWiringEdge]);
+
   const displayEdges = useMemo(() => {
     const selectedSet = new Set(
       selectedNodeIdsKey ? selectedNodeIdsKey.split("\0") : [],
@@ -590,17 +763,23 @@ export function LangGraphStudioView({
       const isCurrent = currentEdgeId === edge.id;
       const isActive = activeEdgeSet.has(edge.id);
       const isSelected = Boolean(edge.selected);
+      const loopLaneIndex = backEdgeLaneMap.get(edge.id);
+      const isBackEdge = loopLaneIndex !== undefined;
       const strokeColor = isCurrent
         ? "#38bdf8"
         : isActive
           ? "#818cf8"
           : isSelected
             ? "#38bdf8"
-            : edge.style?.stroke || "#a1a1aa";
+            : isBackEdge
+              ? "#818cf8"
+              : edge.style?.stroke || "#a1a1aa";
 
       return {
         ...edge,
+        type: isResourceWiringEdge(edge, nodeTypeMap) ? edge.type : "langgraph-flow",
         animated: edge.animated !== undefined ? edge.animated : true,
+        data: isBackEdge ? { ...edge.data, loopLaneIndex } : edge.data,
         style: {
           ...edge.style,
           stroke: strokeColor,
@@ -620,7 +799,16 @@ export function LangGraphStudioView({
         },
       };
     });
-  }, [edges, selectedNodeId, selectedNodeIdsKey, activeEdgeIds, currentEdgeId]);
+  }, [
+    edges,
+    selectedNodeId,
+    selectedNodeIdsKey,
+    activeEdgeIds,
+    currentEdgeId,
+    backEdgeLaneMap,
+    nodeTypeMap,
+    isResourceWiringEdge,
+  ]);
 
   const displayNodeCacheRef = useRef(
     new WeakMap<
@@ -1174,6 +1362,7 @@ export function LangGraphStudioView({
           }
           onDeleteStep={handleDeleteStep}
           onUpdateStep={updateSelectedStep}
+          onSyncRouterBranchEdge={handleSyncRouterBranchEdge}
           onUpdateLLM={updateSelectedLLM}
           onUpdateTool={updateSelectedTool}
           onUpdateMiddleware={updateSelectedMiddleware}

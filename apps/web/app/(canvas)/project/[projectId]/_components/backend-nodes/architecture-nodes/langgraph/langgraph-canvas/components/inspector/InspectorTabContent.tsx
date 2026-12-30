@@ -69,6 +69,11 @@ interface InspectorTabContentProps {
   onToggleMemory?: (memId: string, connect: boolean) => void;
   onDeleteStep: () => void;
   onUpdateStep: (changes: Partial<StepNodeData>) => void;
+  onSyncRouterBranchEdge?: (
+    branchId: string,
+    targetCanvasNodeId: string | null | undefined,
+    edgeLabel?: string,
+  ) => void;
   onUpdateLLM?: (changes: Partial<LangGraphLLMNodeData>) => void;
   onUpdateTool?: (changes: Partial<ToolNodeData>) => void;
   onUpdateMiddleware?: (changes: Partial<MiddlewareNodeData>) => void;
@@ -116,6 +121,7 @@ export function InspectorTabContent({
   onToggleMemory,
   onDeleteStep,
   onUpdateStep,
+  onSyncRouterBranchEdge,
   onUpdateLLM,
   onUpdateTool,
   onUpdateMiddleware,
@@ -238,6 +244,10 @@ export function InspectorTabContent({
           onDeleteStep={onDeleteStep}
           onUpdateStep={onUpdateStep}
           stateChannels={stateChannels}
+          selectedNodeId={selectedNodeId}
+          nodes={nodes}
+          edges={edges}
+          onSyncRouterBranchEdge={onSyncRouterBranchEdge}
         />
       ) : (
         <div className="flex flex-col items-center justify-center h-full text-center gap-2 p-6 text-muted-foreground">
