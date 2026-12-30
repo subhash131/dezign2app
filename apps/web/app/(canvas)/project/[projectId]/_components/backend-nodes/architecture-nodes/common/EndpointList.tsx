@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Handle, Position } from "@xyflow/react";
-import { AlertCircle, Plus, Trash, Check, Settings } from "lucide-react";
+import { AlertCircle, Plus, Trash, Check, Settings, ShieldOff } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import {
   AlertDialog,
@@ -20,7 +20,13 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
-import { Endpoint } from "@/types/canvas";
+import {
+  BackendEdge,
+  BackendNode,
+  Endpoint,
+  PipelineStep,
+  PipelineStepInputSource,
+} from "@/types/canvas";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   CANVAS_ROW_HANDLE_CLASS,
@@ -28,9 +34,12 @@ import {
   CANVAS_ROW_HANDLE_RIGHT_OFFSET_CLASS,
 } from "@workspace/canvas/constants";
 import {
+  flattenAllPipelineSteps,
   getEndpointPipelineValidationIssues,
+  hasEnabledAuthVerifyStep,
   isEndpointPipelineUnconfigured,
 } from "@/lib/utils/pipelineValidation";
+import { isRouteConnectedToAuthenticatedPage } from "@/lib/compiler/traceResolver";
 import {
   formatEndpointRoute,
   sanitizeEndpointRoute,
@@ -43,6 +52,82 @@ import {
 import { generateId } from "./utils";
 import { LocalInput } from "./LocalInput";
 import { WebSocketSubHandles } from "./WebSocketSubHandles";
+
+/**
+ * Returns true when an endpoint has no authentication protection configured
+ * (neither route-level requireAuth, caller protected page, roles/scopes/auth rule,
+ * auth input binding, nor an enabled Verify Auth pipeline step).
+ */
+export function isEndpointPublic(
+  endpoint: Endpoint,
+  nodeId: string,
+  allNodes: BackendNode[] = [],
+  allEdges: BackendEdge[] = [],
+): boolean {
+  const currentNode = allNodes.find((n) => n.id === nodeId);
+  if (currentNode?.type === "external") {
+    return false;
+  }
+
+  if (hasEnabledAuthVerifyStep(endpoint.pipelineSteps)) {
+    return false;
+  }
+
+  if (endpoint.requireAuth === true) {
+    return false;
+  }
+
+  if (endpoint.requireAuth === false) {
+    return true;
+  }
+
+  if (
+    (endpoint.requiredRoles && endpoint.requiredRoles.length > 0) ||
+    (endpoint.requiredScopes && endpoint.requiredScopes.length > 0)
+  ) {
+    return false;
+  }
+
+  if (endpoint.authRuleId) {
+    if (currentNode?.type === "api_gateway") {
+      const matchedRule = currentNode.data?.authRules?.find(
+        (rule) => rule.id === endpoint.authRuleId,
+      );
+      if (matchedRule && matchedRule.type !== "none") {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+
+  if (Array.isArray(endpoint.pipelineSteps) && endpoint.pipelineSteps.length > 0) {
+    const isAuthSource = (src?: PipelineStepInputSource): boolean =>
+      src?.kind === "auth";
+    const usesAuthSource = (
+      flattenAllPipelineSteps(endpoint.pipelineSteps) as PipelineStep[]
+    ).some(
+      (s) =>
+        s.enabled !== false &&
+        (s.inputBindings?.some((b) => isAuthSource(b.source)) ||
+          isAuthSource(s.variableSource) ||
+          isAuthSource(s.switchSource) ||
+          isAuthSource(s.loopSource)),
+    );
+    if (usesAuthSource) {
+      return false;
+    }
+  }
+
+  if (
+    currentNode &&
+    isRouteConnectedToAuthenticatedPage(currentNode, endpoint, allNodes, allEdges)
+  ) {
+    return false;
+  }
+
+  return true;
+}
 
 export interface EndpointRowProps {
   nodeId: string;
@@ -88,6 +173,11 @@ export const EndpointRow = ({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const allNodes = useBackendCanvasStore((s) => s.nodes);
   const allEdges = useBackendCanvasStore((s) => s.edges);
+
+  const isPublic = React.useMemo(
+    () => isEndpointPublic(item, nodeId, allNodes ?? [], allEdges ?? []),
+    [item, nodeId, allNodes, allEdges],
+  );
 
   const isUnconfigured = React.useMemo(
     () => isEndpointPipelineUnconfigured(item, nodeId, allNodes, allEdges),
@@ -327,6 +417,16 @@ export const EndpointRow = ({
                     </span>
                   ) : null;
                 })()}
+                {isPublic && (
+                  <span
+                    data-testid={`endpoint-public-indicator-${item.id}`}
+                    className="inline-flex items-center justify-center shrink-0 text-amber-500/85 dark:text-amber-400/85"
+                    title="Public endpoint (unprotected — no authentication required)"
+                    aria-label="Public endpoint (unprotected)"
+                  >
+                    <ShieldOff size={11} className="shrink-0" />
+                  </span>
+                )}
                 {isUnconfigured && (
                   <span
                     className="flex items-center gap-0.5 text-[8px] font-mono font-semibold px-1 py-0.2 rounded border bg-destructive/15 text-destructive border-destructive/40 shrink-0"
