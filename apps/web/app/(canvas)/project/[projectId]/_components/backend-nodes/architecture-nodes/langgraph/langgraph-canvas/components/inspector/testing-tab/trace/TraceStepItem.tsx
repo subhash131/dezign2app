@@ -13,10 +13,16 @@ import {
   Sparkles,
   Bot,
   Coins,
+  CheckCircle2,
+  CircleDashed,
 } from "lucide-react";
 import { Badge } from "@workspace/ui/components/badge";
 import { toast } from "sonner";
-import { evaluateRouterBranch, resolveRouterFieldValue } from "@/lib/simulation/langgraph";
+import {
+  evaluateRouterBranch,
+  resolveConnectedToolsForNode,
+  resolveRouterFieldValue,
+} from "@/lib/simulation/langgraph";
 import type { SimulationTraceEntry, SimulationStepLogEntry, SimulationStepLogLevel } from "@/lib/simulation/types";
 import type { LangGraphCanvasNode, LangGraphCanvasEdge } from "@workspace/canvas";
 import type {
@@ -26,10 +32,13 @@ import type {
   RouterDecisionState,
   RouterBranchEval,
   AppliedStateUpdate,
+  ConnectedTool,
+  ExecutedToolCall,
 } from "../types";
 import { StreamBatchesView } from "./StreamBatchesView";
 import { RouterDecisionCard } from "./RouterDecisionCard";
 import { StepLogsView } from "./StepLogsView";
+import { ToolUsageView } from "./ToolUsageView";
 
 interface TraceRouterBranch {
   id?: string;
@@ -122,36 +131,91 @@ const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || llmReqObj?.usage
   const nodeData = (canvasNode?.data || {}) as Record<string, unknown>;
   const routerConfig = nodeData.routerConfig as { branches?: TraceRouterBranch[] } | undefined;
 
-  // Generic tools extraction for any node
-  const nodeToolsMap = new Map<string, { id: string; name: string; source?: string }>();
+  // Generic tools extraction (dereferencing langgraph_tool_ref nodes properly)
+  const nodeToolsMap = new Map<string, ConnectedTool>();
   if (Array.isArray(outputObj?.tools)) {
-    for (const tool of outputObj.tools as Array<{ id?: string; name?: string; source?: string }>) {
+    for (const tool of outputObj.tools as Array<{
+      id?: string;
+      name?: string;
+      source?: string;
+      used?: boolean;
+      callCount?: number;
+    }>) {
       if (tool && (tool.name || tool.id)) {
-        nodeToolsMap.set(tool.id || tool.name!, {
-          id: tool.id || tool.name!,
+        const key = tool.id || tool.name!;
+        nodeToolsMap.set(key, {
+          id: key,
           name: tool.name || tool.id || "Tool",
           source: tool.source,
+          used: tool.used,
+          callCount: tool.callCount,
         });
       }
     }
   }
-  const connectedToolEdges = edges.filter(
-    (e) => e.target === t.nodeId && (e.targetHandle === "tools_in" || e.targetHandle?.includes("tool"))
+  const resolvedCanvasTools = resolveConnectedToolsForNode(
+    t.nodeId || "",
+    nodes,
+    edges,
+    Array.isArray(nodeData.tools) ? nodeData.tools : undefined,
   );
-  for (const edge of connectedToolEdges) {
-    const tn = nodes.find((n) => n.id === edge.source);
-    const toolData = tn?.data as Record<string, unknown> | undefined;
-    const name = (toolData?.name as string) || (toolData?.label as string) || tn?.id || "Tool";
-    const id = tn?.id || edge.source;
-    nodeToolsMap.set(id, { id, name });
-  }
-  if (Array.isArray(nodeData.tools)) {
-    for (const tItem of nodeData.tools as Array<unknown>) {
-      const tName = readTraceNamedItemLabel(tItem);
-      if (tName) nodeToolsMap.set(tName, { id: tName, name: tName });
+  for (const rt of resolvedCanvasTools) {
+    const existingById = nodeToolsMap.get(rt.id);
+    const existingByName = Array.from(nodeToolsMap.values()).find(
+      (item) => item.name === rt.name,
+    );
+    const existing = existingById || (rt.id === rt.name ? existingByName : undefined);
+    if (!existing) {
+      nodeToolsMap.set(rt.id, {
+        id: rt.id,
+        name: rt.name,
+        source: rt.source,
+      });
+    } else if (!existing.source && rt.source) {
+      existing.source = rt.source;
     }
   }
   const nodeTools = Array.from(nodeToolsMap.values());
+
+  // Extract executed tool calls and compute used vs unused tools
+  const toolCalls: ExecutedToolCall[] = Array.isArray(outputObj?.toolCalls)
+    ? (outputObj.toolCalls as ExecutedToolCall[])
+    : [];
+  const toolInvocationLogs = nodeLogs.filter(
+    (l) => l.level === "tool" && !l.message.startsWith("Connected tools"),
+  );
+  const callCountsById = new Map<string, number>();
+  const callCountsByName = new Map<string, number>();
+  for (const tc of toolCalls) {
+    if (tc.toolId) callCountsById.set(tc.toolId, (callCountsById.get(tc.toolId) || 0) + 1);
+    if (tc.name) callCountsByName.set(tc.name, (callCountsByName.get(tc.name) || 0) + 1);
+  }
+  const usedTools: Array<ConnectedTool & { callCount: number }> = [];
+  const unusedTools: ConnectedTool[] = [];
+  for (const tool of nodeTools) {
+    const recordedCalls =
+      callCountsById.get(tool.id) ?? callCountsByName.get(tool.name) ?? 0;
+    const logMatched =
+      recordedCalls === 0 &&
+      toolInvocationLogs.some(
+        (l) =>
+          l.message.includes(`"${tool.name}"`) ||
+          l.message.toLowerCase().includes(`tool "${tool.name.toLowerCase()}"`),
+      );
+    const callCount =
+      recordedCalls > 0
+        ? recordedCalls
+        : typeof tool.callCount === "number" && tool.callCount > 0
+          ? tool.callCount
+          : tool.used || logMatched
+            ? 1
+            : 0;
+    if (callCount > 0) {
+      usedTools.push({ ...tool, used: true, callCount });
+    } else {
+      unusedTools.push({ ...tool, used: false, callCount: 0 });
+    }
+  }
 
   // Generic middleware extraction for any node
   const nodeMwMap = new Map<string, { id: string; name: string; type?: string }>();
@@ -258,7 +322,7 @@ const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || llmReqObj?.usage
 
   if (outputObj && typeof cleanOutput === "object" && cleanOutput !== null) {
     const filteredEntries = Object.entries(cleanOutput as Record<string, unknown>).filter(
-      ([k]) => !["router", "tools", "middleware", "streamBatches", "streamBatchCount", "streamConfig", "llmRequest", "stateUpdates"].includes(k)
+      ([k]) => !["router", "tools", "toolCalls", "middleware", "streamBatches", "streamBatchCount", "streamConfig", "llmRequest", "stateUpdates"].includes(k)
     );
     cleanOutput = filteredEntries.length > 0 ? Object.fromEntries(filteredEntries) : null;
   }
@@ -486,10 +550,17 @@ const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || llmReqObj?.usage
           {nodeTools.length > 0 && (
             <Badge
               variant="outline"
-              className="text-[8.5px] px-1.5 py-0 h-4 font-mono bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 flex items-center gap-1"
+              className={`text-[8.5px] px-1.5 py-0 h-4 font-mono flex items-center gap-1 ${
+                usedTools.length > 0
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                  : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30"
+              }`}
+              title={`Used (${usedTools.length}): ${usedTools.map((u) => u.name).join(", ") || "none"}\nUnused (${unusedTools.length}): ${unusedTools.map((u) => u.name).join(", ") || "none"}`}
             >
-              <Wrench className="w-2.5 h-2.5 text-amber-500" />
-              <span>{nodeTools.length} {nodeTools.length === 1 ? "Tool" : "Tools"}</span>
+              <Wrench className="w-2.5 h-2.5" />
+              <span>
+                {usedTools.length}/{nodeTools.length} Tools Used
+              </span>
             </Badge>
           )}
           {nodeMiddleware.length > 0 && (
@@ -551,24 +622,18 @@ const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || llmReqObj?.usage
         </div>
       </div>
 
-      {/* Quick Result Strip — always visible, shows only what actually ran */}
+      {/* Quick Result Strip — always visible, shows state updates & used vs unused tools */}
       {(() => {
-        const toolLogEntries = nodeLogs.filter((l) => l.level === "tool");
-        // Connected tools from runtime output (simulation attaches these even without real invocations)
-        const runtimeTools = (Array.isArray(outputObj?.tools)
-          ? (outputObj!.tools as Array<{ id?: string; name?: string }>)
-          : []
-        ).filter((t) => t.name || t.id);
-
         const hasResults =
           appliedStateUpdates.length > 0 ||
-          toolLogEntries.length > 0 ||
-          runtimeTools.length > 0;
+          toolCalls.length > 0 ||
+          toolInvocationLogs.length > 0 ||
+          nodeTools.length > 0;
 
         if (!hasResults) return null;
 
         return (
-          <div className="flex flex-wrap gap-1 text-[9px] font-mono">
+          <div className="flex flex-wrap items-center gap-1 text-[9px] font-mono">
             {/* State updates: channelKey = newValue, hover shows previous */}
             {appliedStateUpdates.map((su, i) => (
               <span
@@ -587,38 +652,88 @@ const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || llmReqObj?.usage
               </span>
             ))}
 
-            {/* Tool call logs (when tool invocations are tracked) */}
-            {toolLogEntries.map((l, i) => {
-              const msgParts = l.message.split("→");
-              const toolLabel = msgParts[0]?.replace(/^Tool[:\s]*/i, "").trim() || l.message;
-              const toolResult = msgParts[1]?.trim() || (l.details ? JSON.stringify(l.details).slice(0, 80) : "");
-              return (
-                <span
-                  key={`tl_${i}`}
-                  className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-400"
-                  title={l.message + (l.details ? `\n\nOutput: ${JSON.stringify(l.details, null, 2)}` : "")}
-                >
-                  <Wrench className="w-2.5 h-2.5 shrink-0" />
-                  <span className="font-semibold">{toolLabel}</span>
-                  {toolResult && (
-                    <>
-                      <span className="text-amber-500/50">→</span>
-                      <span className="max-w-[120px] truncate text-amber-300">{toolResult}</span>
-                    </>
-                  )}
-                </span>
-              );
-            })}
+            {/* Used tools: structured toolCalls when available, fallback to invocation logs/usedTools */}
+            {toolCalls.length > 0
+              ? toolCalls.map((tc, i) => {
+                  const isErr = tc.status === "error" || Boolean(tc.error);
+                  const resPreview = isErr
+                    ? tc.error
+                    : tc.result !== undefined
+                      ? typeof tc.result === "string"
+                        ? tc.result
+                        : JSON.stringify(tc.result)
+                      : "";
+                  return (
+                    <span
+                      key={`tc_${tc.id || i}`}
+                      className={`flex items-center gap-1 px-1.5 py-0.5 rounded border ${
+                        isErr
+                          ? "bg-destructive/10 border-destructive/30 text-destructive"
+                          : "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                      }`}
+                      title={`Used tool: ${tc.name}(${JSON.stringify(tc.args ?? {})})${
+                        resPreview ? `\n→ ${resPreview}` : ""
+                      }`}
+                    >
+                      <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                      <span className="font-semibold">{tc.name}</span>
+                      {resPreview && (
+                        <>
+                          <span className="opacity-50">→</span>
+                          <span className="max-w-[120px] truncate">{resPreview}</span>
+                        </>
+                      )}
+                    </span>
+                  );
+                })
+              : toolInvocationLogs.length > 0
+                ? toolInvocationLogs.map((l, i) => {
+                    const msgParts = l.message.split("→");
+                    const toolLabel = msgParts[0]?.replace(/^Tool[:\s]*/i, "").trim() || l.message;
+                    const toolResult =
+                      msgParts[1]?.trim() ||
+                      (l.details ? JSON.stringify(l.details).slice(0, 80) : "");
+                    return (
+                      <span
+                        key={`tl_${i}`}
+                        className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400"
+                        title={
+                          l.message +
+                          (l.details ? `\n\nOutput: ${JSON.stringify(l.details, null, 2)}` : "")
+                        }
+                      >
+                        <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                        <span className="font-semibold">{toolLabel}</span>
+                        {toolResult && (
+                          <>
+                            <span className="opacity-50">→</span>
+                            <span className="max-w-[120px] truncate">{toolResult}</span>
+                          </>
+                        )}
+                      </span>
+                    );
+                  })
+                : usedTools.map((ut) => (
+                    <span
+                      key={`ut_${ut.id}`}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400"
+                      title={`Used tool: ${ut.name}`}
+                    >
+                      <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                      <span className="font-semibold">{ut.name}</span>
+                    </span>
+                  ))}
 
-            {/* Connected tools (from config — shown when no explicit tool-call logs) */}
-            {toolLogEntries.length === 0 && runtimeTools.map((t, i) => (
+            {/* Unused tools: explicitly marked */}
+            {unusedTools.map((ut) => (
               <span
-                key={`rt_${i}`}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/8 border border-amber-500/20 text-amber-500/80"
-                title={`Tool attached: ${t.name || t.id}`}
+                key={`unused_${ut.id}`}
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-dashed border-border/70 bg-muted/30 text-muted-foreground"
+                title={`Unused tool: ${ut.name} (connected, not invoked)`}
               >
-                <Wrench className="w-2.5 h-2.5 shrink-0" />
-                <span>{t.name || t.id}</span>
+                <CircleDashed className="w-2.5 h-2.5 shrink-0 opacity-60" />
+                <span>{ut.name}</span>
+                <span className="text-[8px] opacity-60">unused</span>
               </span>
             ))}
           </div>
@@ -671,16 +786,36 @@ const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || llmReqObj?.usage
           );
         }
 
-        // Tools — only if tools are connected
+        // Tools — show used vs unused breakdown
         if (nodeTools.length > 0) {
           configCells.push(
-            <div key="tools" className="flex flex-col gap-0.5 p-1.5 rounded bg-amber-500/5 border border-amber-500/20 min-w-0">
+            <div key="tools" className="flex flex-col gap-1 p-1.5 rounded bg-amber-500/5 border border-amber-500/20 min-w-0">
               <span className="text-[8px] font-semibold text-amber-400 uppercase flex items-center gap-1">
-                <Wrench className="w-2.5 h-2.5" /> Tools ({nodeTools.length})
+                <Wrench className="w-2.5 h-2.5" /> Tools ({usedTools.length} used · {unusedTools.length} unused)
               </span>
-              <span className="text-[8.5px] font-mono text-muted-foreground truncate" title={nodeTools.map(t => t.name).join(", ")}>
-                {nodeTools.map((t) => t.name).join(", ")}
-              </span>
+              <div className="flex flex-wrap gap-1">
+                {usedTools.map((tool) => (
+                  <span
+                    key={`cfg_used_${tool.id}`}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[8.5px] font-mono bg-emerald-500/15 border border-emerald-500/35 text-emerald-400 font-semibold"
+                    title={`Used (${tool.callCount}×): ${tool.name}`}
+                  >
+                    <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                    <span>{tool.name}</span>
+                    {tool.callCount > 1 && <span className="text-[7.5px] opacity-80">×{tool.callCount}</span>}
+                  </span>
+                ))}
+                {unusedTools.map((tool) => (
+                  <span
+                    key={`cfg_unused_${tool.id}`}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[8.5px] font-mono border border-dashed border-border/70 text-muted-foreground/80"
+                    title={`Unused: ${tool.name}`}
+                  >
+                    <CircleDashed className="w-2.5 h-2.5 shrink-0 opacity-60" />
+                    <span>{tool.name}</span>
+                  </span>
+                ))}
+              </div>
             </div>
           );
         }
@@ -815,6 +950,25 @@ const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || llmReqObj?.usage
             >
               <Zap className="w-2.5 h-2.5 text-emerald-400" />
               State Updates ({appliedStateUpdates.length})
+            </button>
+          )}
+          {(nodeTools.length > 0 || toolCalls.length > 0) && (
+            <button
+              type="button"
+              onClick={() =>
+                setTraceNodeViews((prev) => ({
+                  ...prev,
+                  [idx]: "tools",
+                }))
+              }
+              className={`px-2 py-0.5 rounded transition-all font-medium flex items-center gap-1 ${
+                activeView === "tools"
+                  ? "bg-amber-500/20 text-amber-400 font-semibold shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Wrench className="w-2.5 h-2.5" />
+              Tools ({usedTools.length}/{nodeTools.length})
             </button>
           )}
           <button
@@ -1107,7 +1261,16 @@ const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || llmReqObj?.usage
         </div>
       )}
 
-      {/* View 2b: Step Execution Logs */}
+      {/* View 2b: Tools Used vs Unused */}
+      {activeView === "tools" && (
+        <ToolUsageView
+          usedTools={usedTools}
+          unusedTools={unusedTools}
+          toolCalls={toolCalls}
+        />
+      )}
+
+      {/* View 2c: Step Execution Logs */}
       {activeView === "logs" && (
         <StepLogsView
           nodeLogs={nodeLogs}

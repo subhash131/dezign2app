@@ -1,6 +1,6 @@
 import type { CompileContext, RouteEndpoint } from "../types";
 import { toCamelCase, toPascalCase, escapeStr } from "../utils";
-import { resolveInputTransition } from "@workspace/canvas";
+import { resolveInputTransition, isValuelessReducerAction } from "@workspace/canvas";
 
 export function buildServerFile(ctx: CompileContext, routes: RouteEndpoint[]): string {
   const graphVarName = `${toCamelCase(ctx.graphId)}Graph`;
@@ -50,36 +50,49 @@ export function buildServerFile(ctx: CompileContext, routes: RouteEndpoint[]): s
 
         // Find matching input channel
         const matchingInput = inputChannels.find(
-          (c) => c.stateChannelKey === key || (!c.stateChannelKey && c.key === key),
+          (c) =>
+            c.stateChannelKey === key ||
+            (c.stateChannelKey
+              ? c.stateChannelKey
+                  .split(",")
+                  .map((s) => s.trim())
+                  .includes(key)
+              : c.key === key),
         );
 
         if (matchingInput) {
           const inKey = matchingInput.key;
           const transition = resolveInputTransition(matchingInput, stateChannel);
 
+          let valExpr: string;
           if (transition === "transformer" && matchingInput.transformerRef) {
             const tName = toCamelCase(matchingInput.transformerRef);
-            stateFields.push(
-              `      ${camelKey}: typeof ${tName} === "function" ? await ${tName}(req.body?.${inKey}) : req.body?.${inKey}`,
-            );
+            valExpr = `typeof ${tName} === "function" ? await ${tName}(req.body?.${inKey}) : req.body?.${inKey}`;
           } else if (transition === "as_human_message") {
-            stateFields.push(
-              `      ${camelKey}: (typeof req.body === "object" && req.body !== null && "${inKey}" in req.body && Array.isArray(req.body.${inKey})) ? req.body.${inKey} : [{ role: "user", content: typeof req.body?.${inKey} === "string" ? req.body.${inKey} : (typeof req.body === "string" ? req.body : JSON.stringify(req.body?.${inKey} ?? req.body)) }]`,
-            );
+            valExpr = `(typeof req.body === "object" && req.body !== null && "${inKey}" in req.body && Array.isArray(req.body.${inKey})) ? req.body.${inKey} : [{ role: "user", content: typeof req.body?.${inKey} === "string" ? req.body.${inKey} : (typeof req.body === "string" ? req.body : JSON.stringify(req.body?.${inKey} ?? req.body)) }]`;
           } else if (transition === "append_to_list") {
-            stateFields.push(
-              `      ${camelKey}: Array.isArray(req.body?.${inKey}) ? req.body.${inKey} : (req.body?.${inKey} !== undefined ? [req.body.${inKey}] : [])`,
-            );
+            valExpr = `Array.isArray(req.body?.${inKey}) ? req.body.${inKey} : (req.body?.${inKey} !== undefined ? [req.body.${inKey}] : [])`;
           } else if (transition === "merge_object") {
-            stateFields.push(
-              `      ${camelKey}: typeof req.body?.${inKey} === "object" && req.body?.${inKey} !== null ? req.body.${inKey} : {}`,
-            );
+            valExpr = `typeof req.body?.${inKey} === "object" && req.body?.${inKey} !== null ? req.body.${inKey} : {}`;
           } else if (transition === "parse_json") {
-            stateFields.push(
-              `      ${camelKey}: typeof req.body?.${inKey} === "string" ? (() => { try { return JSON.parse(req.body.${inKey}); } catch { return req.body.${inKey}; } })() : req.body?.${inKey}`,
-            );
+            valExpr = `typeof req.body?.${inKey} === "string" ? (() => { try { return JSON.parse(req.body.${inKey}); } catch { return req.body.${inKey}; } })() : req.body?.${inKey}`;
           } else {
-            stateFields.push(`      ${camelKey}: req.body?.${inKey}`);
+            valExpr = `req.body?.${inKey}`;
+          }
+
+          const action = matchingInput.reducerAction;
+          if (action && action !== "default") {
+            if (isValuelessReducerAction(action)) {
+              stateFields.push(
+                `      ${camelKey}: { action: "${escapeStr(action)}" }`,
+              );
+            } else {
+              stateFields.push(
+                `      ${camelKey}: { action: "${escapeStr(action)}", value: ${valExpr} }`,
+              );
+            }
+          } else {
+            stateFields.push(`      ${camelKey}: ${valExpr}`);
           }
         } else if (key === "messages") {
           if (isEvent) {

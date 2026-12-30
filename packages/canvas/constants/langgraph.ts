@@ -154,12 +154,28 @@ export function ensureLangGraphDataReachability<T extends LangGraphDataInput>(
 // ─── Default LangGraph Architecture ──────────────────────────────────────────
 export const DEFAULT_LANGGRAPH_AGENT_NODE_ID = "agentNode" as const;
 
+export const DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS = [
+  {
+    id: "imp_langgraph_add_messages_default",
+    packageName: "@langchain/langgraph",
+    namedImports: ["addMessages"],
+    isTypeOnly: false,
+  },
+  {
+    id: "imp_langchain_messages_default",
+    packageName: "@langchain/core/messages",
+    namedImports: ["HumanMessage", "SystemMessage", "AIMessage", "BaseMessage"],
+    isTypeOnly: false,
+  },
+];
+
 export const DEFAULT_LANGGRAPH_STATE_CHANNELS: LangGraphStateChannel[] = [
   {
     key: "messages",
     type: "messages",
     reducer: "add_messages",
     defaultValue: [],
+    packageImports: DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
   },
 ];
 

@@ -1,4 +1,5 @@
 import type { CustomTypeItem } from "../custom-types";
+import type { TransformerPackageImport } from "../services";
 
 export type LangGraphStateChannel = {
   key: string;
@@ -24,6 +25,7 @@ export type LangGraphStateChannel = {
     | Record<string, string | number | boolean>
     | string[];
   customReducerCode?: string;
+  packageImports?: TransformerPackageImport[];
   customTypeId?: string;
   customTypeName?: string;
   customTypeSchema?: CustomTypeItem;
@@ -101,6 +103,8 @@ export type LangGraphInputChannel = {
   stateChannelKey?: string;
   /** Transition mode to transform raw input value before updating state channel */
   transition?: LangGraphInputTransition;
+  /** Reducer action to dispatch on the target state variable's reducer (e.g. 'default', 'append', 'increment', 'replace') */
+  reducerAction?: string;
   /** ID or function name of a TransformerNode if transition === "transformer" */
   transformerRef?: string;
 };

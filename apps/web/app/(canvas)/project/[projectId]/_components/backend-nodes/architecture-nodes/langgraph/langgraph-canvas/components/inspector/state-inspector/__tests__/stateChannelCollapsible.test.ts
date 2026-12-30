@@ -1,12 +1,21 @@
 import { describe, it, expect } from "vitest";
+import {
+  HumanMessage,
+  SystemMessage,
+  AIMessage,
+} from "@langchain/core/messages";
 import { getBuiltInReducerCode } from "../components/ChannelReducerConfig";
+import { executeReducer } from "../utils/reducerSimulationEngine";
 import {
   BUILT_IN_REDUCERS,
   REDUCER_CODE_PRESETS,
   getSuggestedReducerCodeForChannelType,
   generateSchemaAwareReducerCode,
   isReducerCodeCompatibleWithType,
+  resolveChannelReducerInfo,
+  collectLangGraphAvailableTypes,
 } from "../constants";
+import type { CustomTypeItem } from "@workspace/canvas";
 
 describe("State Channel Reducer Configuration", () => {
   describe("getBuiltInReducerCode", () => {
@@ -61,7 +70,7 @@ describe("State Channel Reducer Configuration", () => {
       const arrayCode = getSuggestedReducerCodeForChannelType("array");
       expect(arrayCode).toBe(REDUCER_CODE_PRESETS.array);
       expect(arrayCode).toContain('action === "replace"');
-      expect(arrayCode).toContain("next?.action");
+      expect(arrayCode).toContain("next.action");
 
       const chatCode = getSuggestedReducerCodeForChannelType("messages");
       expect(chatCode).toBe(REDUCER_CODE_PRESETS.chat);
@@ -262,6 +271,90 @@ describe("State Channel Reducer Configuration", () => {
       expect(
         isReducerCodeCompatibleWithType(code, "object"),
       ).toBe(true);
+    });
+
+    it("resolves BaseMessage from ArchitectureView package TypesNode and includes append action for messages", () => {
+      const baseMessageType: CustomTypeItem = {
+        id: "type-lg-msg-base-lg-1",
+        name: "BaseMessage",
+        kind: "interface",
+        packageSource: "@workspace/langgraph-agent",
+        fields: [
+          { id: "f-msg-id", name: "id", type: "string" },
+          { id: "f-msg-content", name: "content", type: "string" },
+        ],
+      };
+
+      const availableTypes = collectLangGraphAvailableTypes([], [
+        {
+          id: "types-langgraph-lg-1",
+          type: "types",
+          data: {
+            isPackageNode: true,
+            isLangGraphPackage: true,
+            packageName: "@workspace/langgraph-agent",
+            types: [baseMessageType],
+          },
+        },
+      ]);
+
+      expect(availableTypes.map((t) => t.name)).toContain("BaseMessage");
+
+      const code = getSuggestedReducerCodeForChannelType(
+        "messages",
+        baseMessageType,
+      );
+      expect(code).toContain("Array reducer for BaseMessage[]");
+      expect(code).toContain('action === "append" || action === "add"');
+      expect(isReducerCodeCompatibleWithType(code, "messages")).toBe(true);
+
+      const resolved = resolveChannelReducerInfo(
+        {
+          key: "messages",
+          type: "messages",
+          reducer: "add_messages",
+        },
+        [],
+        availableTypes,
+      );
+      expect(resolved?.actions.some((a) => a.action === "append")).toBe(true);
+
+      const fn = new Function("return " + code)();
+      const nextList = fn([], {
+        action: "append",
+        value: { role: "user", content: "hi" },
+      });
+      expect(nextList).toEqual([{ role: "user", content: "hi" }]);
+    });
+
+    it("coerces user, system, and assistant messages into HumanMessage, SystemMessage, and AIMessage instances via executeReducer", () => {
+      const exec1 = executeReducer(
+        "custom",
+        REDUCER_CODE_PRESETS.chat,
+        [],
+        [
+          { role: "system", content: "You are helpful." },
+          { role: "user", content: "Hello!" },
+          { role: "assistant", content: "Hi there!" },
+        ],
+      );
+      expect(exec1.success).toBe(true);
+      const msgs = exec1.result as unknown[];
+      expect(msgs).toHaveLength(3);
+      expect(msgs[0]).toBeInstanceOf(SystemMessage);
+      expect(msgs[1]).toBeInstanceOf(HumanMessage);
+      expect(msgs[2]).toBeInstanceOf(AIMessage);
+
+      const exec2 = executeReducer(
+        "custom",
+        REDUCER_CODE_PRESETS.chat,
+        msgs,
+        { action: "append", value: "Follow-up question" },
+      );
+      expect(exec2.success).toBe(true);
+      const msgs2 = exec2.result as unknown[];
+      expect(msgs2).toHaveLength(4);
+      expect(msgs2[3]).toBeInstanceOf(HumanMessage);
     });
   });
 });

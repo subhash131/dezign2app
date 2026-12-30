@@ -9,6 +9,8 @@ import {
   type MemoryNode,
   type LangGraphMemoryConfig,
   type LangGraphCustomReducer,
+  type StartNodeConnectedCaller,
+  type StartNodeSuggestedParam,
 } from "@workspace/canvas";
 import {
   LANGGRAPH_CANVAS_NODE_STEP,
@@ -17,6 +19,7 @@ import {
   LANGGRAPH_CANVAS_NODE_MEMORY,
   LANGGRAPH_CANVAS_NODE_MEMORY_REF,
   LANGGRAPH_CANVAS_NODE_LLM,
+  LANGGRAPH_CANVAS_NODE_LLM_REF,
   LANGGRAPH_CANVAS_NODE_TOOL,
   LANGGRAPH_CANVAS_NODE_TOOL_REF,
   LANGGRAPH_CANVAS_NODE_MIDDLEWARE,
@@ -25,6 +28,12 @@ import {
   LANGGRAPH_CANVAS_NODE_AGENT,
   LANGGRAPH_CANVAS_NODE_AGENT_REF,
   LANGGRAPH_CANVAS_NODE_NODE_REF,
+  LANGGRAPH_CANVAS_NODE_OUTPUT,
+  LANGGRAPH_CANVAS_NODE_STATE_REDUCER_REF,
+  LANGGRAPH_CANVAS_NODE_TRANSFORMER,
+  LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF,
+  LANGGRAPH_CANVAS_NODE_TYPES,
+  LANGGRAPH_CANVAS_NODE_TYPES_REF,
   NODE_ID_START,
   NODE_ID_STATE_GLOBAL,
   NODE_ID_CHECKPOINTER,
@@ -68,7 +77,8 @@ interface UseCanvasNodeSyncProps {
   handleDeleteInputChannel?: (index: number) => void;
   handleAutoMapStateChannels?: () => void;
   handleMapStateToInput?: (stateKey: string, inputChannelIdOrKey?: string) => void;
-  suggestedParams?: Array<{ key: string; type: LangGraphInputChannel["type"]; description?: string; required?: boolean }>;
+  suggestedParams?: StartNodeSuggestedParam[];
+  connectedCallers?: StartNodeConnectedCaller[];
 }
 
 function extractTransformerInfo(
@@ -119,6 +129,7 @@ export function useCanvasNodeSync({
   handleAutoMapStateChannels,
   handleMapStateToInput,
   suggestedParams,
+  connectedCallers,
 }: UseCanvasNodeSyncProps) {
   useEffect(() => {
     setNodes((nds) => {
@@ -146,6 +157,26 @@ export function useCanvasNodeSync({
         ),
       ];
 
+      const threadIdSources: string[] = [];
+      const seenThreadSources = new Set<string>();
+      for (const ch of inputChannels) {
+        if (ch.stateChannelKey === "configurable.thread_id") {
+          const suggested = (suggestedParams || []).find((s) => s.key === ch.key);
+          const src = (suggested?.sourceAccessor || ch.key || "").trim();
+          if (src && !seenThreadSources.has(src)) {
+            seenThreadSources.add(src);
+            threadIdSources.push(src);
+          }
+        }
+      }
+      for (const caller of connectedCallers || []) {
+        const src = caller.threadIdSource?.trim();
+        if (src && !seenThreadSources.has(src)) {
+          seenThreadSources.add(src);
+          threadIdSources.push(src);
+        }
+      }
+
       let updated = nds.map((n): LangGraphCanvasNode => {
         if (n.id === NODE_ID_START && n.type === LANGGRAPH_CANVAS_NODE_START) {
           return {
@@ -154,7 +185,9 @@ export function useCanvasNodeSync({
               ...n.data,
               inputChannels,
               stateChannels,
+              customReducers,
               suggestedParams,
+              connectedCallers,
               availableTransformers,
               onRefreshInputs: handleRefreshInputs,
               onAddInputChannel: handleAddInputChannel,
@@ -320,6 +353,15 @@ export function useCanvasNodeSync({
               onSelectNode: () => {
                 setSelectedNodeId(n.id);
               },
+              onDeleteAgent: () => {
+                setNodes((nodes) => nodes.filter((node) => node.id !== n.id));
+                setEdges((edges) =>
+                  edges.filter(
+                    (edge) => edge.source !== n.id && edge.target !== n.id,
+                  ),
+                );
+                setSelectedNodeId((curr) => (curr === n.id ? null : curr));
+              },
             },
           };
         }
@@ -382,6 +424,36 @@ export function useCanvasNodeSync({
             },
           };
         }
+        const deleteSimpleNode = () => {
+          setNodes((nodes) => nodes.filter((node) => node.id !== n.id));
+          setEdges((edges) =>
+            edges.filter(
+              (edge) => edge.source !== n.id && edge.target !== n.id,
+            ),
+          );
+          setSelectedNodeId((curr) => (curr === n.id ? null : curr));
+        };
+        if (n.type === LANGGRAPH_CANVAS_NODE_TYPES) {
+          return { ...n, data: { ...n.data, onDeleteTypes: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_TYPES_REF) {
+          return { ...n, data: { ...n.data, onDeleteTypesRef: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_TRANSFORMER) {
+          return { ...n, data: { ...n.data, onDeleteTransformer: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF) {
+          return { ...n, data: { ...n.data, onDeleteTransformerRef: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_STATE_REDUCER_REF) {
+          return { ...n, data: { ...n.data, onDeleteStateReducerRef: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_LLM_REF) {
+          return { ...n, data: { ...n.data, onDeleteLLMRef: deleteSimpleNode } };
+        }
+        if (n.type === LANGGRAPH_CANVAS_NODE_OUTPUT) {
+          return { ...n, data: { ...n.data, onDeleteOutput: deleteSimpleNode } };
+        }
         if (
           n.id === NODE_ID_CHECKPOINTER ||
           n.type === LANGGRAPH_CANVAS_NODE_MEMORY
@@ -397,11 +469,16 @@ export function useCanvasNodeSync({
               checkpointer: memoryConfig?.checkpointer || "postgres",
               checkpointerConnectionId: memoryConfig?.checkpointerNodeId,
               threadIdKey: "thread_id",
+              threadIdSources,
               threadScope: memoryConfig?.threadScope || "session",
               autoSummarize: memoryConfig?.autoSummarize ?? true,
               onOpenMemoryTab: () => {
                 setSelectedNodeId(n.id);
                 setActiveSideTab("memory");
+              },
+              onOpenStartInputsTab: () => {
+                setSelectedNodeId(NODE_ID_START);
+                setActiveSideTab("inputs");
               },
               onToggleEnabled: (checked: boolean) => {
                 setMemoryConfig?.((prev) => ({ ...prev, enabled: checked }));
@@ -466,11 +543,16 @@ export function useCanvasNodeSync({
             checkpointer: memoryConfig?.checkpointer || "postgres",
             checkpointerConnectionId: memoryConfig?.checkpointerNodeId,
             threadIdKey: "thread_id",
+            threadIdSources,
             threadScope: memoryConfig?.threadScope || "session",
             autoSummarize: memoryConfig?.autoSummarize ?? true,
             onOpenMemoryTab: () => {
               setSelectedNodeId(NODE_ID_CHECKPOINTER);
               setActiveSideTab("memory");
+            },
+            onOpenStartInputsTab: () => {
+              setSelectedNodeId(NODE_ID_START);
+              setActiveSideTab("inputs");
             },
             onToggleEnabled: (checked: boolean) => {
               setMemoryConfig?.((prev) => ({ ...prev, enabled: checked }));
@@ -512,6 +594,8 @@ export function useCanvasNodeSync({
     memoryConfig,
     setMemoryConfig,
     suggestedParams,
+    connectedCallers,
+    handleRefreshInputs,
     handleAddChannel,
     handleUpdateChannel,
     handleDeleteChannel,

@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Settings,
   AlertTriangle,
+  ExternalLink,
 } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
 import {
@@ -70,7 +71,7 @@ export function MemoryNodeInspector({
     [allCanvasNodes],
   );
   const checkpointer = selectedMemoryData.checkpointer || "memory";
-  const threadIdKey = selectedMemoryData.threadIdKey || "thread_id";
+  const threadIdSources = selectedMemoryData.threadIdSources || [];
   const threadScope = selectedMemoryData.threadScope || "session";
 
   const isEnabled = selectedMemoryData.enabled !== false;
@@ -377,38 +378,53 @@ export function MemoryNodeInspector({
           </h3>
         </div>
 
-        {/* Thread / Session ID Key Field */}
+        {/* Thread / Session ID Mapping (Read-Only, configured on Start node) */}
         <div className="flex flex-col gap-2">
-          <Label className="text-xs font-semibold text-foreground">
-            Session / Thread Identifier Key
-          </Label>
-          <LocalInput
-            value={threadIdKey}
-            onChange={(e) => onUpdateMemory({ threadIdKey: e.target.value })}
-            className="h-7 text-xs font-mono bg-background"
-            placeholder="thread_id"
-          />
-          <div className="flex flex-wrap gap-1 mt-1">
-            {["thread_id", "session_id", "user_id", "chat_id"].map(
-              (keyName) => (
-                <button
-                  key={keyName}
-                  type="button"
-                  onClick={() => onUpdateMemory({ threadIdKey: keyName })}
-                  className={`text-[9px] font-mono px-2 py-0.5 rounded border transition-colors ${
-                    threadIdKey === keyName
-                      ? "bg-amber-500/20 border-amber-500/50 text-amber-600 dark:text-amber-300 font-bold"
-                      : "bg-secondary/30 border-border/40 text-muted-foreground hover:bg-secondary/50"
-                  }`}
-                >
-                  {keyName}
-                </button>
-              ),
+          <div className="flex items-center justify-between">
+            <Label className="text-xs font-semibold text-foreground">
+              Checkpointer Key Mapping
+            </Label>
+            {selectedMemoryData.onOpenStartInputsTab && (
+              <button
+                type="button"
+                onClick={() => selectedMemoryData.onOpenStartInputsTab?.()}
+                className="text-[10px] text-amber-500 hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <span>Edit on Start node</span>
+                <ExternalLink className="w-2.5 h-2.5" />
+              </button>
             )}
           </div>
-          <p className="text-[10px] text-muted-foreground leading-tight font-mono">
-            Key used in runtime graph execution:{" "}
-            <code className="text-foreground">{`configurable: { ${threadIdKey || "thread_id"}: "..." }`}</code>
+          {threadIdSources.length > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              {threadIdSources.map((src) => (
+                <div
+                  key={src}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-amber-500/25 bg-amber-500/5 text-xs font-mono"
+                >
+                  <span className="truncate text-foreground font-semibold">
+                    {src}
+                  </span>
+                  <span className="text-muted-foreground shrink-0">→</span>
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-300 font-semibold text-[11px] shrink-0">
+                    configurable.thread_id
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/50 bg-background/60 text-xs font-mono text-muted-foreground">
+              <span className="italic">auto-generated UUID</span>
+              <span className="shrink-0">→</span>
+              <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-300 font-semibold text-[11px] shrink-0">
+                configurable.thread_id
+              </span>
+            </div>
+          )}
+          <p className="text-[10px] text-muted-foreground leading-tight">
+            LangGraph always keys checkpoints by{" "}
+            <code className="text-foreground font-mono">configurable.thread_id</code>.
+            Map an incoming field or input variable on the Start node to bind it.
           </p>
         </div>
 

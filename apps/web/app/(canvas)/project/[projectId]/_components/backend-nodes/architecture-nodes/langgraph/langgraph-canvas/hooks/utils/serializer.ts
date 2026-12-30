@@ -33,6 +33,7 @@ import type {
   LangGraphMiddlewareRefNode,
   LangGraphMemoryRefNode,
   LangGraphAgentRefNode,
+  LangGraphStateReducerRefNode,
   TransformerCanvasNode,
   TransformerRefCanvasNode,
   LangGraphTypesNode,
@@ -54,6 +55,7 @@ import {
   LANGGRAPH_CANVAS_NODE_MEMORY,
   LANGGRAPH_CANVAS_NODE_MEMORY_REF,
   LANGGRAPH_CANVAS_NODE_OUTPUT,
+  LANGGRAPH_CANVAS_NODE_STATE_REDUCER_REF,
   LANGGRAPH_CANVAS_NODE_TRANSFORMER,
   LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF,
   LANGGRAPH_CANVAS_NODE_TYPES,
@@ -185,6 +187,20 @@ export function buildGraphData({
       position: n.position,
     }));
 
+  const customStateReducerRefNodes = nodes
+    .filter(
+      (n): n is LangGraphStateReducerRefNode =>
+        n.type === LANGGRAPH_CANVAS_NODE_STATE_REDUCER_REF,
+    )
+    .map((n) => ({
+      id: n.id,
+      label: n.data.label,
+      targetChannelKey: n.data.targetChannelKey,
+      mode: n.data.mode,
+      customValue: n.data.customValue,
+      position: n.position,
+    }));
+
   const customTransformerNodes = nodes
     .filter(
       (n): n is TransformerCanvasNode =>
@@ -287,7 +303,23 @@ export function buildGraphData({
       humanInTheLoopConfig: n.data.humanInTheLoopConfig,
       rateLimitConfig: n.data.rateLimitConfig,
       loggingConfig: n.data.loggingConfig,
+      summarizationConfig: n.data.summarizationConfig,
+      modelCallLimitConfig: n.data.modelCallLimitConfig,
+      toolCallLimitConfig: n.data.toolCallLimitConfig,
+      modelFallbackConfig: n.data.modelFallbackConfig,
+      piiConfig: n.data.piiConfig,
+      todoListConfig: n.data.todoListConfig,
+      llmToolSelectorConfig: n.data.llmToolSelectorConfig,
+      toolRetryConfig: n.data.toolRetryConfig,
+      modelRetryConfig: n.data.modelRetryConfig,
+      toolEmulatorConfig: n.data.toolEmulatorConfig,
+      contextEditingConfig: n.data.contextEditingConfig,
+      providerToolSearchConfig: n.data.providerToolSearchConfig,
+      filesystemConfig: n.data.filesystemConfig,
+      subagentConfig: n.data.subagentConfig,
       customBody: n.data.customBody,
+      implementationMode: n.data.implementationMode,
+      prompt: n.data.prompt,
       position: n.position,
     }));
 
@@ -605,6 +637,7 @@ export function buildGraphData({
     customMiddlewareRefNodes,
     customMemoryRefNodes,
     customAgentRefNodes,
+    customStateReducerRefNodes,
     customTransformerNodes,
     customTransformerRefNodes,
     transformerDefinitions: customTransformerNodes,

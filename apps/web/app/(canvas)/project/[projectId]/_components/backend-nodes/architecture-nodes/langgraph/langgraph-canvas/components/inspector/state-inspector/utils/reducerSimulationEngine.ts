@@ -1,3 +1,10 @@
+import { addMessages } from "@langchain/langgraph";
+import {
+  BaseMessage,
+  HumanMessage,
+  AIMessage,
+  SystemMessage,
+} from "@langchain/core/messages";
 import type {
   LangGraphStateChannel,
   LangGraphCustomReducer,
@@ -158,11 +165,16 @@ export function executeReducer(
         };
       }
 
-      // Execute safely in sandbox (passes prev, next, and full graph state as 3rd arg)
+      // Execute safely in sandbox (passes prev, next, full graph state, and LangChain/LangGraph helpers)
       const fn = new Function(
         "prev",
         "next",
         "state",
+        "HumanMessage",
+        "SystemMessage",
+        "AIMessage",
+        "BaseMessage",
+        "addMessages",
         `"use strict";
         const customFn = (${code});
         if (typeof customFn === "function") {
@@ -171,7 +183,16 @@ export function executeReducer(
         return customFn;`,
       );
 
-      const res = fn(prev, next, state);
+      const res = fn(
+        prev,
+        next,
+        state,
+        HumanMessage,
+        SystemMessage,
+        AIMessage,
+        BaseMessage,
+        addMessages,
+      );
       const durationMs = performance.now() - startTime;
 
       if (typeof res === "number" && isNaN(res)) {

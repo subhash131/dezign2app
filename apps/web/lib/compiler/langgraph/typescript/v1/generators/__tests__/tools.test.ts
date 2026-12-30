@@ -204,4 +204,147 @@ describe("buildToolsFile", () => {
     expect(code).toContain(`fetch("https://api.example.com/run"`);
     expect(code).toContain(`return { echoed: input };`);
   });
+
+  it("derives Zod schema from inputFields when inputSchema is omitted", () => {
+    const toolData: ToolNodeData = {
+      label: "Add",
+      toolId: "tool_add",
+      name: "add",
+      description: "Add two numbers",
+      source: "inline",
+      implementationMode: "code",
+      inputFields: [
+        { id: "1", name: "a", type: "number", required: true, description: "First" },
+        { id: "2", name: "b", type: "number", required: false },
+      ],
+      functionBody: `return { result: Number(input.a) + Number(input.b) };`,
+    };
+
+    const code = buildToolsFile(
+      makeContext([{ id: "tool_add", data: toolData }]),
+      new Map([["tool_add", { varName: "add" }]]),
+    );
+
+    expect(code).toContain(`a: z.number().describe("First"),`);
+    expect(code).toContain(`b: z.number().optional(),`);
+  });
+
+  it("infers Zod schema fields from input.* usages when inputSchema and inputFields are empty", () => {
+    const toolData: ToolNodeData = {
+      label: "Multiply",
+      toolId: "tool_mul",
+      name: "multiply",
+      description: "Multiply two numbers",
+      source: "inline",
+      implementationMode: "code",
+      functionBody: `return { result: Number(input.a) * Number(input.b) };`,
+    };
+
+    const code = buildToolsFile(
+      makeContext([{ id: "tool_mul", data: toolData }]),
+      new Map([["tool_mul", { varName: "multiply" }]]),
+    );
+
+    expect(code).toContain(`a: z.number(),`);
+    expect(code).toContain(`b: z.number(),`);
+  });
+
+  it("compiles a transform pipeline step referencing a Transformer node via functionRef", () => {
+    const toolData: ToolNodeData = {
+      label: "add",
+      toolId: "tool_calc_add",
+      name: "add",
+      description: "Add two numbers",
+      source: "inline",
+      implementationMode: "pipeline",
+      inputFields: [
+        { id: "f1", name: "a", type: "number", required: true },
+        { id: "f2", name: "b", type: "number", required: true },
+      ],
+      pipelineSteps: [
+        {
+          id: "step_tr_add",
+          type: "transform",
+          label: "addNumbers",
+          name: "addNumbers",
+          transformerNodeId: "tr_add_numbers",
+          functionRef: {
+            name: "addNumbers",
+            importPath: "@workspace/transformers",
+            isGlobal: true,
+          },
+          outputVariable: "sumResult",
+          declarationKind: "const",
+          inputBindings: [
+            { argName: "a", source: { kind: "req_body", field: "a" } },
+            { argName: "b", source: { kind: "req_body", field: "b" } },
+          ],
+        },
+      ],
+      returnBinding: {
+        argName: "returnValue",
+        source: { kind: "step_output", stepId: "step_tr_add", field: "" },
+      },
+    };
+
+    const code = buildToolsFile(
+      makeContext([{ id: "tool_calc_add", data: toolData }]),
+      new Map([["tool_calc_add", { varName: "addTool" }]]),
+    );
+
+    expect(code).toContain(`import { addNumbers } from "@workspace/transformers";`);
+    expect(code).toContain(`const sumResult = addNumbers({`);
+    expect(code).toContain(`a: input.a,`);
+    expect(code).toContain(`b: input.b,`);
+    expect(code).toContain(`return sumResult;`);
+  });
+
+  it("preserves underscores in snake_case tool input bindings (e.g. field_1 -> input.field_1)", () => {
+    const toolData: ToolNodeData = {
+      label: "my_tool",
+      toolId: "tool_hock_waj",
+      name: "my_tool",
+      description: "Format tool input",
+      source: "inline",
+      implementationMode: "pipeline",
+      inputFields: [{ id: "f1", name: "field_1", type: "string", required: true }],
+      inputSchema: JSON.stringify({
+        type: "object",
+        properties: { field_1: { type: "string" } },
+        required: ["field_1"],
+      }),
+      pipelineSteps: [
+        {
+          id: "step_tr_tool",
+          type: "transform",
+          label: "formatToolInput",
+          name: "formatToolInput",
+          transformerNodeId: "tr_format",
+          functionRef: {
+            name: "formatToolInput",
+            importPath: "@workspace/transformers",
+            isGlobal: true,
+          },
+          outputVariable: "formattedInput",
+          declarationKind: "const",
+          inputBindings: [
+            { argName: "value", source: { kind: "req_body", field: "field_1" } },
+          ],
+        },
+      ],
+      returnBinding: {
+        argName: "returnValue",
+        source: { kind: "step_output", stepId: "step_tr_tool", field: "" },
+      },
+    };
+
+    const code = buildToolsFile(
+      makeContext([{ id: "tool_hock_waj", data: toolData }]),
+      new Map([["tool_hock_waj", { varName: "myTool" }]]),
+    );
+
+    expect(code).toContain(`field_1: z.string(),`);
+    expect(code).toContain(`value: input.field_1,`);
+    expect(code).not.toContain(`input.field1`);
+  });
 });

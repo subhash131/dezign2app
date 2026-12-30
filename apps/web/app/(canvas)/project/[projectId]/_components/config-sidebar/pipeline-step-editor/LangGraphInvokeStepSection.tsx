@@ -145,6 +145,7 @@ export const LangGraphInvokeStepSection: React.FC<
     mapping,
     availableSources,
     onChange,
+    syncAgentInputChannels,
   });
 
   // 5. Realtime Streaming & Output delivery

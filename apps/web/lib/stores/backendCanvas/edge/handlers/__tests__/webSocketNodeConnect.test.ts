@@ -481,4 +481,181 @@ describe("handleWebSocketNodeConnect", () => {
     expect(targetSteps[0]?.websocketNodeId).toBe("ws-left");
     expect(targetSteps[0]?.websocketResourceId).toBe("em-msg");
   });
+
+  it("rewires a connected endpoint-out -> ws-emit-in edge to ws-out-<stepId> after creating the websocket_emit step", () => {
+    const serviceNode: BackendNode = {
+      id: "svc-rewire",
+      type: "service",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Chat API" },
+    };
+    const wsNode: BackendNode = {
+      id: "ws-rewire",
+      type: "websocket",
+      position: { x: -300, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "ChatSocket",
+        engine: "socket.io",
+        attachMode: "attach",
+        emitters: [{ id: "em-msg", name: "message.new", action: "emit" }],
+        listeners: [],
+      },
+    };
+    const ep: Endpoint & { nodeId: string } = {
+      id: "ep-msg",
+      nodeId: "svc-rewire",
+      name: "/messages",
+      type: "POST",
+      pipelineSteps: [
+        { id: "ret-1", name: "Return", type: "return_response", enabled: true, statusCode: 201 },
+      ],
+    };
+    const initialEdge: BackendEdge = {
+      id: "edge-rewire-1",
+      type: "connection",
+      fractionalIndex: "a0",
+      source: "svc-rewire",
+      target: "ws-rewire",
+      sourceHandle: "endpoint-out-ep-msg",
+      targetHandle: "ws-emit-in-em-msg",
+    };
+
+    const { state, set, get } = createMockStoreHandlers({
+      nodes: [serviceNode, wsNode],
+      edges: [initialEdge],
+      endpoints: [ep],
+    });
+    state.pendingEdgeUpserts = [initialEdge];
+
+    handleWebSocketNodeConnect({
+      set,
+      get,
+      connection: {
+        source: "svc-rewire",
+        target: "ws-rewire",
+        sourceHandle: "endpoint-out-ep-msg",
+        targetHandle: "ws-emit-in-em-msg",
+      },
+      sourceNode: serviceNode,
+      targetNode: wsNode,
+      newEdge: initialEdge,
+    });
+
+    const createdStep = state.endpoints[0]?.pipelineSteps?.[0];
+    expect(createdStep?.type).toBe("websocket_emit");
+    expect(state.edges[0]?.sourceHandle).toBe(`ws-out-${createdStep?.id}`);
+    expect(state.pendingEdgeUpserts[0]?.sourceHandle).toBe(`ws-out-${createdStep?.id}`);
+  });
+
+  it("creates a websocket_emit step and rewires ws-out-<stepId> when connecting a WebSocket listener to an emitter", () => {
+    const wsNode: BackendNode = {
+      id: "ws-loop",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "ChatSocket",
+        engine: "socket.io",
+        listeners: [{ id: "ls-send", name: "message.send", listenerMode: "on" }],
+        emitters: [{ id: "em-new", name: "message.new", action: "emit" }],
+      },
+    };
+    const edge: BackendEdge = {
+      id: "edge-ws-ws-1",
+      type: "connection",
+      fractionalIndex: "a0",
+      source: "ws-loop",
+      target: "ws-loop",
+      sourceHandle: "ws-listen-out-ls-send",
+      targetHandle: "ws-emit-in-em-new",
+    };
+
+    const { state, set, get } = createMockStoreHandlers({
+      nodes: [wsNode],
+      edges: [edge],
+    });
+    state.pendingEdgeUpserts = [edge];
+
+    handleWebSocketNodeConnect({
+      set,
+      get,
+      connection: {
+        source: "ws-loop",
+        target: "ws-loop",
+        sourceHandle: "ws-listen-out-ls-send",
+        targetHandle: "ws-emit-in-em-new",
+      },
+      sourceNode: wsNode,
+      targetNode: wsNode,
+      newEdge: edge,
+    });
+
+    const updatedWs = state.nodes.find((n) => n.id === "ws-loop");
+    const listenerSteps = updatedWs?.data?.listeners?.[0]?.pipelineSteps || [];
+    expect(listenerSteps).toHaveLength(1);
+    expect(listenerSteps[0]?.type).toBe("websocket_emit");
+    expect(listenerSteps[0]?.websocketNodeId).toBe("ws-loop");
+    expect(listenerSteps[0]?.websocketResourceId).toBe("em-new");
+    expect(state.edges[0]?.sourceHandle).toBe(`ws-out-${listenerSteps[0]?.id}`);
+  });
+
+  it("creates a websocket_emit step when a websocket emit edge is added via store.addEdge", () => {
+    const serviceNode: BackendNode = {
+      id: "svc-add",
+      type: "service",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Chat API" },
+    };
+    const wsNode: BackendNode = {
+      id: "ws-add",
+      type: "websocket",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "ChatSocket",
+        engine: "socket.io",
+        attachMode: "attach",
+        emitters: [{ id: "em-chat", name: "chat.reply", action: "emit" }],
+        listeners: [],
+      },
+    };
+    const ep: Endpoint & { nodeId: string } = {
+      id: "ep-chat",
+      nodeId: "svc-add",
+      name: "/api/chat",
+      type: "POST",
+      pipelineSteps: [
+        { id: "ret-chat", name: "Return", type: "return_response", enabled: true, statusCode: 200 },
+      ],
+    };
+
+    useBackendCanvasStore.setState({
+      nodes: [serviceNode, wsNode],
+      schemaNodes: [],
+      edges: [],
+      endpoints: [ep],
+      events: [],
+      pendingEdgeUpserts: [],
+      pendingEdgeRemovals: [],
+    });
+
+    useBackendCanvasStore.getState().addEdge({
+      id: "edge-add-ws-1",
+      type: "connection",
+      source: "svc-add",
+      target: "ws-add",
+      sourceHandle: "endpoint-out-ep-chat",
+      targetHandle: "ws-emit-in-em-chat",
+    });
+
+    const nextState = useBackendCanvasStore.getState();
+    const steps = nextState.endpoints.find((e) => e.id === "ep-chat")?.pipelineSteps || [];
+    expect(steps.map((s) => s.type)).toEqual(["websocket_emit", "return_response"]);
+    expect(steps[0]?.websocketNodeId).toBe("ws-add");
+    expect(steps[0]?.websocketResourceId).toBe("em-chat");
+    expect(nextState.edges[0]?.sourceHandle).toBe(`ws-out-${steps[0]?.id}`);
+  });
 });

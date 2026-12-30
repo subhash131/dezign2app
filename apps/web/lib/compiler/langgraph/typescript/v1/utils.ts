@@ -112,11 +112,15 @@ export interface JsonSchemaInput {
 }
 
 export function jsonSchemaToZod(schema: JsonSchemaInput): string {
-  if (schema.type !== "object" || !schema.properties) return "z.object({})";
+  if ((schema.type && schema.type !== "object") || !schema.properties) {
+    return "z.object({})";
+  }
   const props = schema.properties;
+  const entries = Object.entries(props);
+  if (entries.length === 0) return "z.object({})";
   const required = schema.required || [];
 
-  const fields = Object.entries(props).map(([key, prop]) => {
+  const fields = entries.map(([key, prop]) => {
     let zodType: string;
     if (prop.enum) {
       zodType = `z.enum([${prop.enum.map((e) => `"${e}"`).join(", ")}])`;
@@ -126,6 +130,7 @@ export function jsonSchemaToZod(schema: JsonSchemaInput): string {
           zodType = "z.string()";
           break;
         case "number":
+        case "integer":
           zodType = "z.number()";
           break;
         case "boolean":
@@ -133,6 +138,9 @@ export function jsonSchemaToZod(schema: JsonSchemaInput): string {
           break;
         case "array":
           zodType = "z.array(z.string())";
+          break;
+        case "object":
+          zodType = "z.record(z.string())";
           break;
         default:
           zodType = "z.string()";

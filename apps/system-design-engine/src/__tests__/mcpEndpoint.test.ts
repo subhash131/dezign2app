@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import http from "node:http";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, afterAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../app";
+import { safeToolDefinitionSchema } from "@workspace/backend/schema/validators/langgraph";
 
 function parseMcpResponse(text: string): unknown {
   const trimmed = text.trim();
@@ -67,6 +68,9 @@ describe("MCP /mcp HTTP endpoint", () => {
   const kid = "test-kid-1";
 
   const convexCalls: Array<{ path: string; args: Record<string, unknown>; auth?: string }> = [];
+  const dynamicLangGraphNodes = new Map<string, Record<string, unknown>>();
+  const dynamicOtherNodes = new Map<string, Record<string, unknown>>();
+  const dynamicLangGraphBundles = new Map<string, Record<string, unknown>>();
 
   const prevEnv = {
     CONVEX_URL: process.env.CONVEX_URL,
@@ -171,7 +175,40 @@ describe("MCP /mcp HTTP endpoint", () => {
 
         if (parsed.path === "api_keys:runMcpQuery") {
           const innerPath = String(normalizedArgs.path || "");
-          if (innerPath === "canvas:getBackendElements") {
+          if (
+            innerPath === "canvas:getBackendElements" ||
+            innerPath === "canvas:getTargetedBackendElements"
+          ) {
+            const hydratedLgNodes = Array.from(dynamicLangGraphNodes.values()).map((n) => {
+              const nodeId = String(n.nodeId);
+              const b = dynamicLangGraphBundles.get(nodeId) as
+                | {
+                    graph?: Record<string, unknown>;
+                    tools?: Array<Record<string, unknown>>;
+                    steps?: Array<Record<string, unknown>>;
+                    edges?: Array<Record<string, unknown>>;
+                    resources?: Array<{ kind: string; payload: Record<string, unknown> }>;
+                  }
+                | undefined;
+              if (!b) return n;
+              const resources = b.resources || [];
+              return {
+                ...n,
+                data: {
+                  ...(n.data as Record<string, unknown>),
+                  ...(b.graph || {}),
+                  toolDefinitions: b.tools || [],
+                  graphSteps: (b.steps || []).map((s) => ({ ...s, id: s.stepId })),
+                  graphEdges: (b.edges || []).map((e) => ({ ...e, id: e.edgeId })),
+                  customLlmNodes: resources.filter((r) => r.kind === "llm").map((r) => r.payload.llm),
+                  customLlmRefNodes: resources.filter((r) => r.kind === "llm_ref").map((r) => r.payload.llmRef),
+                  customToolRefNodes: resources.filter((r) => r.kind === "tool_ref").map((r) => r.payload.toolRef),
+                  customMiddlewareRefNodes: resources
+                    .filter((r) => r.kind === "middleware_ref")
+                    .map((r) => r.payload.middlewareRef),
+                },
+              };
+            });
             res.end(
               JSON.stringify({
                 status: "success",
@@ -186,6 +223,20 @@ describe("MCP /mcp HTTP endpoint", () => {
                         description: "Handles user authentication",
                       },
                     },
+                    {
+                      nodeId: "ent-orders",
+                      type: "entity",
+                      position: { x: 0, y: 200 },
+                      data: {
+                        label: "orders",
+                        tableName: "orders",
+                        databaseId: "db-1",
+                        dbType: "relational",
+                        columns: [{ name: "id", type: "uuid", isPrimaryKey: true }],
+                      },
+                    },
+                    ...Array.from(dynamicOtherNodes.values()),
+                    ...hydratedLgNodes,
                   ],
                   edges: [],
                   endpoints: [],
@@ -205,6 +256,23 @@ describe("MCP /mcp HTTP endpoint", () => {
         }
 
         if (parsed.path === "api_keys:runMcpMutation") {
+          const innerPath = String(normalizedArgs.path || "");
+          const innerArgs = (normalizedArgs.args || {}) as Record<string, unknown>;
+          if (innerPath === "canvas:upsertBackendNode") {
+            const record = {
+              nodeId: innerArgs.nodeId,
+              type: innerArgs.type,
+              position: innerArgs.position,
+              data: innerArgs.data,
+            };
+            if (innerArgs.type === "langgraph") {
+              dynamicLangGraphNodes.set(String(innerArgs.nodeId), record);
+            } else {
+              dynamicOtherNodes.set(String(innerArgs.nodeId), record);
+            }
+          } else if (innerPath === "langgraph:syncLangGraphStudioState") {
+            dynamicLangGraphBundles.set(String(innerArgs.nodeId), innerArgs);
+          }
           res.end(JSON.stringify({ status: "success", value: { ok: true } }));
           return;
         }
@@ -238,6 +306,8 @@ describe("MCP /mcp HTTP endpoint", () => {
 
   beforeEach(() => {
     convexCalls.length = 0;
+    dynamicLangGraphNodes.clear();
+    dynamicLangGraphBundles.clear();
     process.env.ALLOW_UNAUTHENTICATED = "false";
   });
 
@@ -541,5 +611,241 @@ describe("MCP /mcp HTTP endpoint", () => {
     const jwtQuery = convexCalls.find((c) => c.path === "canvas:getBackendElements");
     expect(jwtQuery?.args).toEqual({ projectId: "proj_from_arg" });
     expect(jwtQuery?.auth).toBe(`Bearer ${token}`);
+  });
+
+  it("adds and appends pipelineSteps to LangGraphCanvasToolNode via upsert_langgraph_studio_graph and upsert_langgraph_tool_pipeline_steps over MCP", async () => {
+    const initRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "lg-tool-client", version: "1.0.0" },
+        },
+      },
+      { Authorization: "Bearer sk_live_bound_user1" },
+    );
+    expect(initRes.status).toBe(200);
+    const sessionId = initRes.headers.get("mcp-session-id")!;
+
+    await mcpPost(
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { Authorization: "Bearer sk_live_bound_user1", "mcp-session-id": sessionId },
+    );
+
+    const listRes = await mcpPost(
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      { Authorization: "Bearer sk_live_bound_user1", "mcp-session-id": sessionId },
+    );
+    const listData = parseMcpResponse(await listRes.text()) as {
+      result: { tools: Array<{ name: string }> };
+    };
+    expect(listData.result.tools.map((t) => t.name)).toContain(
+      "upsert_langgraph_tool_pipeline_steps",
+    );
+
+    // 1. Create a LangGraph node with 2 tools
+    const createRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: {
+          name: "upsert_langgraph_agent",
+          arguments: {
+            label: "Order Copilot",
+            checkpointer: "memory",
+            toolDefinitions: [
+              { id: "tool_order", name: "lookup_order", description: "Lookup order" },
+              { id: "tool_other", name: "ping", description: "Ping" },
+            ],
+            graphSteps: [
+              { id: "step_llm", name: "Agent", type: "llm_call", tools: ["tool_order", "tool_other"] },
+            ],
+          },
+        },
+      },
+      { Authorization: "Bearer sk_live_bound_user1", "mcp-session-id": sessionId },
+    );
+    const createData = parseMcpResponse(await createRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(createData.result.isError).toBeFalsy();
+    const lgNodeId = JSON.parse(createData.result.content[0]!.text).nodeId as string;
+
+    // 2. Add db_operation pipeline step via upsert_langgraph_studio_graph without manual IDs
+    const studioRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: {
+          name: "upsert_langgraph_studio_graph",
+          arguments: {
+            nodeId: lgNodeId,
+            toolDefinitions: [
+              {
+                id: "tool_order",
+                name: "lookup_order",
+                description: "Lookup order",
+                inputFields: [{ name: "orderId", type: "string" }],
+                pipelineSteps: [
+                  {
+                    name: "fetchOrder",
+                    type: "db_operation",
+                    tableNodeId: "ent-orders",
+                    operationId: "findOrderById",
+                    outputVariable: "orderRow",
+                    inputBindings: [
+                      { argName: "id", source: { kind: "input", field: "orderId" } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      { Authorization: "Bearer sk_live_bound_user1", "mcp-session-id": sessionId },
+    );
+    const studioData = parseMcpResponse(await studioRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(studioData.result.isError).toBeFalsy();
+    expect(JSON.parse(studioData.result.content[0]!.text)).toMatchObject({
+      ok: true,
+      toolDefinitionCount: 2,
+    });
+
+    // 3. Append a transformer step & returnBinding via upsert_langgraph_tool_pipeline_steps
+    const appendRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: {
+          name: "upsert_langgraph_tool_pipeline_steps",
+          arguments: {
+            nodeId: lgNodeId,
+            toolName: "lookup_order",
+            mode: "append",
+            pipelineSteps: [
+              {
+                name: "formatOrder",
+                type: "transformer",
+                outputVariable: "formattedOrder",
+                inputBindings: [
+                  { argName: "order", source: { kind: "step_output", stepId: "orderRow" } },
+                ],
+              },
+            ],
+            returnType: "object",
+            returnBinding: {
+              argName: "returnValue",
+              source: { kind: "step_output", stepId: "formattedOrder" },
+            },
+          },
+        },
+      },
+      { Authorization: "Bearer sk_live_bound_user1", "mcp-session-id": sessionId },
+    );
+    const appendData = parseMcpResponse(await appendRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(appendData.result.isError).toBeFalsy();
+    expect(JSON.parse(appendData.result.content[0]!.text)).toMatchObject({
+      ok: true,
+      toolId: "tool_order",
+      toolName: "lookup_order",
+      implementationMode: "pipeline",
+      pipelineStepsCount: 2,
+    });
+
+    const syncedBundle = dynamicLangGraphBundles.get(lgNodeId) as {
+      tools: Array<Record<string, unknown>>;
+    };
+    expect(syncedBundle.tools).toHaveLength(2);
+    for (const toolDef of syncedBundle.tools) {
+      expect(() => safeToolDefinitionSchema.parse(toolDef)).not.toThrow();
+    }
+
+    // 4. Create a TransformerNode via MCP and bind ping tool via type: "transform"
+    const trRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: {
+          name: "upsert_transformer",
+          arguments: {
+            functionName: "buildPingStatus",
+            scope: "global",
+            inputSchema: [{ name: "service", type: "string", required: true }],
+            returnSchema: [{ name: "healthy", type: "boolean", required: true }],
+            logicMode: "code",
+            code: "return { healthy: service.length > 0 };",
+          },
+        },
+      },
+      { Authorization: "Bearer sk_live_bound_user1", "mcp-session-id": sessionId },
+    );
+    const trData = parseMcpResponse(await trRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(trData.result.isError).toBeFalsy();
+    const trNodeId = String(JSON.parse(trData.result.content[0]!.text).nodeId);
+
+    const bindTrRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: {
+          name: "upsert_langgraph_tool_pipeline_steps",
+          arguments: {
+            nodeId: lgNodeId,
+            toolName: "ping",
+            mode: "replace",
+            inputFields: [{ name: "service", type: "string", required: true }],
+            pipelineSteps: [
+              {
+                name: "buildPingStatus",
+                type: "transform",
+                transformerNodeId: trNodeId,
+                outputVariable: "pingStatus",
+              },
+            ],
+            returnType: "object",
+            returnBinding: {
+              argName: "returnValue",
+              source: { kind: "step_output", stepId: "pingStatus" },
+            },
+          },
+        },
+      },
+      { Authorization: "Bearer sk_live_bound_user1", "mcp-session-id": sessionId },
+    );
+    const bindTrData = parseMcpResponse(await bindTrRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(bindTrData.result.isError).toBeFalsy();
+    const afterTrBundle = dynamicLangGraphBundles.get(lgNodeId) as {
+      tools: Array<{ name: string; pipelineSteps?: Array<Record<string, unknown>> }>;
+    };
+    const pingTool = afterTrBundle.tools.find((t) => t.name === "ping")!;
+    expect(pingTool.pipelineSteps?.[0]).toMatchObject({
+      type: "transform",
+      transformerNodeId: trNodeId,
+      functionRef: {
+        name: "buildPingStatus",
+        importPath: "@workspace/transformers",
+        isGlobal: true,
+      },
+      inputBindings: [
+        { argName: "service", source: { kind: "req_body", field: "service" } },
+      ],
+    });
   });
 });

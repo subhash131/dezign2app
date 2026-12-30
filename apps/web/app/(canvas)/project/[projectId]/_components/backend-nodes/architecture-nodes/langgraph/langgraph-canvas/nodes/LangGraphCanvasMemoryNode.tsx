@@ -22,7 +22,6 @@ import {
 } from "@workspace/ui/components/select";
 import type { MemoryNode, LangGraphCanvasNode } from "@workspace/canvas";
 import { LANGGRAPH_CANVAS_NODE_MEMORY } from "../constants";
-import { LocalInput } from "../../../common";
 import {
   useBackendCanvasStore,
   selectSchemaNodes,
@@ -72,7 +71,7 @@ export const LangGraphCanvasMemoryNode = ({
 
   const isEnabled = data.enabled !== false;
   const checkpointerType = data.checkpointer || "postgres";
-  const threadIdKey = data.threadIdKey || "thread_id";
+  const threadIdSources = data.threadIdSources || [];
 
   const tableStatus = React.useMemo(
     () =>
@@ -530,23 +529,50 @@ export const LangGraphCanvasMemoryNode = ({
               </div>
             )}
 
-          {/* Thread / Session ID Field */}
-          <div className="flex flex-col gap-1">
-            <span className="text-[9px] font-semibold text-muted-foreground uppercase flex items-center gap-1">
-              <Key className="w-3 h-3 text-amber-500" />
-              Thread ID Key
-            </span>
-            <LocalInput
-              className="h-7 text-xs bg-secondary/30 border border-border/50 p-1.5 rounded font-mono nodrag"
-              placeholder="thread_id"
-              value={threadIdKey}
-              onChange={(e) => {
-                updateMemoryData({ threadIdKey: e.target.value });
-                if (data.onUpdateMemoryConfig) {
-                  data.onUpdateMemoryConfig({ threadIdKey: e.target.value });
-                }
-              }}
-            />
+          {/* Read-only Checkpointer Key Mapping (configured on Start node) */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-[9px] font-semibold text-muted-foreground uppercase">
+              <span className="flex items-center gap-1">
+                <Key className="w-3 h-3 text-amber-500" />
+                Checkpointer Key Mapping
+              </span>
+              {data.onOpenStartInputsTab && (
+                <button
+                  type="button"
+                  className="text-[9px] text-amber-600 dark:text-amber-400 hover:underline cursor-pointer lowercase"
+                  onClick={() => data.onOpenStartInputsTab?.()}
+                >
+                  start node ↗
+                </button>
+              )}
+            </div>
+            {threadIdSources.length > 0 ? (
+              <div className="flex flex-col gap-1">
+                {threadIdSources.map((src) => (
+                  <div
+                    key={src}
+                    className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded border border-amber-500/25 bg-amber-500/5 text-[9.5px] font-mono"
+                    title={`Mapped from Start node: ${src} → configurable.thread_id`}
+                  >
+                    <span className="truncate text-foreground font-medium">
+                      {src}
+                    </span>
+                    <span className="text-muted-foreground shrink-0">→</span>
+                    <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 shrink-0">
+                      configurable.thread_id
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded border border-border/50 bg-secondary/20 text-[9.5px] font-mono text-muted-foreground">
+                <span className="truncate italic">auto (UUID)</span>
+                <span className="shrink-0">→</span>
+                <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 shrink-0">
+                  configurable.thread_id
+                </span>
+              </div>
+            )}
           </div>
         </div>
       )}

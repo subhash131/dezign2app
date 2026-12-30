@@ -339,4 +339,144 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
     );
     expect(ensureTable("langgraph_tools").size).toBe(1);
   });
+
+  it("normalizes transformer schemas, agent responseFormat/stateUpdates, step fields, and inputChannels before syncing", async () => {
+    const { db, ensureTable } = createInMemoryDb();
+    const projectId = "proj_norm" as Id<"projects">;
+
+    await db.insert("projects", { projectId, name: "Norm Project", isPublished: true });
+    await db.insert("canvas_architecture_nodes", {
+      projectId,
+      nodeId: "lg_norm",
+      type: "langgraph",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Normalized Agent", studioNormalized: true },
+    });
+
+    const { bundle } = splitLangGraphNodeData("lg_norm", {
+      label: "Normalized Agent",
+      inputChannels: [
+        {
+          id: "in_json",
+          key: "payload",
+          type: "json" as unknown as "object",
+          defaultValue: null as unknown as string,
+          source: "custom",
+        },
+      ],
+      stateChannels: [
+        { key: "messages", type: "messages", reducer: "add_messages", defaultValue: [] },
+      ],
+      customTransformerNodes: [
+        {
+          id: "transformer_1",
+          label: "transformInput",
+          functionName: "transformInput",
+          inputSchema: [
+            {
+              id: "in_0",
+              name: "rawText",
+              type: "string",
+              required: true,
+              isArray: false,
+            } as unknown as { name: string; type: string; required?: boolean },
+          ],
+          returnSchema: [
+            {
+              id: "out_0",
+              name: "cleanText",
+              type: "string",
+              required: true,
+              isArray: false,
+            } as unknown as { id: string; name: string; type: string; required: boolean },
+          ],
+        },
+      ],
+      customStateReducerRefNodes: [
+        {
+          id: "state_ref_1",
+          label: "Mutate: messages",
+          targetChannelKey: "messages",
+          mode: "append",
+          position: { x: 120, y: 240 },
+        },
+      ],
+      agentDefinitions: [
+        {
+          id: "agent_1",
+          agentId: "agent_1",
+          name: "Agent 1",
+          responseFormat: {
+            enabled: true,
+            strategy: "auto",
+            schemaType: "custom" as unknown as "json_schema",
+            schemaJson: "{}",
+          },
+          stateUpdates: [
+            {
+              channelKey: "messages",
+              mode: "replace" as unknown as "set",
+              value: "ok",
+            },
+          ],
+        },
+      ],
+      graphSteps: [
+        {
+          id: "step_1",
+          name: "Step 1",
+          type: "llm_call",
+          functionRef: {
+            name: "fn",
+            importPath: "./fn",
+            signature: "() => void",
+          } as unknown as { name: string; importPath?: string },
+          outputSchema: [
+            {
+              name: "out",
+              type: "string",
+              required: true,
+              description: "extra",
+            } as unknown as { name: string; type: string; required?: boolean },
+          ],
+          stateUpdates: [
+            {
+              channelKey: "messages",
+              mode: "set",
+              value: "done",
+              extraField: "strip_me",
+            } as unknown as { channelKey: string; mode?: "set"; value?: string },
+          ],
+        },
+      ],
+    });
+
+    const args = toSyncLangGraphStudioArgs(projectId, bundle);
+    expect(args.graph?.inputChannels[0]?.type).toBe("object");
+    expect(args.graph?.inputChannels[0]?.defaultValue).toBeUndefined();
+    expect(args.agents[0]?.responseFormat?.schemaType).toBeUndefined();
+    expect(args.agents[0]?.stateUpdates?.[0]?.mode).toBe("set");
+    expect(args.steps[0]?.functionRef).toEqual({ name: "fn", importPath: "./fn" });
+    expect(args.steps[0]?.outputSchema?.[0]).toEqual({ name: "out", type: "string", required: true });
+    expect(args.steps[0]?.stateUpdates?.[0]).toEqual({ channelKey: "messages", value: "done", mode: "set" });
+
+    const trResource = args.resources.find((r) => r.kind === "transformer");
+    expect(trResource?.payload.kind).toBe("transformer");
+    if (trResource?.payload.kind === "transformer") {
+      expect(trResource.payload.transformer.inputSchema?.[0]).not.toHaveProperty("isArray");
+      expect(trResource.payload.transformer.returnSchema?.[0]).not.toHaveProperty("isArray");
+    }
+
+    const mCtx = {
+      db,
+      auth: { getUserIdentity: async () => ({ subject: "user_1" }) },
+    } as unknown as MutationCtx;
+    await syncLangGraphStudioStateHandler(mCtx, args);
+
+    expect(ensureTable("langgraph_graphs").size).toBe(1);
+    expect(ensureTable("langgraph_agents").size).toBe(1);
+    expect(ensureTable("canvas_backend_langgraph_steps").size).toBe(1);
+    expect(ensureTable("langgraph_resources").size).toBe(2);
+  });
 });

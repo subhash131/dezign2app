@@ -1,6 +1,69 @@
-import type { CompiledFile } from "@workspace/canvas/types";
+import type { CompiledFile, TransformerPackageImport } from "@workspace/canvas/types";
 import type { CompileContext } from "../types";
 import { toCamelCase, getChannelReducerName } from "../utils";
+import { formatPackageImportStatement } from "@/lib/utils/packageExportsRegistry";
+
+function buildReducerPackageImportLines(
+  packageImports: TransformerPackageImport[] | undefined,
+  existingImports: string[],
+): string[] {
+  if (!Array.isArray(packageImports) || packageImports.length === 0) {
+    return [];
+  }
+  const seen = new Set(existingImports.map((line) => line.trim()));
+  const lines: string[] = [];
+  for (const imp of packageImports) {
+    const stmt = formatPackageImportStatement(imp).trim();
+    if (stmt && !seen.has(stmt)) {
+      seen.add(stmt);
+      lines.push(stmt);
+    }
+  }
+  return lines;
+}
+
+function buildLangChainMessageImports(
+  code: string,
+  packageImports: TransformerPackageImport[] | undefined,
+  includeBaseMessageType: boolean,
+): string[] {
+  const pkgLines = buildReducerPackageImportLines(packageImports, []);
+  const importedFromMessages = new Set<string>();
+  for (const imp of packageImports || []) {
+    if (imp.packageName === "@langchain/core/messages") {
+      for (const name of imp.namedImports || []) {
+        importedFromMessages.add(name);
+      }
+    }
+  }
+
+  const neededValues = ["HumanMessage", "SystemMessage", "AIMessage"].filter(
+    (sym) => code.includes(sym) && !importedFromMessages.has(sym),
+  );
+  if (
+    (code.includes("instanceof BaseMessage") ||
+      code.includes("typeof BaseMessage")) &&
+    !importedFromMessages.has("BaseMessage")
+  ) {
+    neededValues.push("BaseMessage");
+  }
+
+  const result: string[] = [];
+  if (neededValues.length > 0) {
+    result.push(
+      `import { ${neededValues.join(", ")} } from "@langchain/core/messages";`,
+    );
+  }
+  if (
+    includeBaseMessageType &&
+    !importedFromMessages.has("BaseMessage") &&
+    !neededValues.includes("BaseMessage")
+  ) {
+    result.push(`import type { BaseMessage } from "@langchain/core/messages";`);
+  }
+  result.push(...pkgLines);
+  return result;
+}
 
 function normalizeReducerCode(
   code: string,
@@ -141,17 +204,32 @@ export function buildReducerFiles(ctx: CompileContext): CompiledFile[] {
         );
         const stateImport =
           updateType === "MessagesChannelUpdate"
-            ? `import type { MessagesChannelUpdate } from "../state";\n`
+            ? `import type { MessagesChannelUpdate } from "../state";`
             : "";
-        content = `import type { BaseMessage } from "@langchain/core/messages";
-${stateImport}
+        const msgImports = buildLangChainMessageImports(
+          customFn,
+          ch.packageImports,
+          true,
+        );
+        const allImports = [
+          ...msgImports,
+          ...(stateImport ? [stateImport] : []),
+        ].join("\n");
+        content = `${allImports}
+
 /**
  * Reducer for "${ch.key}" messages channel
  */
 export const ${reducerName} = ${customFn};
 `;
       } else {
-        content = `import { addMessages } from "@langchain/langgraph";
+        const baseImports = [`import { addMessages } from "@langchain/langgraph";`];
+        const pkgImportLines = buildReducerPackageImportLines(
+          ch.packageImports,
+          baseImports,
+        );
+        const allImports = [...baseImports, ...pkgImportLines].join("\n");
+        content = `${allImports}
 
 /**
  * Reducer for "${ch.key}" messages channel: LangGraph native append, ID deduplication & Overwrite support
@@ -204,8 +282,15 @@ export const ${reducerName} = addMessages;
       if (isCustomType && customTypeMatch) {
         imports.push(`import type { ${customTypeMatch}, ${updateType} } from "../state";`);
       }
-      if (customFn.includes("BaseMessage")) {
-        imports.push(`import type { BaseMessage } from "@langchain/core/messages";`);
+      const msgImports = buildLangChainMessageImports(
+        customFn,
+        ch.packageImports,
+        customFn.includes("BaseMessage"),
+      );
+      for (const line of msgImports) {
+        if (!imports.includes(line)) {
+          imports.push(line);
+        }
       }
 
       content = `${imports.length > 0 ? imports.join("\n") + "\n\n" : ""}/**

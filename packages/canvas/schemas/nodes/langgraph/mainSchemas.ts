@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { baseNodeDataSchema } from "../base";
 import { customTypeItemSchema } from "../typesNode/item";
+import { transformerPackageImportSchema } from "../transformer";
+import { nodeDependencyItemSchema } from "../services";
 import { graphEdgeSchema } from "./conditionsAndEdges";
 import {
   toolDefinitionSchema,
@@ -77,6 +79,7 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
     version: z.number().default(2),
     recursionLimit: z.number().default(25),
     stepTimeoutMs: z.number().default(30000),
+    studioNormalized: z.boolean().optional(),
 
     inputChannels: z.array(inputChannelSchema).default([]),
     outputChannels: z.array(outputChannelSchema).optional().default([]),
@@ -105,6 +108,7 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
             ])
             .optional(),
           customReducerCode: z.string().optional(),
+          packageImports: z.array(transformerPackageImportSchema).optional(),
           customTypeId: z.string().optional(),
           customTypeName: z.string().optional(),
           customTypeSchema: z.record(z.unknown()).optional(),
@@ -244,6 +248,7 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
       )
       .optional()
       .default([]),
+    customDependencies: z.array(nodeDependencyItemSchema).optional(),
     customReducers: z
       .array(
         z.object({
@@ -251,6 +256,7 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
           name: z.string(),
           code: z.string(),
           description: z.string().optional(),
+          targetField: z.string().optional(),
         }),
       )
       .optional()
@@ -261,6 +267,9 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
           id: z.string(),
           label: z.string().optional(),
           reducerRef: z.string().optional(),
+          targetChannelKey: z.string().optional(),
+          mode: z.enum(["append", "set", "overwrite", "untracked"]).optional(),
+          customValue: z.string().optional(),
           position: z.object({ x: z.number(), y: z.number() }).optional(),
         }),
       )

@@ -53,6 +53,7 @@ export default function LangGraphStudioPage({
   return (
     <ReactFlowProvider>
       <LangGraphStudioView
+        key={node.id}
         node={node}
         onClose={handleClose}
         projectId={projectId}

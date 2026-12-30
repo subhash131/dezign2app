@@ -750,4 +750,64 @@ describe("compileLangGraph Compiler Fixes", () => {
     expect(serverFile).toContain('...(toolCalls ? { tool_calls: toolCalls } : {})');
     expect(serverFile).toContain('...(toolCallId ? { tool_call_id: toolCallId } : {})');
   });
+
+  it("emits reducer packageImports in src/reducers/<reducer>.ts and merges customDependencies into package.json", () => {
+    const input: CompileLangGraphInput = {
+      graphLabel: "Agent",
+      customDependencies: [
+        { name: "lodash-es", version: "^4.17.21" },
+      ],
+      stateChannels: [
+        {
+          key: "items",
+          type: "array",
+          reducer: "custom",
+          customReducerCode: "(prev, next) => uniq([...(prev || []), ...(next || [])])",
+          packageImports: [
+            {
+              id: "imp_1",
+              packageName: "lodash-es",
+              namedImports: ["uniq"],
+            },
+            {
+              id: "imp_2",
+              packageName: "@langchain/langgraph",
+              namedImports: ["Overwrite"],
+            },
+          ],
+          defaultValue: [],
+        },
+      ],
+      inputChannels: [],
+      nodes: [
+        {
+          id: "node_1",
+          type: LANGGRAPH_CANVAS_NODE_NODE,
+          position: { x: 0, y: 0 },
+          data: { name: "bot", label: "bot" },
+        },
+      ],
+      edges: [
+        {
+          id: "e1",
+          source: NODE_ID_START,
+          target: "node_1",
+        },
+      ],
+    };
+
+    const files = compileLangGraph(input);
+    const fileMap = new Map(files.map((f) => [f.filename, f.content]));
+
+    const reducerFile = fileMap.get("src/reducers/itemsReducer.ts");
+    expect(reducerFile).toBeDefined();
+    expect(reducerFile).toContain('import { uniq } from "lodash-es";');
+    expect(reducerFile).toContain('import { Overwrite } from "@langchain/langgraph";');
+
+    const pkgJsonRaw = fileMap.get("package.json");
+    expect(pkgJsonRaw).toBeDefined();
+    const pkgJson = JSON.parse(pkgJsonRaw!);
+    expect(pkgJson.dependencies["@langchain/langgraph"]).toBeDefined();
+    expect(pkgJson.dependencies["lodash-es"]).toBe("^4.17.21");
+  });
 });

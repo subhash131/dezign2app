@@ -30,6 +30,9 @@ import type {
   TransformerCanvasNodeData,
   LangGraphTypesNodeData,
   LangGraphTypesRefNodeData,
+  StartNodeConnectedCaller,
+  StartNodeSuggestedParam,
+  NodeDependencyItem,
 } from "@workspace/canvas";
 import { InspectorTabContent } from "./inspector/InspectorTabContent";
 import { LangGraphTestCasesInspector } from "./inspector/LangGraphTestCasesInspector";
@@ -61,8 +64,10 @@ export interface InspectorSidebarProps {
   selectedTypesData?: LangGraphTypesNodeData | null;
   selectedTypesRefData?: LangGraphTypesRefNodeData | null;
   selectedStartData?: { inputChannels?: LangGraphInputChannel[] } | null;
-  /** Params from connected endpoint used as default suggestions */
-  suggestedParams?: Array<{ key: string; type: LangGraphInputChannel["type"]; description?: string; required?: boolean }>;
+  /** Params from connected pipeline steps used as default suggestions */
+  suggestedParams?: StartNodeSuggestedParam[];
+  /** Callers (endpoints, events, websocket listeners) invoking this graph */
+  connectedCallers?: StartNodeConnectedCaller[];
   graphNodeId?: string;
   graphSteps?: LangGraphStepConfig[];
   graphEdges?: Array<{
@@ -108,6 +113,8 @@ export interface InspectorSidebarProps {
     React.SetStateAction<LangGraphStateChannel[]>
   >;
   customReducers?: LangGraphCustomReducer[];
+  customDependencies?: NodeDependencyItem[];
+  onUpdateCustomDependencies?: (deps: NodeDependencyItem[]) => void;
   onAddCustomReducer?: (reducer: LangGraphCustomReducer) => void;
   onUpdateCustomReducer?: (
     idOrName: string,
@@ -172,6 +179,8 @@ export function InspectorSidebar({
   stateChannels,
   setStateChannels,
   customReducers,
+  customDependencies,
+  onUpdateCustomDependencies,
   onAddCustomReducer,
   onUpdateCustomReducer,
   onDeleteCustomReducer,
@@ -180,6 +189,7 @@ export function InspectorSidebar({
   memoryConfig,
   setMemoryConfig,
   suggestedParams,
+  connectedCallers,
   nodes = [],
   edges = [],
   graphLabel,
@@ -335,9 +345,12 @@ export function InspectorSidebar({
       {isStateSelected && setStateChannels ? (
         <div className="flex-1 min-h-0 overflow-hidden">
           <StateTabContent
+            graphNodeId={graphNodeId}
             stateChannels={stateChannels}
             setStateChannels={setStateChannels}
             customReducers={customReducers}
+            customDependencies={customDependencies}
+            onUpdateCustomDependencies={onUpdateCustomDependencies}
             onAddCustomReducer={onAddCustomReducer}
             onUpdateCustomReducer={onUpdateCustomReducer}
             onDeleteCustomReducer={onDeleteCustomReducer}
@@ -350,7 +363,9 @@ export function InspectorSidebar({
             inputChannels={inputChannels}
             setInputChannels={setInputChannels}
             stateChannels={stateChannels}
+            customReducers={customReducers}
             suggestedParams={suggestedParams}
+            connectedCallers={connectedCallers}
             nodes={nodes}
             edges={edges}
             memoryConfig={memoryConfig}

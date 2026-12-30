@@ -3,7 +3,11 @@ import {
   getLatestBrowserCheckpoint,
   type BrowserCheckpoint,
 } from "../indexedDBCheckpointer";
-import { resolveInputTransition, isTransformerCanvasNode } from "@workspace/canvas";
+import {
+  resolveInputTransition,
+  isTransformerCanvasNode,
+  isValuelessReducerAction,
+} from "@workspace/canvas";
 import type {
   SimulationTraceEntry,
   SimulationStepLogEntry,
@@ -12,6 +16,7 @@ import {
   clone,
   generateId,
   extractMessages,
+  reduceBrowserStateChannelValue,
 } from "./state";
 import {
   filterBrowserFlowEdges,
@@ -47,6 +52,7 @@ export async function executeBrowserLangGraph(
     edges,
     stateChannels,
     inputChannels,
+    customReducers = [],
     memoryConfig,
     inputValues,
     threadId,
@@ -102,13 +108,74 @@ export async function executeBrowserLangGraph(
     }
   }
 
-  // 2. Map inputChannels values to stateChannels
+  // 2. Map inputChannels values to stateChannels (applying transitions and reducer actions)
   for (const inputCh of inputChannels) {
     const val = inputValues[inputCh.key];
-    if (val !== undefined) {
-      const targetStateKey = inputCh.stateChannelKey || inputCh.key;
+    const hasAction = Boolean(inputCh.reducerAction && inputCh.reducerAction !== "default");
+    const isValueless = hasAction && isValuelessReducerAction(inputCh.reducerAction);
+    if (val === undefined && !isValueless) {
+      continue;
+    }
+
+    const targetKeys = inputCh.stateChannelKey
+      ? inputCh.stateChannelKey
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [inputCh.key];
+
+    for (const targetStateKey of targetKeys) {
       const targetChannel = stateChannels.find((sc) => sc.key === targetStateKey);
       const transition = resolveInputTransition(inputCh, targetChannel);
+
+      if (hasAction) {
+        let payloadVal = val;
+        if (transition === "as_human_message") {
+          if (typeof val === "string" && val.trim()) {
+            payloadVal = { role: "user", content: val.trim() };
+          } else if (Array.isArray(val)) {
+            payloadVal = extractMessages(val);
+          } else if (val && typeof val === "object") {
+            payloadVal = extractMessages([val]);
+          }
+        } else if (transition === "parse_json" && typeof val === "string") {
+          try {
+            payloadVal = JSON.parse(val);
+          } catch {
+            payloadVal = val;
+          }
+        } else if (transition === "transformer" && inputCh.transformerRef) {
+          const tNode = nodes.find(
+            (n) =>
+              isTransformerCanvasNode(n) &&
+              (n.data.functionName === inputCh.transformerRef ||
+                n.data.label === inputCh.transformerRef ||
+                n.id === inputCh.transformerRef),
+          );
+          const tCode = tNode && isTransformerCanvasNode(tNode) ? tNode.data.code : undefined;
+          if (tCode && typeof tCode === "string" && tCode.trim()) {
+            try {
+              const fn = new Function("input", "state", tCode);
+              payloadVal = fn(val, state);
+            } catch (err) {
+              console.warn(`[sim] Error in transformer "${inputCh.transformerRef}":`, err);
+            }
+          }
+        }
+
+        const matchedCustomReducer = customReducers.find(
+          (r) => r.name === targetChannel?.reducer,
+        );
+        state[targetStateKey] = reduceBrowserStateChannelValue({
+          targetChannel,
+          customReducerCode: matchedCustomReducer?.code,
+          action: inputCh.reducerAction,
+          prevVal: state[targetStateKey],
+          val: isValueless ? undefined : payloadVal,
+          state,
+        });
+        continue;
+      }
 
       switch (transition) {
         case "as_human_message": {

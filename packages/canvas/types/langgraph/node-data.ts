@@ -101,7 +101,10 @@ export interface MemoryNodeData
     Record<string, unknown> {
   label: string;
   enabled?: boolean;
+  /** Read-only list of input/request sources mapped to `configurable.thread_id` on the Start node */
+  threadIdSources?: string[];
   onOpenMemoryTab?: () => void;
+  onOpenStartInputsTab?: () => void;
   onToggleEnabled?: (enabled: boolean) => void;
   onUpdateMemoryConfig?: (changes: Partial<LangGraphMemoryConfig>) => void;
   onDeleteMemory?: () => void;
@@ -344,6 +347,30 @@ export interface StepNodeData extends Record<string, unknown> {
   onSelectNode?: () => void;
 }
 
+export interface StartNodeConnectedCaller {
+  id: string;
+  kind: "endpoint" | "event" | "websocket";
+  label: string;
+  method?: string;
+  sourceNodeLabel?: string;
+  threadIdSource?: string;
+  messagesMode?: "single" | "bulk";
+}
+
+export interface StartNodeSuggestedParam {
+  key: string;
+  type: LangGraphInputChannel["type"];
+  description?: string;
+  required?: boolean;
+  targetStateChannel?: string;
+  sourceAccessor?: string;
+  callerId?: string;
+  callerIds?: string[];
+  callerLabel?: string;
+  transitionHint?: LangGraphInputChannel["transition"];
+  messageRole?: "human" | "system" | "ai" | "bulk";
+}
+
 export interface StartNodeData extends Record<string, unknown> {
   label: string;
   inputChannels?: LangGraphInputChannel[];
@@ -361,16 +388,14 @@ export interface StartNodeData extends Record<string, unknown> {
   onOpenInputsTab?: () => void;
   /** Opens the Testing tab in the inspector sidebar */
   onOpenTestingTab?: () => void;
-  /** Derived from connected endpoint – shown as "suggested" fields */
-  suggestedParams?: Array<{
-    key: string;
-    type: LangGraphInputChannel["type"];
-    description?: string;
-    required?: boolean;
-    targetStateChannel?: string;
-  }>;
+  /** Derived from connected pipeline steps (endpoints/events/websockets) */
+  suggestedParams?: StartNodeSuggestedParam[];
+  /** Caller endpoints, events, and websocket listeners invoking this graph */
+  connectedCallers?: StartNodeConnectedCaller[];
   /** Available state channels for mapping dropdowns */
   stateChannels?: LangGraphStateChannel[];
+  /** Custom reducers defined in Global Graph State */
+  customReducers?: LangGraphCustomReducer[];
   /** Available transformer nodes for custom transition transformations */
   availableTransformers?: Array<{
     id: string;

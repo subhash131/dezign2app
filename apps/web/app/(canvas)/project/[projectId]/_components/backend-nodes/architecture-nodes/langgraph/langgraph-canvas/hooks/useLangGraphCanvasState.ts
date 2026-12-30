@@ -9,6 +9,8 @@ import {
   type LangGraphCanvasNode,
   type LangGraphCanvasEdge,
   type Endpoint,
+  type EventWithNode,
+  type StartNodeSuggestedParam,
 } from "@workspace/canvas";
 import {
   isReservedNodeId,
@@ -20,6 +22,10 @@ import {
 import { getSuggestedReducerCodeForChannelType } from "../components/inspector/state-inspector/constants";
 
 import { buildInitialNodes, buildInitialEdges } from "./utils/initializers";
+import {
+  extractConfiguredStepInputs,
+  type StepInputEdgeLike,
+} from "./utils/extractStepInputs";
 import { removeToolIdFromToolRefNodes } from "./utils/toolRefHelpers";
 import { useAgentResourceConnections } from "./useAgentResourceConnections";
 import { useSelectedNodeState } from "./useSelectedNodeState";
@@ -44,164 +50,100 @@ export interface UseLangGraphCanvasStateProps {
 export function extractConfiguredEndpointInputs(
   nodeId: string,
   nodeLabel: string | undefined,
-  allEdges: Array<{
-    source: string;
-    target: string;
-    sourceHandle?: string | null;
-    targetHandle?: string | null;
-  }>,
-  allEndpoints: Endpoint[],
-): Array<{
-  key: string;
-  type: LangGraphInputChannel["type"];
-  description?: string;
-  required?: boolean;
-  targetStateChannel?: string;
-}> {
-  const suggested: Array<{
-    key: string;
-    type: LangGraphInputChannel["type"];
-    description?: string;
-    required?: boolean;
-    targetStateChannel?: string;
-  }> = [];
-  const seen = new Set<string>();
+  allEdges: StepInputEdgeLike[],
+  allEndpoints: Array<Endpoint & { nodeId?: string }>,
+  allEvents: EventWithNode[] = [],
+  allNodes: BackendNode[] = [],
+): StartNodeSuggestedParam[] {
+  return extractConfiguredStepInputs({
+    nodeId,
+    nodeLabel,
+    allEdges,
+    allEndpoints,
+    allEvents,
+    allNodes,
+  }).suggestedParams;
+}
 
-  const connectedEpIds = new Set<string>();
-  const connectedEndpoints: Endpoint[] = [];
+function mergeStepParamsIntoInputChannels(
+  prevChannels: LangGraphInputChannel[],
+  foundParams: StartNodeSuggestedParam[],
+  stateChannels: LangGraphStateChannel[],
+): LangGraphInputChannel[] {
+  const customChannels = prevChannels.filter((c) => c.source === "custom");
+  const existingRequestChannels = prevChannels.filter(
+    (c) => c.source !== "custom",
+  );
+  const validStateKeys = new Set(
+    stateChannels.map((sc) => sc.key?.trim()).filter(Boolean),
+  );
 
-  // 1. Find connected endpoints via canvas edges (in either direction)
-  for (const edge of allEdges) {
-    if (edge.source !== nodeId && edge.target !== nodeId) continue;
-    const handles = [edge.sourceHandle, edge.targetHandle].filter(Boolean) as string[];
-    for (const h of handles) {
-      const match = h.match(/^endpoint-(?:out|in)-(.+)$/);
-      const epId = match ? match[1] : allEndpoints.find((e) => h.includes(e.id))?.id;
-      if (epId && !connectedEpIds.has(epId)) {
-        connectedEpIds.add(epId);
-        const ep = allEndpoints.find((e) => e.id === epId);
-        if (ep) connectedEndpoints.push(ep);
+  const nextRequestChannels: LangGraphInputChannel[] = foundParams.map((p) => {
+    let targetState = p.targetStateChannel;
+    if (!targetState) {
+      if (validStateKeys.has(p.key)) {
+        targetState = p.key;
+      } else if (p.type === "messages" && validStateKeys.has("messages")) {
+        targetState = "messages";
       }
     }
-  }
 
-  // 2. Find connected endpoints via pipeline steps invoking this LangGraph agent
-  for (const ep of allEndpoints) {
-    if (connectedEpIds.has(ep.id)) continue;
-    const steps = ep.pipelineSteps || [];
-    const hasLgStep = steps.some((s) => {
-      const isLg =
-        (s.type as string) === "langgraph_invoke" ||
-        (s.type as string) === "langgraph_agent" ||
-        (s.type as string) === "langgraph";
-      if (!isLg) return false;
-      return (
-        s.langGraphTargetNodeId === nodeId ||
-        (!s.langGraphTargetNodeId &&
-          Boolean(nodeLabel) &&
-          s.name?.trim().toLowerCase() === nodeLabel?.trim().toLowerCase())
-      );
-    });
-    if (hasLgStep) {
-      connectedEpIds.add(ep.id);
-      connectedEndpoints.push(ep);
+    const existing = existingRequestChannels.find((c) => c.key === p.key);
+    const resolvedStateKey = existing?.stateChannelKey || targetState;
+
+    if (existing) {
+      return {
+        ...existing,
+        key: existing.key,
+        type: p.type || existing.type,
+        required: p.required ?? existing.required ?? true,
+        description: p.description || existing.description || "",
+        source: "request",
+        ...(resolvedStateKey ? { stateChannelKey: resolvedStateKey } : {}),
+        ...(existing.transition
+          ? { transition: existing.transition }
+          : p.transitionHint
+            ? { transition: p.transitionHint }
+            : {}),
+        ...(existing.reducerAction ? { reducerAction: existing.reducerAction } : {}),
+      };
     }
-  }
 
-  for (const ep of connectedEndpoints) {
-    // Extract mapped fields from pipeline steps calling this agent
-    const lgSteps = (ep.pipelineSteps || []).filter((s) => {
-      const isLg =
-        (s.type as string) === "langgraph_invoke" ||
-        (s.type as string) === "langgraph_agent" ||
-        (s.type as string) === "langgraph";
-      if (!isLg) return false;
-      return (
-        s.langGraphTargetNodeId === nodeId ||
-        (!s.langGraphTargetNodeId &&
-          Boolean(nodeLabel) &&
-          s.name?.trim().toLowerCase() === nodeLabel?.trim().toLowerCase())
-      );
-    });
-
-    const resolveType = (name: string): LangGraphInputChannel["type"] => {
-      const bf = ep.requestBody?.fields?.find((f) => f.name === name);
-      if (bf?.type === "number") return "number";
-      if (bf?.type === "boolean") return "boolean";
-      if (bf?.type === "object") return "object";
-      if (bf?.type === "array") return "array";
-      const pf = [
-        ...(ep.params || []),
-        ...(ep.queryParams || []),
-        ...(ep.pathParams || []),
-        ...(ep.headers || []),
-      ].find((p) => p.name === name);
-      if (pf?.type === "number") return "number";
-      if (pf?.type === "boolean") return "boolean";
-      return "string";
+    return {
+      id: `input_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      key: p.key,
+      type: p.type,
+      required: p.required ?? true,
+      description: p.description || "",
+      source: "request",
+      ...(resolvedStateKey ? { stateChannelKey: resolvedStateKey } : {}),
+      ...(p.transitionHint ? { transition: p.transitionHint } : {}),
     };
+  });
 
-    for (const step of lgSteps) {
-      // 1. Collect ONLY mapped fields from step.inputBindings
-      for (const b of step.inputBindings || []) {
-        if (!b.argName) continue;
-        let fieldKey = "";
-        if ("field" in b.source && b.source.field) {
-          fieldKey = b.source.field;
-        } else {
-          fieldKey = b.argName;
-        }
-
-        if (fieldKey && !seen.has(fieldKey)) {
-          seen.add(fieldKey);
-          suggested.push({
-            key: fieldKey,
-            type: resolveType(fieldKey),
-            targetStateChannel: b.argName !== "thread_id" ? b.argName : undefined,
-            description:
-              b.argName === "thread_id" ? "Session thread ID" : `Mapped to ${b.argName}`,
-            required: true,
-          });
-        } else if (fieldKey && seen.has(fieldKey)) {
-          const found = suggested.find((s) => s.key === fieldKey);
-          if (found && !found.targetStateChannel && b.argName !== "thread_id") {
-            found.targetStateChannel = b.argName;
-          }
-        }
-      }
-
-      // 2. Collect ONLY mapped fields from step.langGraphStateMapping
-      if (step.langGraphStateMapping) {
-        for (const [stKey, accessor] of Object.entries(step.langGraphStateMapping)) {
-          if (!accessor) continue;
-          let fieldKey = "";
-          if (accessor.startsWith("body.")) fieldKey = accessor.slice(5);
-          else if (accessor.startsWith("params.")) fieldKey = accessor.slice(7);
-          else if (accessor.startsWith("query.")) fieldKey = accessor.slice(6);
-          else if (accessor.startsWith("headers.")) fieldKey = accessor.slice(8);
-          else fieldKey = accessor;
-
-          if (fieldKey && !seen.has(fieldKey)) {
-            seen.add(fieldKey);
-            suggested.push({
-              key: fieldKey,
-              type: resolveType(fieldKey),
-              targetStateChannel: stKey !== "thread_id" ? stKey : undefined,
-              description: `Mapped to ${stKey}`,
-              required: true,
-            });
-          } else if (fieldKey && seen.has(fieldKey)) {
-            const found = suggested.find((s) => s.key === fieldKey);
-            if (found && !found.targetStateChannel && stKey !== "thread_id") {
-              found.targetStateChannel = stKey;
-            }
-          }
-        }
-      }
-    }
+  const next = [...nextRequestChannels, ...customChannels];
+  if (
+    prevChannels.length === next.length &&
+    prevChannels.every((c, idx) => {
+      const n = next[idx];
+      return (
+        n &&
+        c.key === n.key &&
+        c.type === n.type &&
+        c.required === n.required &&
+        c.description === n.description &&
+        c.source === n.source &&
+        c.stateChannelKey === n.stateChannelKey &&
+        c.transition === n.transition &&
+        c.reducerAction === n.reducerAction &&
+        c.transformerRef === n.transformerRef
+      );
+    })
+  ) {
+    return prevChannels;
   }
 
-  return suggested;
+  return next;
 }
 
 export function useLangGraphCanvasState({
@@ -467,150 +409,69 @@ export function useLangGraphCanvasState({
     [],
   );
 
-  // ── Derive suggested params from connected ServiceNode endpoints ──
+  // ── Derive suggested params & callers from connected PipelineStepEditor steps ──
   const allEdges = useBackendCanvasStore((s) => s.edges);
   const allEndpoints = useBackendCanvasStore((s) => s.endpoints);
+  const allEvents = useBackendCanvasStore((s) => s.events);
+  const allCanvasNodes = useBackendCanvasStore((s) => s.nodes);
 
-  const suggestedParams = useMemo(
+  const { suggestedParams, connectedCallers } = useMemo(
     () =>
-      extractConfiguredEndpointInputs(
-        node.id,
-        node.data?.label,
+      extractConfiguredStepInputs({
+        nodeId: node.id,
+        nodeLabel: node.data?.label,
         allEdges,
         allEndpoints,
-      ),
-    [allEdges, allEndpoints, node.id, node.data?.label],
+        allEvents,
+        allNodes: allCanvasNodes,
+      }),
+    [allEdges, allEndpoints, allEvents, allCanvasNodes, node.id, node.data?.label],
   );
 
   // ── Explicit refresh/check button handler ──
   const handleRefreshInputs = useCallback(() => {
-    const liveEndpoints = useBackendCanvasStore.getState().endpoints || [];
-    const liveEdges = useBackendCanvasStore.getState().edges || [];
-    const foundParams = extractConfiguredEndpointInputs(
-      node.id,
-      node.data?.label,
-      liveEdges,
-      liveEndpoints,
-    );
+    const storeState = useBackendCanvasStore.getState();
+    const { suggestedParams: foundParams, connectedCallers: foundCallers } =
+      extractConfiguredStepInputs({
+        nodeId: node.id,
+        nodeLabel: node.data?.label,
+        allEdges: storeState.edges || [],
+        allEndpoints: storeState.endpoints || [],
+        allEvents: storeState.events || [],
+        allNodes: storeState.nodes || [],
+      });
 
-    if (foundParams.length === 0) {
+    if (foundParams.length === 0 && foundCallers.length === 0) {
       toast.info(
-        "No incoming endpoint inputs found. Connect an endpoint or configure pipeline step mappings.",
+        "No invoking pipeline steps found. Connect an endpoint, event, or WebSocket listener to auto-sync inputs.",
       );
       return;
     }
 
-    setInputChannels((prevChannels) => {
-      const customChannels = prevChannels.filter((c) => c.source === "custom");
-      const validStateKeys = new Set(
-        stateChannels.map((sc) => sc.key?.trim()).filter(Boolean),
+    if (foundParams.length === 0) {
+      toast.info(
+        `Found ${foundCallers.length} connected caller${foundCallers.length === 1 ? "" : "s"}, but no mapped inputs yet. Configure payload mappings in Pipeline Step Editor.`,
       );
+      return;
+    }
 
-      const nextRequestChannels: LangGraphInputChannel[] = foundParams.map((p) => {
-        let targetState = p.targetStateChannel;
-        if (!targetState) {
-          if (validStateKeys.has(p.key)) {
-            targetState = p.key;
-          } else if (p.type === "messages" && validStateKeys.has("messages")) {
-            targetState = "messages";
-          }
-        }
-
-        const existing = prevChannels.find((c) => c.key === p.key && c.source === "request");
-        return {
-          id: existing?.id || `input_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          key: p.key,
-          type: p.type || existing?.type || "string",
-          required: p.required ?? true,
-          description: p.description || existing?.description || "",
-          source: "request",
-          ...(targetState || existing?.stateChannelKey
-            ? { stateChannelKey: targetState || existing?.stateChannelKey }
-            : {}),
-        };
-      });
-
-      const updated = [...nextRequestChannels, ...customChannels];
-      return updated;
-    });
+    setInputChannels((prevChannels) =>
+      mergeStepParamsIntoInputChannels(prevChannels, foundParams, stateChannels),
+    );
 
     toast.success(
-      `Synced ${foundParams.length} configured input field${foundParams.length === 1 ? "" : "s"} from endpoint.`,
+      `Synced ${foundParams.length} mapped input${foundParams.length === 1 ? "" : "s"} from ${foundCallers.length || 1} pipeline step${foundCallers.length === 1 ? "" : "s"}.`,
     );
   }, [node.id, node.data?.label, stateChannels]);
 
-  // Synchronize inputChannels from suggestedParams (pruning unmapped fields from connected step)
+  // Synchronize inputChannels from connected PipelineStepEditor steps
   useEffect(() => {
-    if (suggestedParams.length === 0) return;
-    const mappedKeySet = new Set(suggestedParams.map((s) => s.key));
+    if (suggestedParams.length === 0 && connectedCallers.length === 0) return;
 
-    setInputChannels((prev) => {
-      const customChannels = prev.filter((c) => c.source === "custom");
-      const existingRequestChannels = prev.filter((c) => c.source === "request");
-
-      // Check if there are stale request channels that are not in suggestedParams
-      const hasStale = existingRequestChannels.some((c) => !mappedKeySet.has(c.key));
-      const hasMissing = suggestedParams.some(
-        (p) => !existingRequestChannels.some((c) => c.key === p.key),
-      );
-
-      const validStateKeys = new Set(
-        stateChannels.map((sc) => sc.key?.trim()).filter(Boolean),
-      );
-
-      let mappingChanged = false;
-      const nextRequestChannels: LangGraphInputChannel[] = suggestedParams.map((p) => {
-        let targetState = p.targetStateChannel;
-        if (!targetState) {
-          if (validStateKeys.has(p.key)) {
-            targetState = p.key;
-          } else if (p.type === "messages" && validStateKeys.has("messages")) {
-            targetState = "messages";
-          }
-        }
-
-        const existing = existingRequestChannels.find((c) => c.key === p.key);
-        if (existing) {
-          if (targetState && existing.stateChannelKey !== targetState) {
-            mappingChanged = true;
-          }
-          return {
-            ...existing,
-            key: existing.key,
-            type: p.type || existing.type,
-            required: p.required ?? existing.required,
-            description: existing.description || p.description || "",
-            source: "request",
-            ...(targetState || existing.stateChannelKey
-              ? { stateChannelKey: targetState || existing.stateChannelKey }
-              : {}),
-          };
-        }
-
-        return {
-          id: `input_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          key: p.key,
-          type: p.type,
-          required: p.required ?? true,
-          description: p.description || "",
-          source: "request",
-          ...(targetState ? { stateChannelKey: targetState } : {}),
-        };
-      });
-
-      if (
-        !hasStale &&
-        !hasMissing &&
-        !mappingChanged &&
-        prev.length === nextRequestChannels.length + customChannels.length
-      ) {
-        return prev;
-      }
-
-      const updated = [...nextRequestChannels, ...customChannels];
-      return updated;
-    });
-  }, [suggestedParams, stateChannels]);
+    setInputChannels((prev) =>
+      mergeStepParamsIntoInputChannels(prev, suggestedParams, stateChannels),
+    );
+  }, [suggestedParams, connectedCallers.length, stateChannels]);
 
   // ── Sync node callbacks and internal attributes ──
   useCanvasNodeSync({
@@ -639,6 +500,7 @@ export function useLangGraphCanvasState({
     handleAutoMapStateChannels,
     handleMapStateToInput,
     suggestedParams,
+    connectedCallers,
   });
 
   // ── Connection handling hook ──
@@ -969,6 +831,7 @@ export function useLangGraphCanvasState({
     showCompileModal,
     setShowCompileModal,
     suggestedParams,
+    connectedCallers,
     handleRefreshInputs,
   };
 }

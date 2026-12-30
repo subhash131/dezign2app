@@ -14,6 +14,7 @@ import type {
   LangGraphNodePipelineStep,
   LangGraphNodeStepType,
   LangGraphStateChannel,
+  LangGraphCanvasNode,
 } from "@workspace/canvas";
 import {
   TOOL_SOURCE_API_ENDPOINT,
@@ -30,12 +31,14 @@ interface ToolPipelineSectionProps {
   selectedToolData: ToolNodeData;
   onUpdateTool: (changes: Partial<ToolNodeData>) => void;
   stateChannels: LangGraphStateChannel[];
+  nodes?: LangGraphCanvasNode[];
 }
 
 export function ToolPipelineSection({
   selectedToolData,
   onUpdateTool,
   stateChannels,
+  nodes = [],
 }: ToolPipelineSectionProps) {
   const [pipelineExpanded, setPipelineExpanded] = useState(true);
   const steps = useMemo<LangGraphNodePipelineStep[]>(
@@ -234,6 +237,7 @@ export function ToolPipelineSection({
                           allSteps={steps}
                           stateChannels={stateChannels}
                           extraSources={extraSources}
+                          nodes={nodes}
                           onToggle={() => toggleStep(step.id)}
                           onMoveUp={() => handleMoveStep(idx, idx - 1)}
                           onMoveDown={() => handleMoveStep(idx, idx + 1)}

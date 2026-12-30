@@ -1,23 +1,40 @@
-import { AIMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  BaseMessage,
+  HumanMessage,
+  SystemMessage,
+} from "@langchain/core/messages";
 import type {
   LangGraphCanvasNode,
   LangGraphCanvasEdge,
   LangGraphStateChannel,
   AgentNodeData,
-  LangGraphLLMNodeData,
   MiddlewareNodeData,
 } from "@workspace/canvas";
 import {
   extractJsonFromText,
+  resolveConnectedLLMForNode,
   resolveConnectedToolsForNode,
+  resolveEffectiveLLMConfig,
   resolveStructuredFieldValue,
 } from "../langgraph";
-import { formatStreamingBatch, type StreamBatchItem } from "../streamFormatter";
+import {
+  formatStreamingBatch,
+  type StreamBatchItem,
+} from "../streamFormatter";
+import {
+  annotateToolsUsage,
+  buildLLMToolDefinitions,
+  executeConnectedToolCall,
+  type ExecutedToolCallRecord,
+  type ToolChatMessage,
+} from "../toolCalling";
 import type {
   SimulationStepLogEntry,
   SimulationStepLogLevel,
 } from "../types";
 import { callServerLLM } from "./llm";
+import type { ServerLLMStreamBatch } from "./types";
 import { clone, serializeMessages } from "./messages";
 import type {
   ConnectedToolInfo,
@@ -25,6 +42,7 @@ import type {
   AppliedStateUpdate,
   StepStateRecord,
   StepStateValue,
+  ServerExecutionStreamEvent,
 } from "./types";
 import {
   findTransformerNode,
@@ -47,6 +65,9 @@ export interface ExecuteAgentNodeParams {
   modelName?: string;
   nodeStreamBatchesMap: Map<string, StreamBatchItem[]>;
   nodeLlmRequestMap: Map<string, unknown>;
+  nodeToolCallsMap?: Map<string, ExecutedToolCallRecord[]>;
+  stream?: boolean;
+  onStreamEvent?: (event: ServerExecutionStreamEvent) => void;
 }
 
 export interface ExecuteAgentNodeResult {
@@ -71,6 +92,9 @@ export async function executeAgentNode(
     modelName,
     nodeStreamBatchesMap,
     nodeLlmRequestMap,
+    nodeToolCallsMap,
+    stream,
+    onStreamEvent,
   } = params;
 
   const outputDelta: Record<string, unknown> = {};
@@ -83,26 +107,28 @@ export async function executeAgentNode(
     message: string,
     details?: unknown,
   ) => {
-    stepLogs.push({
+    const entry: SimulationStepLogEntry = {
       timestamp: Date.now(),
       level,
       message,
       nodeId: node.id,
       nodeLabel: nodeName,
       ...(details !== undefined ? { details } : {}),
-    });
+    };
+    stepLogs.push(entry);
+    onStreamEvent?.({ type: "log", entry });
   };
 
   const agentData = node.data as AgentNodeData;
   const pipelineSteps = agentData.pipelineSteps;
   const hasPipelineSteps = Array.isArray(pipelineSteps) && pipelineSteps.length > 0;
 
-  // Detect LLM node connected to this agent
-  const llmEdge = edges.find(
-    (e) => e.target === node.id && e.targetHandle === "llm_in",
+  // Detect LLM node connected to this agent (dereferencing langgraph_llm_ref if needed)
+  const { node: llmNode, data: llmData } = resolveConnectedLLMForNode(
+    node.id,
+    nodes,
+    edges,
   );
-  const llmNode = llmEdge ? nodes.find((n) => n.id === llmEdge.source) : null;
-  const llmData = llmNode?.data as LangGraphLLMNodeData | undefined;
 
   // Is LLM actually enabled/configured for this node?
   const isExplicitlyDisabled = agentData.llmConfig?.enabled === false;
@@ -134,22 +160,31 @@ export async function executeAgentNode(
     );
   }
 
-  const effectiveProvider =
-    (llmData?.provider as typeof provider) || provider || "groq";
-  const effectiveModel =
-    llmData?.model ||
-    modelName ||
-    (effectiveProvider === "groq"
-      ? "openai/gpt-oss-120b"
-      : effectiveProvider === "openai"
-        ? "gpt-4o-mini"
-        : "claude-3-5-sonnet-20241022");
+  const resolvedLlm = resolveEffectiveLLMConfig({
+    llmData,
+    nodeModelConfig: {
+      provider: agentData.llmConfig?.provider || agentData.modelConfig?.provider,
+      model: agentData.llmConfig?.model || agentData.modelConfig?.model,
+      temperature:
+        agentData.llmConfig?.temperature ?? agentData.modelConfig?.temperature,
+      apiKeyHeader: agentData.modelConfig?.apiKeyHeader,
+    },
+    fallbackProvider: provider,
+    fallbackModelName: modelName,
+    fallbackApiKey: apiKey,
+  });
 
-  const rawApiKey = llmData?.apiKeyHeader
-    ? String(llmData.apiKeyHeader).replace(/^Bearer\s+/i, "").trim()
-    : "";
-  const effectiveApiKey = rawApiKey ||
-    apiKey ||
+  const effectiveProvider: typeof provider =
+    resolvedLlm.provider === "openai" ||
+    resolvedLlm.provider === "groq" ||
+    resolvedLlm.provider === "anthropic" ||
+    resolvedLlm.provider === "custom"
+      ? resolvedLlm.provider
+      : "custom";
+  const effectiveModel = resolvedLlm.model;
+
+  const effectiveApiKey =
+    resolvedLlm.explicitApiKey ||
     (effectiveProvider === "groq"
       ? process.env.GROQ_API_KEY
       : effectiveProvider === "openai"
@@ -159,16 +194,20 @@ export async function executeAgentNode(
           : undefined);
 
   // Extract connected tools (expanding ToolRef lists via edges and agent data)
-  const connectedTools: ConnectedToolInfo[] = resolveConnectedToolsForNode(
+  const resolvedToolsRaw = resolveConnectedToolsForNode(
     node.id,
     nodes,
     edges,
     Array.isArray(agentData.tools) ? agentData.tools : undefined,
-  ).map(({ id, name, source }) => ({
-    id,
-    name,
-    ...(source !== undefined ? { source } : {}),
-  }));
+  );
+  const toolDefs = buildLLMToolDefinitions(resolvedToolsRaw);
+  const connectedTools: ConnectedToolInfo[] = resolvedToolsRaw.map(
+    ({ id, name, source }) => ({
+      id,
+      name,
+      ...(source !== undefined ? { source } : {}),
+    }),
+  );
 
   // Extract connected middleware
   const connectedMiddleware: ConnectedMiddlewareInfo[] = [];
@@ -211,7 +250,7 @@ export async function executeAgentNode(
   }
 
   if (connectedTools.length > 0) {
-    outputDelta.tools = connectedTools;
+    outputDelta.tools = annotateToolsUsage(connectedTools, []).tools;
   }
   if (connectedMiddleware.length > 0) {
     outputDelta.middleware = connectedMiddleware;
@@ -333,7 +372,10 @@ export async function executeAgentNode(
     if (!isLlmActive) return;
     const streamConfig = agentData.streamConfig;
     const isStreamActive = streamConfig?.enabled !== false;
-    const streamEnabled = isStreamActive;
+    const streamEnabled = stream === false ? false : isStreamActive;
+    const liveRunId = `run_${threadId.slice(0, 8)}_${Math.random().toString(36).slice(2, 6)}`;
+    let liveBatchIndex = 0;
+    const stripEmptyLive = streamConfig?.envelope?.stripEmptyDeltas !== false;
     const responseFormat = agentData.responseFormat;
     const isStructured = Boolean(responseFormat?.enabled);
     const schemaJsonStr = responseFormat?.schemaJson?.trim() || "";
@@ -363,16 +405,129 @@ export async function executeAgentNode(
     }
     const effectivePrompt = interpolatePromptTemplate(systemPrompt);
     addLog("llm", `Calling LLM: ${effectiveProvider.toUpperCase()} / ${effectiveModel} (${messages.length} message(s))`);
-    const { text: responseText, streamBatches } = await callServerLLM({
-      provider: effectiveProvider,
-      apiKey: effectiveApiKey,
-      modelName: effectiveModel,
-      systemPrompt: effectivePrompt,
-      messages,
-      customUrl: llmData?.url || llmData?.baseUrl,
-      responseFormat,
-      streamEnabled,
-    });
+
+    const MAX_TOOL_ITERATIONS = 8;
+    const conversationMessages: ToolChatMessage[] = [...messages];
+    const executedToolCalls: ExecutedToolCallRecord[] = [];
+    const collectedBatches: ServerLLMStreamBatch[] = [];
+    let responseText = "";
+
+    for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
+      const llmResult = await callServerLLM({
+        provider: effectiveProvider,
+        apiKey: effectiveApiKey,
+        modelName: effectiveModel,
+        systemPrompt: effectivePrompt,
+        messages: conversationMessages,
+        customUrl: resolvedLlm.customUrl,
+        method: resolvedLlm.method,
+        headersJson: resolvedLlm.headersJson,
+        temperature: resolvedLlm.temperature,
+        maxTokens: resolvedLlm.maxTokens,
+        responseFormat,
+        streamEnabled,
+        tools: toolDefs.length > 0 ? toolDefs : undefined,
+        onStreamBatch:
+          streamEnabled && onStreamEvent
+            ? (batch) => {
+                if (stripEmptyLive && !batch.delta) return;
+                const formattedBatch: StreamBatchItem = {
+                  ...batch,
+                  index: liveBatchIndex++,
+                  formatted: formatStreamingBatch({
+                    batch,
+                    nodeName,
+                    runId: liveRunId,
+                    streamConfig,
+                  }),
+                };
+                onStreamEvent({
+                  type: "llm_delta",
+                  nodeId: node.id,
+                  nodeLabel: nodeName,
+                  delta: batch.delta,
+                  content: batch.content,
+                  batch: formattedBatch,
+                  iteration: iter,
+                  timestamp: Date.now(),
+                });
+              }
+            : undefined,
+      });
+
+      if (llmResult.streamBatches.length > 0) {
+        collectedBatches.push(...llmResult.streamBatches);
+      }
+
+      if (llmResult.toolCalls && llmResult.toolCalls.length > 0) {
+        conversationMessages.push({
+          role: "assistant",
+          content: llmResult.text || "",
+          tool_calls: llmResult.toolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function",
+            function: {
+              name: tc.name,
+              arguments: tc.arguments,
+            },
+          })),
+        });
+
+        for (const tc of llmResult.toolCalls) {
+          const record = await executeConnectedToolCall({
+            toolCall: tc,
+            toolDefs,
+            state,
+            cloneFn: clone,
+            nodes,
+            edges,
+          });
+          executedToolCalls.push(record);
+          const resultStr =
+            record.status === "error"
+              ? JSON.stringify({ error: record.error })
+              : typeof record.result === "string"
+                ? record.result
+                : JSON.stringify(record.result ?? null);
+          const preview =
+            resultStr.length > 120 ? `${resultStr.slice(0, 120)}...` : resultStr;
+          addLog(
+            "tool",
+            `Tool "${record.name}"(${JSON.stringify(record.args)}) → ${
+              record.status === "error" ? `ERROR: ${record.error}` : preview
+            }`,
+            record,
+          );
+          conversationMessages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            name: record.name,
+            content: resultStr,
+          });
+        }
+        continue;
+      }
+
+      responseText = llmResult.text;
+      break;
+    }
+
+    const streamBatches = collectedBatches;
+    if (connectedTools.length > 0) {
+      const usageSummary = annotateToolsUsage(connectedTools, executedToolCalls);
+      outputDelta.tools = usageSummary.tools;
+      outputDelta.toolCalls = executedToolCalls;
+      nodeToolCallsMap?.set(node.id, executedToolCalls);
+      addLog(
+        "config",
+        `Tool usage: ${usageSummary.usedTools.length} used (${
+          usageSummary.usedTools.map((t) => `${t.name}×${t.callCount}`).join(", ") || "none"
+        }) | ${usageSummary.unusedTools.length} unused (${
+          usageSummary.unusedTools.map((t) => t.name).join(", ") || "none"
+        })`,
+        usageSummary,
+      );
+    }
 
     latestAssistantResponse = responseText;
     addLog("llm", `Received LLM response (${responseText.length} chars, ${streamBatches.length} streaming batch(es))`);
@@ -853,6 +1008,10 @@ export async function executeAgentNode(
             "prev",
             "next",
             "state",
+            "HumanMessage",
+            "SystemMessage",
+            "AIMessage",
+            "BaseMessage",
             `"use strict";
             const customFn = (${targetChannel.customReducerCode});
             if (typeof customFn === "function") {
@@ -860,7 +1019,15 @@ export async function executeAgentNode(
             }
             return customFn;`,
           );
-          state[update.channelKey] = fn(prevVal, actionPayload, state);
+          state[update.channelKey] = fn(
+            prevVal,
+            actionPayload,
+            state,
+            HumanMessage,
+            SystemMessage,
+            AIMessage,
+            BaseMessage,
+          );
         } catch {
           state[update.channelKey] = executeBuiltInAction(
             update.action,

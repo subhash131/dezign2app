@@ -301,6 +301,7 @@ import {
   upsertLangGraphAgentTool,
   upsertLangGraphInvokeStepTool,
   upsertLangGraphStudioGraphTool,
+  upsertLangGraphToolPipelineStepsTool,
   upsertPaymentsNodeTool,
   upsertServiceEndpointTool,
   upsertServiceTool,
@@ -3740,6 +3741,194 @@ describe("system-design-engine modern canvas AI tools", () => {
       "return_response",
     ]);
     expect(savedEp.pipelineSteps?.[1]?.variableOperation).toBe("assign");
+  });
+
+  it("normalizes, enriches, and merges LangGraphCanvasToolNode pipelineSteps via upsert_langgraph_studio_graph and upsert_langgraph_tool_pipeline_steps without wiping sibling tools", async () => {
+    const dbRes = parseToolResult(
+      await upsertDatabaseAndEntityTool.invoke(
+        {
+          databaseLabel: "AppDB",
+          dbEngine: "postgres",
+          entities: [
+            {
+              label: "tickets",
+              tableName: "tickets",
+              columns: [
+                { name: "id", type: "uuid", isPrimaryKey: true },
+                { name: "subject", type: "string", isNotNull: true },
+              ],
+            },
+          ],
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(dbRes.ok).toBe(true);
+    const ticketEntityId = String((dbRes.entities as Array<{ id: string }>)[0]!.id);
+
+    const lgRes = parseToolResult(
+      await upsertLangGraphAgentTool.invoke(
+        upsertLangGraphAgentTool.schema.parse({
+          label: "Support Copilot",
+          checkpointer: "memory",
+          toolDefinitions: [
+            { id: "tool_ticket", name: "lookup_ticket", description: "Fetch ticket" },
+            { id: "tool_ping", name: "ping_health", description: "Ping health" },
+          ],
+          graphSteps: [
+            { id: "step_llm", name: "Agent", type: "llm_call", tools: ["tool_ticket", "tool_ping"] },
+          ],
+        }),
+        RUN_CONFIG,
+      ),
+    );
+    expect(lgRes.ok).toBe(true);
+    const lgId = String(lgRes.nodeId);
+
+    // 1. Update one tool via upsert_langgraph_studio_graph without step IDs, inputField IDs, or req_body kind
+    const studioRes = parseToolResult(
+      await upsertLangGraphStudioGraphTool.invoke(
+        upsertLangGraphStudioGraphTool.schema.parse({
+          nodeId: lgId,
+          toolDefinitions: [
+            {
+              id: "tool_ticket",
+              name: "lookup_ticket",
+              description: "Fetch ticket",
+              inputFields: [{ name: "ticketId", type: "string" }],
+              pipelineSteps: [
+                {
+                  name: "fetchTicket",
+                  type: "db",
+                  tableNodeId: ticketEntityId,
+                  operationId: "findTicketById",
+                  outputVariable: "ticketRow",
+                  inputBindings: [
+                    { argName: "id", source: { kind: "input", field: "ticketId" } },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        RUN_CONFIG,
+      ),
+    );
+    expect(studioRes.ok).toBe(true);
+    expect(studioRes.toolDefinitionCount).toBe(2);
+
+    // 2. Append a transform + returnBinding via dedicated upsert_langgraph_tool_pipeline_steps
+    const appendRes = parseToolResult(
+      await upsertLangGraphToolPipelineStepsTool.invoke(
+        upsertLangGraphToolPipelineStepsTool.schema.parse({
+          nodeId: lgId,
+          toolName: "lookup_ticket",
+          mode: "append",
+          pipelineSteps: [
+            {
+              name: "formatTicket",
+              type: "transformer",
+              outputVariable: "formattedTicket",
+              inputBindings: [
+                { argName: "ticket", source: { kind: "step_output", stepId: "ticketRow" } },
+              ],
+            },
+          ],
+          returnType: "object",
+          returnBinding: {
+            argName: "returnValue",
+            source: { kind: "step_output", stepId: "formattedTicket" },
+          },
+        }),
+        RUN_CONFIG,
+      ),
+    );
+    expect(appendRes.ok).toBe(true);
+    expect(appendRes.pipelineStepsCount).toBe(2);
+
+    const bundle = mockStore.langgraphBundles.get(lgId)!;
+    expect(bundle.tools.map((t) => t.name)).toEqual(["lookup_ticket", "ping_health"]);
+    const ticketTool = bundle.tools.find((t) => t.name === "lookup_ticket")!;
+    expect(ticketTool.implementationMode).toBe("pipeline");
+    expect(ticketTool.inputFields?.[0]).toMatchObject({ name: "ticketId", required: true });
+    expect(ticketTool.pipelineSteps).toHaveLength(2);
+    const dbStep = ticketTool.pipelineSteps![0]!;
+    expect(dbStep.type).toBe("db_operation");
+    expect(dbStep.tableNodeId).toBe(ticketEntityId);
+    expect(dbStep.functionRef?.name).toBe("findTicketById");
+    expect(dbStep.inputBindings?.[0]).toEqual({
+      argName: "id",
+      source: { kind: "req_body", field: "ticketId" },
+    });
+    const trStep = ticketTool.pipelineSteps![1]!;
+    expect(trStep.type).toBe("transformer");
+    expect(trStep.inputBindings?.[0]?.source).toMatchObject({
+      kind: "step_output",
+      stepId: dbStep.id,
+    });
+    expect(ticketTool.returnBinding?.source).toMatchObject({
+      kind: "step_output",
+      stepId: trStep.id,
+    });
+
+    // 3. Create a TransformerNode via upsert_transformer and bind it to ping_health via type:"transformer" without customCode
+    const trNodeRes = parseToolResult(
+      await upsertTransformerTool.invoke(
+        {
+          functionName: "pingPayload",
+          scope: "global",
+          inputSchema: [{ name: "target", type: "string", required: true }],
+          returnSchema: [{ name: "ok", type: "boolean", required: true }],
+          logicMode: "code",
+          code: "return { ok: Boolean(target) };",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(trNodeRes.ok).toBe(true);
+    const trNodeId = String(trNodeRes.nodeId);
+
+    const bindRes = parseToolResult(
+      await upsertLangGraphToolPipelineStepsTool.invoke(
+        upsertLangGraphToolPipelineStepsTool.schema.parse({
+          nodeId: lgId,
+          toolName: "ping_health",
+          mode: "replace",
+          inputFields: [{ name: "target", type: "string", required: true }],
+          pipelineSteps: [
+            {
+              name: "pingPayload",
+              type: "transformer",
+              outputVariable: "pingResult",
+            },
+          ],
+          returnType: "object",
+          returnBinding: {
+            argName: "returnValue",
+            source: { kind: "step_output", stepId: "pingResult" },
+          },
+        }),
+        RUN_CONFIG,
+      ),
+    );
+    expect(bindRes.ok).toBe(true);
+
+    const updatedBundle = mockStore.langgraphBundles.get(lgId)!;
+    const pingTool = updatedBundle.tools.find((t) => t.name === "ping_health")!;
+    expect(pingTool.pipelineSteps).toHaveLength(1);
+    expect(pingTool.pipelineSteps![0]).toMatchObject({
+      type: "transform",
+      transformerNodeId: trNodeId,
+      functionRef: {
+        name: "pingPayload",
+        importPath: "@workspace/transformers",
+        isGlobal: true,
+      },
+      inputBindings: [
+        { argName: "target", source: { kind: "req_body", field: "target" } },
+      ],
+    });
+    expect(pingTool.pipelineSteps![0]?.customCode).toBeUndefined();
   });
 
   it("configures langgraph_invoke streaming, PageRef + WebPage realtimeConnections, contract auto-sync, and history pagination via upsert_langgraph_invoke_step", async () => {

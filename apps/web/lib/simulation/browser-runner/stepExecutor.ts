@@ -3,7 +3,9 @@ import type {
 } from "@workspace/canvas";
 import {
   evaluateRouterBranch,
+  resolveConnectedLLMForNode,
   resolveConnectedToolsForNode,
+  resolveEffectiveLLMConfig,
   resolveRouterFieldValue,
 } from "../langgraph";
 import { formatStreamingBatch, type StreamBatchItem } from "../streamFormatter";
@@ -11,7 +13,6 @@ import { callBrowserLLM } from "./llm";
 import {
   clone,
   extractMessages,
-  isLangGraphLLMNode,
   getEnvKeyForProvider,
   applyStepStateUpdates,
 } from "./state";
@@ -54,33 +55,23 @@ export async function executeBrowserStepNode(
     stepData.stepType === "summarizer" ||
     stepData.stepType === "evaluator"
   ) {
-    const llmEdge = edges.find(
-      (e) => e.target === node.id && e.targetHandle === "llm_in",
+    const { data: llmData } = resolveConnectedLLMForNode(
+      node.id,
+      nodes,
+      edges,
     );
-    const llmNode = llmEdge ? nodes.find((n) => n.id === llmEdge.source) : null;
-    const llmData = isLangGraphLLMNode(llmNode) ? llmNode.data : undefined;
 
-    const effectiveProvider: LangGraphSimulationProvider =
-      llmData?.provider || provider || "groq";
-    const effectiveModel =
-      llmData?.model ||
-      stepData.modelConfig?.model ||
-      modelName ||
-      (effectiveProvider === "groq"
-        ? "openai/gpt-oss-120b"
-        : effectiveProvider === "openai"
-        ? "gpt-4o-mini"
-        : "claude-3-5-sonnet-20241022");
+    const resolvedLlm = resolveEffectiveLLMConfig({
+      llmData,
+      nodeModelConfig: stepData.modelConfig,
+      fallbackProvider: provider,
+      fallbackModelName: modelName,
+      fallbackApiKey: apiKey,
+    });
 
-    const rawStepApiKey =
-      typeof stepData.modelConfig?.apiKeyHeader === "string"
-        ? stepData.modelConfig.apiKeyHeader.replace(/^Bearer\s+/i, "").trim()
-        : "";
-    const rawNodeApiKey =
-      typeof llmData?.apiKeyHeader === "string"
-        ? llmData.apiKeyHeader.replace(/^Bearer\s+/i, "").trim()
-        : "";
-    let effectiveApiKey = apiKey || rawStepApiKey || rawNodeApiKey || undefined;
+    const effectiveProvider: LangGraphSimulationProvider = resolvedLlm.provider;
+    const effectiveModel = resolvedLlm.model;
+    let effectiveApiKey = resolvedLlm.explicitApiKey;
 
     if (!effectiveApiKey && typeof window !== "undefined") {
       const envKey = getEnvKeyForProvider(effectiveProvider);
@@ -93,7 +84,7 @@ export async function executeBrowserStepNode(
       effectiveApiKey = process.env.NEXT_PUBLIC_GROQ_API_KEY;
     }
 
-    if (!effectiveApiKey && effectiveProvider !== "custom") {
+    if (!effectiveApiKey && effectiveProvider !== "custom" && effectiveProvider !== "ollama") {
       throw new Error(
         `Missing API Key: Step "${nodeName}" requires a valid ${effectiveProvider.toUpperCase()} API key.`,
       );
@@ -128,7 +119,11 @@ export async function executeBrowserStepNode(
       modelName: effectiveModel,
       systemPrompt,
       messages: msgs,
-      customUrl: llmData?.url || llmData?.baseUrl,
+      customUrl: resolvedLlm.customUrl,
+      method: resolvedLlm.method,
+      headersJson: resolvedLlm.headersJson,
+      temperature: resolvedLlm.temperature,
+      maxTokens: resolvedLlm.maxTokens,
     });
 
     latestAssistantResponse = responseText;

@@ -831,4 +831,65 @@ describe("LangGraphInvokeStepSection Payload Mapping", () => {
     expect(screen.getByText("Endpoint contract does not define a thread ID field")).toBeInTheDocument();
     expect(screen.getByText('Field "message" is not declared in Request Body.')).toBeInTheDocument();
   });
+
+  it("syncs langGraphMessagesConfig sources (userMessage + systemMessage) into target agent inputChannels", () => {
+    const store = useBackendCanvasStore.getState();
+    store.addNode({
+      ...mockAgentNode,
+      id: "agent-msg-sync",
+      data: {
+        ...mockAgentNode.data,
+        inputChannels: [],
+      },
+    });
+
+    const step: PipelineStepDraft = {
+      id: "step-msg-sync",
+      name: "Invoke Support Agent",
+      type: "langgraph_invoke",
+      langGraphTargetNodeId: "agent-msg-sync",
+      langGraphMessagesConfig: {
+        mode: "single",
+        userMessageSource: "body.prompt",
+        systemMessageSource: "body.systemPrompt",
+      },
+    };
+
+    const handleChange = vi.fn();
+
+    render(
+      <LangGraphInvokeStepSection
+        step={step}
+        allNodes={[
+          {
+            ...mockAgentNode,
+            id: "agent-msg-sync",
+            data: { ...mockAgentNode.data, inputChannels: [] },
+          },
+        ]}
+        availableSources={mockAvailableSources}
+        onChange={handleChange}
+      />
+    );
+
+    const agentInStore = useBackendCanvasStore
+      .getState()
+      .nodes.find((n) => n.id === "agent-msg-sync");
+    expect(agentInStore?.data.inputChannels).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: "prompt",
+          source: "request",
+          stateChannelKey: "messages",
+          transition: "as_human_message",
+        }),
+        expect.objectContaining({
+          key: "systemPrompt",
+          source: "request",
+          stateChannelKey: "messages",
+          transition: "direct",
+        }),
+      ]),
+    );
+  });
 });

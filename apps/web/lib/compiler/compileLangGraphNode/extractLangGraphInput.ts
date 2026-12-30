@@ -130,6 +130,7 @@ export function extractLangGraphInput(
       edges: canvasEdges,
       memoryConfig,
       trackTokenUsage,
+      customDependencies: data.customDependencies,
     };
   }
 
@@ -149,5 +150,6 @@ export function extractLangGraphInput(
     edges: reconstructedEdges,
     memoryConfig,
     trackTokenUsage,
+    customDependencies: data.customDependencies,
   };
 }

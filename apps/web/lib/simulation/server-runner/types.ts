@@ -15,6 +15,7 @@ import type {
   SimulationStepLogEntry,
   SimulationStepLogLevel,
 } from "../types";
+import type { StreamBatchItem } from "../streamFormatter";
 
 export type ServerLLMProvider = "groq" | "openai" | "anthropic" | "custom";
 
@@ -80,7 +81,45 @@ export interface ServerExecutionParams {
   provider?: ServerLLMProvider;
   apiKey?: string;
   modelName?: string;
+  stream?: boolean;
+  onStreamEvent?: (event: ServerExecutionStreamEvent) => void;
 }
+
+export type ServerExecutionStreamEvent =
+  | {
+      type: "node_start";
+      nodeId: string;
+      nodeLabel: string;
+      timestamp: number;
+    }
+  | {
+      type: "llm_delta";
+      nodeId: string;
+      nodeLabel: string;
+      delta: string;
+      content: string;
+      batch: StreamBatchItem;
+      iteration?: number;
+      timestamp: number;
+    }
+  | {
+      type: "log";
+      entry: SimulationStepLogEntry;
+    }
+  | {
+      type: "node_complete";
+      traceEntry: SimulationTraceEntry;
+      visitedNodes: string[];
+    }
+  | {
+      type: "result";
+      result: ServerExecutionResult;
+    }
+  | {
+      type: "error";
+      error: string;
+      result?: ServerExecutionResult;
+    };
 
 export interface ServerExecutionCheckpoint {
   id: string;
@@ -98,9 +137,12 @@ export interface ServerLLMStreamBatch {
   raw?: unknown;
 }
 
+import type { LLMToolCall } from "../toolCalling";
+
 export interface ServerLLMResult {
   text: string;
   streamBatches: ServerLLMStreamBatch[];
+  toolCalls?: LLMToolCall[];
 }
 
 export interface ServerExecutionResult {

@@ -420,7 +420,6 @@ export const LangGraphCanvasToolRefNode = ({
             {selectedMasters.map((master) => {
               const toolName =
                 master.data?.name || master.data?.label || master.id;
-              const toolSource = master.data?.source || "inline";
 
               return (
                 <div
@@ -443,9 +442,6 @@ export const LangGraphCanvasToolRefNode = ({
                     inputClassName="[&_input]:placeholder:text-foreground [&_input]:font-semibold"
                   />
                   <div className="flex items-center gap-0.5 shrink-0">
-                    <span className="text-[7.5px] font-mono px-1 py-0.2 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 uppercase shrink-0">
-                      {toolSource}
-                    </span>
                     <button
                       type="button"
                       className="p-1 rounded text-muted-foreground/70 hover:text-foreground hover:bg-background/60 transition-colors cursor-pointer"
