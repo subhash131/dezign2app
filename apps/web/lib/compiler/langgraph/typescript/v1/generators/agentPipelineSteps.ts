@@ -45,6 +45,8 @@ export interface RenderedAgentPipeline {
 export interface ResolveBindingOptions {
   reqBodyRootVar?: string;
   localTransformerImportPrefix?: string;
+  preserveReqBodyFieldNames?: boolean;
+  reqBodyFieldMap?: Map<string, string>;
 }
 
 function addUniqueStepImport(
@@ -83,11 +85,25 @@ export function resolveLangGraphBinding(
     case "req_params":
     case "req_query":
     case "req_headers": {
-      // In LangGraph Agent nodes request fields map to state channels;
-      // inside Tool functions `reqBodyRootVar` maps to `input`.
+      // In LangGraph Agent nodes request fields map to state channels (camelCased);
+      // inside Tool functions `reqBodyRootVar` maps to `input` whose Zod schema keys preserve exact names like `field_1`.
       const rootVar = options?.reqBodyRootVar || "state";
       const field = source.field ? source.field.trim() : "";
-      return field ? `${rootVar}.${toCamelCase(field)}` : rootVar;
+      if (!field) return rootVar;
+
+      if (options?.preserveReqBodyFieldNames || options?.reqBodyFieldMap) {
+        const segments = field.split(".");
+        const firstSeg = segments[0] || field;
+        const resolvedFirst =
+          options.reqBodyFieldMap?.get(firstSeg) ??
+          options.reqBodyFieldMap?.get(toCamelCase(firstSeg)) ??
+          (options.preserveReqBodyFieldNames ? firstSeg : toCamelCase(firstSeg));
+        const rest = segments.slice(1).join(".");
+        const finalPath = rest ? `${resolvedFirst}.${rest}` : resolvedFirst;
+        return `${rootVar}.${finalPath}`;
+      }
+
+      return `${rootVar}.${toCamelCase(field)}`;
     }
 
     case "env": {

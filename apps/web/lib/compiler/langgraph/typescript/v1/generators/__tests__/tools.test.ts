@@ -298,4 +298,53 @@ describe("buildToolsFile", () => {
     expect(code).toContain(`b: input.b,`);
     expect(code).toContain(`return sumResult;`);
   });
+
+  it("preserves underscores in snake_case tool input bindings (e.g. field_1 -> input.field_1)", () => {
+    const toolData: ToolNodeData = {
+      label: "my_tool",
+      toolId: "tool_hock_waj",
+      name: "my_tool",
+      description: "Format tool input",
+      source: "inline",
+      implementationMode: "pipeline",
+      inputFields: [{ id: "f1", name: "field_1", type: "string", required: true }],
+      inputSchema: JSON.stringify({
+        type: "object",
+        properties: { field_1: { type: "string" } },
+        required: ["field_1"],
+      }),
+      pipelineSteps: [
+        {
+          id: "step_tr_tool",
+          type: "transform",
+          label: "formatToolInput",
+          name: "formatToolInput",
+          transformerNodeId: "tr_format",
+          functionRef: {
+            name: "formatToolInput",
+            importPath: "@workspace/transformers",
+            isGlobal: true,
+          },
+          outputVariable: "formattedInput",
+          declarationKind: "const",
+          inputBindings: [
+            { argName: "value", source: { kind: "req_body", field: "field_1" } },
+          ],
+        },
+      ],
+      returnBinding: {
+        argName: "returnValue",
+        source: { kind: "step_output", stepId: "step_tr_tool", field: "" },
+      },
+    };
+
+    const code = buildToolsFile(
+      makeContext([{ id: "tool_hock_waj", data: toolData }]),
+      new Map([["tool_hock_waj", { varName: "myTool" }]]),
+    );
+
+    expect(code).toContain(`field_1: z.string(),`);
+    expect(code).toContain(`value: input.field_1,`);
+    expect(code).not.toContain(`input.field1`);
+  });
 });

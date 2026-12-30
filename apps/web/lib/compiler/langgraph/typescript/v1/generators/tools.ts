@@ -169,6 +169,51 @@ function buildToolInputSchemaCode(d: ToolNodeData, rawBody: string): string {
   return inputSchemaCode;
 }
 
+function buildToolInputFieldMap(d: ToolNodeData): Map<string, string> {
+  const map = new Map<string, string>();
+  const registerKey = (rawKey?: string) => {
+    const key = rawKey?.trim();
+    if (!key) return;
+    if (!map.has(key)) map.set(key, key);
+    const camel = toCamelCase(key);
+    if (camel && !map.has(camel)) map.set(camel, key);
+  };
+
+  if (d.inputSchema) {
+    try {
+      const parsed =
+        typeof d.inputSchema === "string"
+          ? JSON.parse(d.inputSchema)
+          : d.inputSchema;
+      if (Array.isArray(parsed)) {
+        for (const f of parsed as Parameter[]) registerKey(f?.name);
+      } else if (parsed && typeof parsed === "object") {
+        if ("fields" in parsed && Array.isArray(parsed.fields)) {
+          for (const f of parsed.fields as Parameter[]) registerKey(f?.name);
+        } else if (
+          "properties" in parsed &&
+          parsed.properties &&
+          typeof parsed.properties === "object"
+        ) {
+          for (const key of Object.keys(parsed.properties as Record<string, unknown>)) {
+            registerKey(key);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed JSON schema
+    }
+  }
+
+  if (Array.isArray(d.inputFields)) {
+    for (const f of d.inputFields) {
+      registerKey(f?.name);
+    }
+  }
+
+  return map;
+}
+
 export function buildToolsFile(
   ctx: CompileContext,
   toolMetaMap: Map<string, ToolMeta>,
@@ -218,15 +263,19 @@ export function buildToolsFile(
       Array.isArray(d.pipelineSteps) &&
       d.pipelineSteps.length > 0
     ) {
+      const toolBindingOptions = {
+        reqBodyRootVar: "input",
+        preserveReqBodyFieldNames: true,
+        reqBodyFieldMap: buildToolInputFieldMap(d),
+        localTransformerImportPrefix: "./transformers",
+      };
+
       const rendered = renderAgentPipelineSteps(
         d.pipelineSteps,
         undefined,
         ctx,
         null,
-        {
-          reqBodyRootVar: "input",
-          localTransformerImportPrefix: "./transformers",
-        },
+        toolBindingOptions,
       );
 
       for (const imp of rendered.imports) {
@@ -247,9 +296,11 @@ export function buildToolsFile(
         : undefined;
 
       const returnExpr = d.returnBinding
-        ? resolveLangGraphBinding(d.returnBinding, rendered.outputVarMap, {
-            reqBodyRootVar: "input",
-          })
+        ? resolveLangGraphBinding(
+            d.returnBinding,
+            rendered.outputVarMap,
+            toolBindingOptions,
+          )
         : lastOutVar || `{ success: true }`;
 
       if (d.returnType === "command") {

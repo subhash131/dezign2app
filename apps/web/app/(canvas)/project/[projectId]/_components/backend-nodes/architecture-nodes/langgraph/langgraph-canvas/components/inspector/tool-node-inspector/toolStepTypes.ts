@@ -169,7 +169,7 @@ export function buildToolExtraSources(
       paths: fields
         .filter((f) => Boolean(f.name?.trim()))
         .map((f) => ({
-          path: toCamelCase(f.name.trim()) || f.name.trim(),
+          path: f.name.trim(),
           type: f.isArray ? `${f.type}[]` : f.type || "string",
           description: f.description || `Tool argument: ${f.name.trim()}`,
         })),

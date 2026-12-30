@@ -85,7 +85,7 @@ describe("toolStepTypes, ToolPipelineSection, ToolTestCasesSection & ToolNodeIns
       kind: "req_body",
       rootVariableName: "input",
     });
-    expect(sourcesFromFields[0]?.paths[0]?.path).toBe("customerId");
+    expect(sourcesFromFields[0]?.paths[0]?.path).toBe("customer_id");
     expect(sourcesFromFields[1]?.kind).toBe("state");
 
     const sourcesFromJson = buildToolExtraSources(
@@ -96,7 +96,7 @@ describe("toolStepTypes, ToolPipelineSection, ToolTestCasesSection & ToolNodeIns
       }),
       [],
     );
-    expect(sourcesFromJson[0]?.paths[0]?.path).toBe("searchQuery");
+    expect(sourcesFromJson[0]?.paths[0]?.path).toBe("search_query");
   });
 
   it("renders ToolAddStepToolbar with pipeline steps only (no Prompt/Code/Agent-only steps)", () => {
