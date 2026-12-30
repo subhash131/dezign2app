@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Combobox,
   ComboboxInput,
@@ -47,6 +47,38 @@ export interface StepComboboxProps {
   };
 }
 
+function getOptionMatchRank(opt: StepComboboxOption, query: string): number {
+  const q = query.trim().toLowerCase();
+  if (!q) return 0;
+  const labelLower = opt.label.toLowerCase();
+  if (labelLower === q) return 0;
+  if (labelLower.startsWith(q)) return 1;
+  if (labelLower.includes(q)) return 2;
+  if (
+    (opt.description && opt.description.toLowerCase().includes(q)) ||
+    (opt.group && opt.group.toLowerCase().includes(q)) ||
+    (opt.keywords && opt.keywords.toLowerCase().includes(q))
+  ) {
+    return 3;
+  }
+  return 4;
+}
+
+export function sortStepComboboxOptions(
+  options: readonly StepComboboxOption[],
+  query: string,
+  selectedLabel?: string | null,
+): StepComboboxOption[] {
+  const q = query.trim().toLowerCase();
+  if (!q || (selectedLabel && selectedLabel.toLowerCase() === q)) {
+    return [...options];
+  }
+  return [...options]
+    .map((opt, idx) => ({ opt, idx, rank: getOptionMatchRank(opt, q) }))
+    .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+    .map((entry) => entry.opt);
+}
+
 export const StepCombobox: React.FC<StepComboboxProps> = ({
   value,
   onValueChange,
@@ -60,17 +92,27 @@ export const StepCombobox: React.FC<StepComboboxProps> = ({
   emptyText = "No matching options found",
   footerAction,
 }) => {
+  const [searchQuery, setSearchQuery] = useState("");
+
   const selectedOption = useMemo(() => {
     if (!value || value === "__none__") return null;
     return options.find((opt) => opt.value === value) || { value, label: value };
   }, [options, value]);
 
-  const hasGroups = useMemo(() => options.some((opt) => Boolean(opt.group)), [options]);
+  const orderedOptions = useMemo(
+    () => sortStepComboboxOptions(options, searchQuery, selectedOption?.label),
+    [options, searchQuery, selectedOption?.label],
+  );
+
+  const hasGroups = useMemo(
+    () => orderedOptions.some((opt) => Boolean(opt.group)),
+    [orderedOptions],
+  );
 
   const groupedItems = useMemo<StepComboboxGroup[] | null>(() => {
     if (!hasGroups) return null;
     const groupsMap = new Map<string, StepComboboxOption[]>();
-    for (const opt of options) {
+    for (const opt of orderedOptions) {
       const groupKey = opt.group || "";
       const list = groupsMap.get(groupKey);
       if (list) {
@@ -83,7 +125,7 @@ export const StepCombobox: React.FC<StepComboboxProps> = ({
       value: groupValue,
       items,
     }));
-  }, [options, hasGroups]);
+  }, [orderedOptions, hasGroups]);
 
   const renderOptionItem = (opt: StepComboboxOption) => (
     <ComboboxItem
@@ -116,22 +158,29 @@ export const StepCombobox: React.FC<StepComboboxProps> = ({
       onClick={(e) => e.stopPropagation()}
     >
       <Combobox<StepComboboxOption>
-        items={groupedItems ?? options}
+        items={groupedItems ?? orderedOptions}
+        filter={null}
         value={selectedOption}
         onValueChange={(selected: StepComboboxOption | null) => {
           if (selected && typeof selected === "object" && "value" in selected) {
+            setSearchQuery("");
             onValueChange(selected.value);
           }
         }}
-        filter={(opt: StepComboboxOption, query: string) => {
-          const q = query.trim().toLowerCase();
-          if (!q) return true;
-          return (
-            opt.label.toLowerCase().includes(q) ||
-            Boolean(opt.description && opt.description.toLowerCase().includes(q)) ||
-            Boolean(opt.group && opt.group.toLowerCase().includes(q)) ||
-            Boolean(opt.keywords && opt.keywords.toLowerCase().includes(q))
-          );
+        onInputValueChange={(nextInput, eventDetails) => {
+          if (eventDetails.reason === "input-change") {
+            setSearchQuery(nextInput);
+          } else if (
+            eventDetails.reason === "input-clear" ||
+            eventDetails.reason === "item-press"
+          ) {
+            setSearchQuery("");
+          }
+        }}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSearchQuery("");
+          }
         }}
         itemToStringLabel={(opt: StepComboboxOption) => (opt ? opt.label : "")}
         itemToStringValue={(opt: StepComboboxOption) => (opt ? opt.value : "")}

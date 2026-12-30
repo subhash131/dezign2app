@@ -14,6 +14,7 @@ import { Shuffle, Plus, Sparkles, ExternalLink } from "lucide-react";
 import {
   PipelineStepDraft,
   AvailableTransformer,
+  AvailableSource,
   ExpectedArg,
   StepBinding,
 } from "./types";
@@ -30,6 +31,7 @@ export interface TransformerStepSectionProps {
   endpointId?: string;
   consumedEventId?: string;
   expectedArgs?: ExpectedArg[];
+  availableSources?: AvailableSource[];
   onChange: (updated: PipelineStepDraft) => void;
   onAutoMapArguments?: () => void;
   children?: React.ReactNode;
@@ -44,6 +46,7 @@ export const TransformerStepSection = ({
   endpointId,
   consumedEventId,
   expectedArgs,
+  availableSources = [],
   onChange,
   onAutoMapArguments,
   children,
@@ -109,18 +112,72 @@ export const TransformerStepSection = ({
       t.isGlobal === true ||
       Boolean(t.transformerRefNodeId);
     const currentBindings = step.inputBindings || [];
+    const reqBodySource = availableSources.find((s) => s.kind === "req_body");
+    const stateSource = availableSources.find((s) => s.kind === "state");
+    const stepOutputSources = availableSources.filter(
+      (s) => s.kind === "step_output",
+    );
+
+    const resolveDefaultSourceForField = (
+      rawName: string,
+    ): StepBinding["source"] => {
+      const norm = rawName.trim().toLowerCase().replace(/_/g, "");
+
+      for (const s of [...stepOutputSources, ...(reqBodySource ? [reqBodySource] : []), ...(stateSource ? [stateSource] : [])]) {
+        const matchedPath = s.paths.find(
+          (p) => p.path.trim().toLowerCase().replace(/_/g, "") === norm,
+        );
+        if (matchedPath) {
+          if (s.kind === "step_output") {
+            return {
+              kind: "step_output",
+              stepId: s.stepId || s.id.replace(/^step:/, ""),
+              field: matchedPath.path,
+            };
+          }
+          if (
+            s.kind === "req_body" ||
+            s.kind === "req_params" ||
+            s.kind === "req_query" ||
+            s.kind === "req_headers" ||
+            s.kind === "state" ||
+            s.kind === "auth" ||
+            s.kind === "env"
+          ) {
+            return { kind: s.kind, field: matchedPath.path };
+          }
+        }
+      }
+
+      if (reqBodySource) {
+        return { kind: "req_body", field: "" };
+      }
+      if (stateSource) {
+        return { kind: "state", field: "" };
+      }
+      return { kind: "inline", value: "" };
+    };
+
     const nextBindings: StepBinding[] = (t.inputSchema || [])
       .filter((field) => field && field.name && field.name.trim())
       .map((field) => {
         const existing = currentBindings.find(
           (b) => (b.argName || "").trim().toLowerCase() === field.name.trim().toLowerCase(),
         );
-        if (existing) {
+        const existingHasValue = Boolean(
+          existing &&
+            (existing.source.kind === "inline"
+              ? existing.source.value !== undefined && existing.source.value !== ""
+              : existing.source.kind === "step_output"
+                ? Boolean(existing.source.stepId)
+                : Boolean(existing.source.field && existing.source.field.trim() !== "")),
+        );
+        if (existing && existingHasValue) {
           return existing;
         }
         return {
           argName: field.name.trim(),
-          source: { kind: "req_body", field: "" },
+          source: resolveDefaultSourceForField(field.name),
         };
       });
 
@@ -128,6 +185,7 @@ export const TransformerStepSection = ({
       ...step,
       name: defaultOutputVar,
       outputVariable: defaultOutputVar,
+      customCode: undefined,
       transformerNodeId: effectiveTransformerNodeId,
       inputBindings: nextBindings,
       functionRef: {

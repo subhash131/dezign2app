@@ -52,9 +52,22 @@ vi.mock("@workspace/ui/components/combobox", () => ({
 vi.mock(
   "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/StepCombobox",
   () => ({
-    StepCombobox: ({ placeholder }: { placeholder?: string }) => (
-      <div data-testid="step-combobox">{placeholder || "Select"}</div>
-    ),
+    StepCombobox: ({
+      value,
+      options,
+      placeholder,
+    }: {
+      value?: string;
+      options?: Array<{ value: string; label: string }>;
+      placeholder?: string;
+    }) => {
+      const selected = options?.find((opt) => opt.value === value);
+      return (
+        <div data-testid="step-combobox">
+          {selected?.label || value || placeholder || "Select"}
+        </div>
+      );
+    },
   }),
 );
 
@@ -251,5 +264,11 @@ describe("toolStepTypes, ToolPipelineSection, ToolTestCasesSection & ToolNodeIns
 
     expect(screen.getByText("Data Transformer Function")).toBeDefined();
     expect(screen.queryByText("Custom Transform Body")).toBeNull();
+    // Should resolve req_body bindings to Tool Input (input), NOT Request Body (body)
+    expect(
+      screen.queryByText("Input variables for this step are not configured. Map the arguments below."),
+    ).toBeNull();
+    expect(screen.queryByText("Request Body (body)")).toBeNull();
+    expect(screen.getAllByText("Tool Input (input)").length).toBeGreaterThanOrEqual(2);
   });
 });

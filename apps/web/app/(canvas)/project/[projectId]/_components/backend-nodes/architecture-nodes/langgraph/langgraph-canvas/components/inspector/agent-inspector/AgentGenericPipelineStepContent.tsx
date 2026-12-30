@@ -497,6 +497,7 @@ export function AgentGenericPipelineStepContent({
               step={step}
               availableTransformers={mergedAvailableTransformers}
               expectedArgs={expectedArgs}
+              availableSources={availableSources}
               onChange={onUpdateStep}
               onAutoMapArguments={handleAutoMapArguments}
             >
