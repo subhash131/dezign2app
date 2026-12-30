@@ -20,13 +20,11 @@ export function McpConfigCard() {
   const normalizedEngineUrl = normalizeSystemDesignEngineUrl(
     process.env.NEXT_PUBLIC_SYSTEM_DESIGN_ENGINE_URL,
   );
-  const mcpUrl =
-    process.env.NEXT_PUBLIC_MCP_URL ||
-    (normalizedEngineUrl
-      ? `${normalizedEngineUrl}/mcp`
-      : typeof window !== "undefined"
-        ? `${window.location.origin}/mcp`
-        : "/mcp");
+  const mcpUrl = normalizedEngineUrl
+    ? `${normalizedEngineUrl}/mcp`
+    : typeof window !== "undefined"
+      ? `${window.location.origin}/mcp`
+      : "/mcp";
   const authHeaderKey = "Authorization";
   const authHeaderValue = "Bearer <your api key>";
 

@@ -33,7 +33,7 @@ function makeContext(overrides?: Partial<CompileContext>): CompileContext {
 
 describe("buildAgentNodeFile", () => {
   const nodeMetaMap = new Map<string, NodeMeta>([
-    ["agentNode", { exportName: "agentNode", fileName: "agentNode", isAgent: true }],
+    ["agentNode", { exportName: "agentNode", fileName: "agentNode" }],
   ]);
   const llmMetaMap = new Map<string, LLMMeta>([
     ["llm_1", { varName: "freeai", fileName: "freeai" }],
@@ -50,6 +50,7 @@ describe("buildAgentNodeFile", () => {
           agentId: "agentNode",
           name: "agentNode",
           systemPrompt: "Use tools.",
+          label: "test"
         },
       },
       makeContext(),
@@ -75,6 +76,7 @@ describe("buildAgentNodeFile", () => {
           agentId: "agentNode",
           name: "agentNode",
           systemPrompt: "Use tools.",
+          label: "Sub"
         },
       },
       makeContext({
