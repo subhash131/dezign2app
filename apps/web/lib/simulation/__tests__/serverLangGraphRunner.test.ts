@@ -795,5 +795,122 @@ describe("executeServerLangGraph: Official @langchain/langgraph StateGraph Execu
       vi.unstubAllGlobals();
     }
   });
+
+  it("emits real-time node_start, llm_delta, node_complete, and result stream events when stream is enabled, and skips llm_delta when stream is false", async () => {
+    const nodes: LangGraphCanvasNode[] = [
+      { id: "START", type: "start", position: { x: 0, y: 0 }, data: { label: "START" } },
+      {
+        id: "llm_1",
+        type: "langgraph_llm",
+        position: { x: 100, y: 100 },
+        data: {
+          llmId: "llm_1",
+          label: "OpenAI LLM",
+          provider: "openai",
+          model: "gpt-4o-mini",
+          apiKey: "test-key",
+        },
+      },
+      {
+        id: "agentNode",
+        type: "langgraph_node",
+        position: { x: 250, y: 0 },
+        data: {
+          label: "agentNode",
+          name: "agentNode",
+          systemPrompt: "Be concise.",
+          llmConfig: { enabled: true },
+        },
+      },
+      { id: "END", type: "end", position: { x: 500, y: 0 }, data: { label: "END" } },
+    ];
+
+    const edges: LangGraphCanvasEdge[] = [
+      { id: "e_start", source: "START", target: "agentNode" },
+      { id: "e_end", source: "agentNode", target: "END" },
+      { id: "e_llm", source: "llm_1", sourceHandle: "llm_out", target: "agentNode", targetHandle: "llm_in" },
+    ];
+
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const parsedBody = JSON.parse(String(init?.body || "{}")) as { stream?: boolean };
+      if (parsedBody.stream) {
+        const sseStream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            const chunks = ["Hello", " streaming", " world!"];
+            for (const delta of chunks) {
+              const payload = JSON.stringify({
+                choices: [{ delta: { content: delta } }],
+              });
+              controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
+            }
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        });
+        return Promise.resolve(
+          new Response(sseStream, {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "Non-streamed response" } }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      // 1. Streaming enabled
+      const streamedEvents: Array<{ type: string; [key: string]: unknown }> = [];
+      const streamRes = await executeServerLangGraph({
+        nodes,
+        edges,
+        stateChannels: [{ key: "messages", type: "messages", reducer: "add_messages", defaultValue: [] }],
+        inputChannels: [],
+        inputValues: { messages: [{ role: "user", content: "hi" }] },
+        threadId: "test-stream-on",
+        stream: true,
+        onStreamEvent: (ev) => streamedEvents.push(ev),
+      });
+
+      expect(streamRes.error).toBeUndefined();
+      expect(streamRes.latestAssistantResponse).toBe("Hello streaming world!");
+
+      const deltas = streamedEvents
+        .filter((e) => e.type === "llm_delta")
+        .map((e) => e.delta);
+      expect(deltas).toEqual(["Hello", " streaming", " world!"]);
+      expect(streamedEvents.some((e) => e.type === "node_start" && e.nodeId === "agentNode")).toBe(true);
+      expect(streamedEvents.some((e) => e.type === "node_complete")).toBe(true);
+      expect(streamedEvents[streamedEvents.length - 1]?.type).toBe("result");
+
+      // 2. Streaming disabled
+      const nonStreamedEvents: Array<{ type: string; [key: string]: unknown }> = [];
+      const nonStreamRes = await executeServerLangGraph({
+        nodes,
+        edges,
+        stateChannels: [{ key: "messages", type: "messages", reducer: "add_messages", defaultValue: [] }],
+        inputChannels: [],
+        inputValues: { messages: [{ role: "user", content: "hi" }] },
+        threadId: "test-stream-off",
+        stream: false,
+        onStreamEvent: (ev) => nonStreamedEvents.push(ev),
+      });
+
+      expect(nonStreamRes.error).toBeUndefined();
+      expect(nonStreamRes.latestAssistantResponse).toBe("Non-streamed response");
+      expect(nonStreamedEvents.filter((e) => e.type === "llm_delta")).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 

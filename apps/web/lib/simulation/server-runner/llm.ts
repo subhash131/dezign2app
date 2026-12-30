@@ -30,6 +30,7 @@ export interface CallServerLLMParams {
   responseFormat?: LangGraphAgentResponseFormatConfig;
   streamEnabled?: boolean;
   tools?: LLMToolDefinition[];
+  onStreamBatch?: (batch: ServerLLMStreamBatch) => void;
 }
 
 function toOpenAIChatMessages(systemPrompt: string, messages: ToolChatMessage[]) {
@@ -74,6 +75,7 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
     responseFormat,
     streamEnabled = true,
     tools,
+    onStreamBatch,
   } = args;
 
   const isStructured = Boolean(responseFormat?.enabled);
@@ -173,13 +175,15 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
         if (deltaObj && "tool_calls" in deltaObj) {
           accumulateOpenAIToolCalls(toolCallsAcc, deltaObj.tool_calls);
         }
-        streamBatches.push({
+        const batch: ServerLLMStreamBatch = {
           index: idx++,
           delta,
           content: fullText,
           timestamp: new Date().toISOString(),
           raw: chunk.choices[0],
-        });
+        };
+        streamBatches.push(batch);
+        onStreamBatch?.(batch);
       }
 
       if (usingPlatformKey) {
@@ -222,19 +226,23 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
       const choiceMsg = "choices" in completion ? completion.choices[0]?.message : undefined;
       const text = choiceMsg?.content || "";
       const toolCalls = extractOpenAIMessageToolCalls(choiceMsg);
+      const fallbackBatches: ServerLLMStreamBatch[] = text
+        ? [
+            {
+              index: 0,
+              delta: text,
+              content: text,
+              timestamp: new Date().toISOString(),
+              raw: "choices" in completion ? completion.choices[0] : completion,
+            },
+          ]
+        : [];
+      if (fallbackBatches[0]) {
+        onStreamBatch?.(fallbackBatches[0]);
+      }
       return {
         text,
-        streamBatches: text
-          ? [
-              {
-                index: 0,
-                delta: text,
-                content: text,
-                timestamp: new Date().toISOString(),
-                raw: "choices" in completion ? completion.choices[0] : completion,
-              },
-            ]
-          : [],
+        streamBatches: fallbackBatches,
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
       };
     }
@@ -376,13 +384,15 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
         if (delta) {
           fullText += delta;
         }
-        streamBatches.push({
+        const batch: ServerLLMStreamBatch = {
           index: idx++,
           delta,
           content: fullText,
           timestamp: new Date().toISOString(),
           raw: parsed,
-        });
+        };
+        streamBatches.push(batch);
+        onStreamBatch?.(batch);
       } catch {
         // ignore non-json SSE lines
       }
@@ -438,28 +448,7 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
             name: b.name!,
             arguments: JSON.stringify(b.input ?? {}),
           }));
-        return {
-          text: content,
-          streamBatches: content
-            ? [
-                {
-                  index: 0,
-                  delta: content,
-                  content,
-                  timestamp: new Date().toISOString(),
-                  raw: json,
-                },
-              ]
-            : [],
-          ...(toolCalls.length > 0 ? { toolCalls } : {}),
-        };
-      }
-      const msg = json.choices?.[0]?.message;
-      const content = msg?.content || "";
-      const toolCalls = extractOpenAIMessageToolCalls(msg);
-      return {
-        text: content,
-        streamBatches: content
+        const fallbackBatches: ServerLLMStreamBatch[] = content
           ? [
               {
                 index: 0,
@@ -469,7 +458,36 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
                 raw: json,
               },
             ]
-          : [],
+          : [];
+        if (fallbackBatches[0]) {
+          onStreamBatch?.(fallbackBatches[0]);
+        }
+        return {
+          text: content,
+          streamBatches: fallbackBatches,
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        };
+      }
+      const msg = json.choices?.[0]?.message;
+      const content = msg?.content || "";
+      const toolCalls = extractOpenAIMessageToolCalls(msg);
+      const fallbackBatches: ServerLLMStreamBatch[] = content
+        ? [
+            {
+              index: 0,
+              delta: content,
+              content,
+              timestamp: new Date().toISOString(),
+              raw: json,
+            },
+          ]
+        : [];
+      if (fallbackBatches[0]) {
+        onStreamBatch?.(fallbackBatches[0]);
+      }
+      return {
+        text: content,
+        streamBatches: fallbackBatches,
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
       };
     } catch {

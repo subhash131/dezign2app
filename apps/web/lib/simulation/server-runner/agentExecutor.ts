@@ -42,6 +42,7 @@ import type {
   AppliedStateUpdate,
   StepStateRecord,
   StepStateValue,
+  ServerExecutionStreamEvent,
 } from "./types";
 import {
   findTransformerNode,
@@ -65,6 +66,8 @@ export interface ExecuteAgentNodeParams {
   nodeStreamBatchesMap: Map<string, StreamBatchItem[]>;
   nodeLlmRequestMap: Map<string, unknown>;
   nodeToolCallsMap?: Map<string, ExecutedToolCallRecord[]>;
+  stream?: boolean;
+  onStreamEvent?: (event: ServerExecutionStreamEvent) => void;
 }
 
 export interface ExecuteAgentNodeResult {
@@ -90,6 +93,8 @@ export async function executeAgentNode(
     nodeStreamBatchesMap,
     nodeLlmRequestMap,
     nodeToolCallsMap,
+    stream,
+    onStreamEvent,
   } = params;
 
   const outputDelta: Record<string, unknown> = {};
@@ -102,14 +107,16 @@ export async function executeAgentNode(
     message: string,
     details?: unknown,
   ) => {
-    stepLogs.push({
+    const entry: SimulationStepLogEntry = {
       timestamp: Date.now(),
       level,
       message,
       nodeId: node.id,
       nodeLabel: nodeName,
       ...(details !== undefined ? { details } : {}),
-    });
+    };
+    stepLogs.push(entry);
+    onStreamEvent?.({ type: "log", entry });
   };
 
   const agentData = node.data as AgentNodeData;
@@ -365,7 +372,10 @@ export async function executeAgentNode(
     if (!isLlmActive) return;
     const streamConfig = agentData.streamConfig;
     const isStreamActive = streamConfig?.enabled !== false;
-    const streamEnabled = isStreamActive;
+    const streamEnabled = stream === false ? false : isStreamActive;
+    const liveRunId = `run_${threadId.slice(0, 8)}_${Math.random().toString(36).slice(2, 6)}`;
+    let liveBatchIndex = 0;
+    const stripEmptyLive = streamConfig?.envelope?.stripEmptyDeltas !== false;
     const responseFormat = agentData.responseFormat;
     const isStructured = Boolean(responseFormat?.enabled);
     const schemaJsonStr = responseFormat?.schemaJson?.trim() || "";
@@ -417,6 +427,32 @@ export async function executeAgentNode(
         responseFormat,
         streamEnabled,
         tools: toolDefs.length > 0 ? toolDefs : undefined,
+        onStreamBatch:
+          streamEnabled && onStreamEvent
+            ? (batch) => {
+                if (stripEmptyLive && !batch.delta) return;
+                const formattedBatch: StreamBatchItem = {
+                  ...batch,
+                  index: liveBatchIndex++,
+                  formatted: formatStreamingBatch({
+                    batch,
+                    nodeName,
+                    runId: liveRunId,
+                    streamConfig,
+                  }),
+                };
+                onStreamEvent({
+                  type: "llm_delta",
+                  nodeId: node.id,
+                  nodeLabel: nodeName,
+                  delta: batch.delta,
+                  content: batch.content,
+                  batch: formattedBatch,
+                  iteration: iter,
+                  timestamp: Date.now(),
+                });
+              }
+            : undefined,
       });
 
       if (llmResult.streamBatches.length > 0) {

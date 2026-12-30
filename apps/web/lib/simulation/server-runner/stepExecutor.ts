@@ -24,10 +24,21 @@ import type {
   StepStateValue,
   StepStateRecord,
   StepExecutionNode,
-  TransformerCapableNode,
   TransformerExecutionConfig,
-  StepExecutionInputSource,
+  ServerExecutionStreamEvent,
 } from "./types";
+import {
+  getNestedValue,
+  resolveInputValue,
+  findTransformerNode,
+  runTransformer,
+} from "../transformerRuntime";
+export {
+  resolveInputValue,
+  findTransformerNode,
+  runTransformer,
+  type ResolvedTransformerDef,
+} from "../transformerRuntime";
 
 export interface ExecuteStepNodeParams {
   node: LangGraphCanvasNode;
@@ -40,6 +51,8 @@ export interface ExecuteStepNodeParams {
   apiKey?: string;
   modelName?: string;
   nodeStreamBatchesMap: Map<string, StreamBatchItem[]>;
+  stream?: boolean;
+  onStreamEvent?: (event: ServerExecutionStreamEvent) => void;
 }
 
 export interface ExecuteStepNodeResult {
@@ -58,267 +71,6 @@ function isStepExecutionToolNode(node: StepExecutionNode): node is ToolNode {
   return node.type === "langgraph_tool";
 }
 
-function isTransformerCapableNode(node: StepExecutionNode): node is TransformerCapableNode {
-  return node.type === "transformer" || node.type === "transformer_ref";
-}
-
-// ─── Input & Output Resolution Helpers ────────────────────────────────────────
-
-/**
- * Safely traverses nested objects and arrays using dot or bracket notation.
- * e.g. "user.profile.name" or "items[0].id"
- */
-function getNestedValue(target: object | null | undefined, path: string | undefined) {
-  if (!target || !path) return target;
-  const parts = path
-    .replace(/\[(\w+)\]/g, ".$1")
-    .split(".")
-    .filter(Boolean);
-  let current: object | null | undefined = target;
-  for (let i = 0; i < parts.length; i++) {
-    const key = parts[i];
-    if (!key || !current || typeof current !== "object") return undefined;
-    const value: StepStateValue = Reflect.get(current, key);
-    if (i === parts.length - 1) return value;
-    current = typeof value === "object" && value !== null ? value : null;
-  }
-  return current;
-}
-
-interface ResolveInputContext {
-  state: Record<string, unknown>;
-  stepOutputs: Map<string, StepStateValue>;
-}
-
-/**
- * Resolves an individual StepSource / binding into an evaluation value.
- * Supports:
- * - "step_output": output from an above step (by step ID or outputVariable)
- * - "state" / "req_body" / "req_params" / "req_query" / "req_headers": from StateGraph state
- * - "inline": literal constant or template string with ${...} interpolation
- * - "env": process.env value
- */
-export function resolveInputValue(
-  source: StepExecutionInputSource | undefined,
-  ctx: ResolveInputContext,
-): StepStateValue {
-  if (!source) return undefined;
-
-  switch (source.kind) {
-    case "step_output": {
-      const stepSource = "stepId" in source ? source : undefined;
-      if (!stepSource?.stepId) return undefined;
-      const stepVal = ctx.stepOutputs.get(stepSource.stepId);
-      if (stepSource.field && typeof stepVal === "object" && stepVal !== null) {
-        return getNestedValue(stepVal, stepSource.field);
-      }
-      return stepVal;
-    }
-    case "state":
-    case "req_body":
-    case "req_params":
-    case "req_query":
-    case "req_headers": {
-      if (source.field) {
-        return getNestedValue(ctx.state, source.field);
-      }
-      return ctx.state;
-    }
-    case "auth": {
-      const authObj = ctx.state?.auth || ctx.state?.user || {
-        username: "johndoe",
-        id: "usr_mock_123",
-        userId: "usr_mock_123",
-        email: "john@example.com",
-        role: "user",
-        name: "John Doe",
-        sessionToken: "sess_mock_token_abc",
-        expiresAt: Date.now() + 86400000,
-      };
-      if (source.field) {
-        return getNestedValue(authObj, source.field);
-      }
-      return authObj;
-    }
-    case "env": {
-      if (source.field && typeof process !== "undefined" && process.env) {
-        return process.env[source.field];
-      }
-      return undefined;
-    }
-    case "inline": {
-      const v = "value" in source ? source.value : undefined;
-      if (typeof v === "string") {
-        if (/\$\{([^}]+)\}/.test(v)) {
-          return v.replace(/\$\{([^}]+)\}/g, (_, expr: string) => {
-            const trimmed = expr.trim();
-            if (trimmed.startsWith("state.")) {
-              const val = getNestedValue(ctx.state, trimmed.replace(/^state\./, ""));
-              return val !== undefined ? String(val) : "";
-            }
-            if (ctx.stepOutputs.has(trimmed)) {
-              return String(ctx.stepOutputs.get(trimmed) ?? "");
-            }
-            const fromState = getNestedValue(ctx.state, trimmed);
-            if (fromState !== undefined) return String(fromState);
-            return "";
-          });
-        }
-        const trimmed = v.trim();
-        if (
-          (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-          (trimmed.startsWith("[") && trimmed.endsWith("]"))
-        ) {
-          try {
-            return JSON.parse(trimmed);
-          } catch {
-            return v;
-          }
-        }
-      }
-      return v;
-    }
-    default:
-      return undefined;
-  }
-}
-
-export interface ResolvedTransformerDef {
-  id: string;
-  name: string;
-  code: string;
-  isAsync: boolean;
-  inputSchema?: TransformerParameter[];
-  returnSchema?: TransformerParameter[];
-}
-
-/**
- * Discovers and resolves a reusable TransformerNode or TransformerRefNode
- * either connected via canvas edges or referenced by transformer ID / functionName.
- */
-export function findTransformerNode(
-  nodeId: string,
-  stepConfig: TransformerExecutionConfig,
-  nodes: StepExecutionNode[],
-  edges: LangGraphCanvasEdge[],
-): ResolvedTransformerDef | null {
-  // 1. Direct canvas connection: Edge targeting this node from a transformer / transformer_ref node
-  const edge = edges.find((e) => {
-    if (e.target !== nodeId) return false;
-    const srcNode = nodes.find((n) => n.id === e.source);
-    if (!srcNode) return false;
-    return (
-      srcNode.type === "transformer" ||
-      srcNode.type === "transformer_ref" ||
-      e.sourceHandle === "transformer-out" ||
-      e.targetHandle === "transformer_in" ||
-      e.targetHandle === "transformer-in"
-    );
-  });
-
-  let rawNode: TransformerCapableNode | null = null;
-  if (edge) {
-    const candidate = nodes.find((n) => n.id === edge.source);
-    if (candidate && isTransformerCapableNode(candidate)) {
-      rawNode = candidate;
-    }
-  }
-
-  // 2. Reference by transformerNodeId or transformerRef or functionRef
-  const refId =
-    stepConfig.transformerNodeId ||
-    stepConfig.transformerRef ||
-    stepConfig.functionRef?.name;
-
-  if (!rawNode && refId) {
-    const candidate = nodes.find((n) => {
-      if (isTransformerCapableNode(n)) {
-        return (
-          n.id === refId ||
-          n.data?.functionName === refId ||
-          n.data?.label === refId
-        );
-      }
-      return false;
-    });
-    if (candidate && isTransformerCapableNode(candidate)) {
-      rawNode = candidate;
-    }
-  }
-
-  if (!rawNode) return null;
-
-  // 3. If transformer_ref, resolve to master transformer node
-  let masterNode: TransformerCapableNode = rawNode;
-  if (rawNode.type === "transformer_ref") {
-    const masterRef = rawNode.data?.transformerRef || rawNode.id;
-    const foundMaster = nodes.find((n): n is TransformerCapableNode => {
-      if (n.type === "transformer") {
-        return (
-          n.id === masterRef ||
-          n.data?.functionName === masterRef ||
-          n.data?.label === masterRef
-        );
-      }
-      return false;
-    });
-    if (foundMaster) {
-      masterNode = foundMaster;
-    }
-  }
-
-  const data = masterNode.data;
-  const code = typeof data?.code === "string" ? data.code : "";
-  const name =
-    data?.functionName ||
-    data?.label ||
-    masterNode.id;
-
-  return {
-    id: masterNode.id,
-    name,
-    code,
-    isAsync: Boolean(data?.isAsync),
-    inputSchema: data?.inputSchema,
-    returnSchema: data?.returnSchema,
-  };
-}
-
-/**
- * Runs transformer logic in an async sandbox.
- * Destructures mapped inputs into local scope so the code can access
- * arguments directly (e.g. `const { userId, count } = inputs;`), while
- * also exposing `(inputs, state, clone)` and `(state, clone)` for flexibility.
- */
-export async function runTransformer(params: {
-  code: string;
-  name: string;
-  inputs: StepStateRecord;
-  state: Record<string, unknown>;
-  cloneFn: <T>(val: T) => T;
-}) {
-  const { code, name, inputs, state, cloneFn } = params;
-  if (!code.trim()) {
-    throw new Error(`Transformer "${name}" has an empty function body.`);
-  }
-
-  const inputKeys = Object.keys(inputs).filter((k) =>
-    /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k),
-  );
-  const destructureLine =
-    inputKeys.length > 0 ? `const { ${inputKeys.join(", ")} } = inputs;\n` : "";
-
-  const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
-  const runner = new AsyncFn(
-    "inputs",
-    "state",
-    "clone",
-    `${destructureLine}${code}`
-  );
-
-  return await runner(inputs, state, cloneFn);
-}
-
 // ─── Main executeStepNode ─────────────────────────────────────────────────────
 
 export async function executeStepNode(
@@ -335,6 +87,8 @@ export async function executeStepNode(
     apiKey,
     modelName,
     nodeStreamBatchesMap,
+    stream,
+    onStreamEvent,
   } = params;
 
   const outputDelta: Record<string, unknown> = {};
@@ -346,14 +100,16 @@ export async function executeStepNode(
     message: string,
     details?: StepStateValue,
   ) => {
-    stepLogs.push({
+    const entry: SimulationStepLogEntry = {
       timestamp: Date.now(),
       level,
       message,
       nodeId: node.id,
       nodeLabel: nodeName,
       ...(details !== undefined ? { details } : {}),
-    });
+    };
+    stepLogs.push(entry);
+    onStreamEvent?.({ type: "log", entry });
   };
 
   if (!isStepExecutionStepNode(node)) {
@@ -584,6 +340,8 @@ export async function executeStepNode(
                 ? process.env.ANTHROPIC_API_KEY
                 : undefined);
         addLog("llm", `Executing sub-step LLM call: "${subStep.name || `llm_${i}`}"`);
+        const subRunId = `run_${threadId.slice(0, 8)}_${Math.random().toString(36).slice(2, 6)}`;
+        let subBatchIndex = 0;
         const { text: responseText } = await callServerLLM({
           provider: effectiveSubProvider,
           apiKey: effectiveSubApiKey,
@@ -595,6 +353,32 @@ export async function executeStepNode(
           headersJson: resolvedSubLlm.headersJson,
           temperature: resolvedSubLlm.temperature,
           maxTokens: resolvedSubLlm.maxTokens,
+          streamEnabled: stream !== false,
+          onStreamBatch:
+            stream !== false && onStreamEvent
+              ? (batch) => {
+                  if (!batch.delta) return;
+                  const formattedBatch: StreamBatchItem = {
+                    ...batch,
+                    index: subBatchIndex++,
+                    formatted: formatStreamingBatch({
+                      batch,
+                      nodeName,
+                      runId: subRunId,
+                      streamConfig: undefined,
+                    }),
+                  };
+                  onStreamEvent({
+                    type: "llm_delta",
+                    nodeId: node.id,
+                    nodeLabel: nodeName,
+                    delta: batch.delta,
+                    content: batch.content,
+                    batch: formattedBatch,
+                    timestamp: Date.now(),
+                  });
+                }
+              : undefined,
         });
         const outKey = subStep.outputVariable || subStep.id || `llm_step_${i}`;
         stepOutputs.set(outKey, responseText);
@@ -662,6 +446,8 @@ export async function executeStepNode(
         `Calling LLM: ${effectiveProvider.toUpperCase()} / ${effectiveModel} (${msgs.length} message(s))`,
       );
 
+      const stepRunId = `run_${threadId.slice(0, 8)}_${Math.random().toString(36).slice(2, 6)}`;
+      let stepBatchIndex = 0;
       const { text: responseText, streamBatches } = await callServerLLM({
         provider: effectiveProvider,
         apiKey: effectiveApiKey,
@@ -673,6 +459,32 @@ export async function executeStepNode(
         headersJson: resolvedLlm.headersJson,
         temperature: resolvedLlm.temperature,
         maxTokens: resolvedLlm.maxTokens,
+        streamEnabled: stream !== false,
+        onStreamBatch:
+          stream !== false && onStreamEvent
+            ? (batch) => {
+                if (!batch.delta) return;
+                const formattedBatch: StreamBatchItem = {
+                  ...batch,
+                  index: stepBatchIndex++,
+                  formatted: formatStreamingBatch({
+                    batch,
+                    nodeName,
+                    runId: stepRunId,
+                    streamConfig: undefined,
+                  }),
+                };
+                onStreamEvent({
+                  type: "llm_delta",
+                  nodeId: node.id,
+                  nodeLabel: nodeName,
+                  delta: batch.delta,
+                  content: batch.content,
+                  batch: formattedBatch,
+                  timestamp: Date.now(),
+                });
+              }
+            : undefined,
       });
 
       latestAssistantResponse = responseText;

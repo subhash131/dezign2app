@@ -6,6 +6,13 @@ import type {
   ToolNode,
   ToolNodeData,
 } from "@workspace/canvas";
+import {
+  findTransformerNode,
+  resolveInputValue,
+  runTransformer,
+  type StepStateRecord,
+  type StepStateValue,
+} from "./transformerRuntime";
 
 export interface LLMToolDefinition {
   id: string;
@@ -468,15 +475,79 @@ export async function executeConnectedToolCall(params: {
       throw new Error(
         `Tool "${def.name}" is an MCP server tool (${toolData.mcpConnectionId || "remote"}) and requires a backend MCP bridge.`,
       );
-    } else if (toolData?.functionBody?.trim()) {
-      const fn = new AsyncFunction("input", "state", "clone", toolData.functionBody);
-      result = await fn(parsedArgs, state, cloneFn);
-    } else if (Array.isArray(toolData?.pipelineSteps) && toolData.pipelineSteps.length > 0) {
-      const stepOutputs = new Map<string, unknown>();
-      let lastVal: unknown = { success: true };
+    } else if (
+      (toolData?.source || "inline") === "inline" &&
+      !toolData?.headless &&
+      Array.isArray(toolData?.pipelineSteps) &&
+      toolData.pipelineSteps.length > 0 &&
+      (toolData.implementationMode === "pipeline" || !toolData.functionBody?.trim())
+    ) {
+      const stepOutputs = new Map<string, StepStateValue>();
+      const canvasNodes = params.nodes ?? [];
+      const canvasEdges = params.edges ?? [];
+      let lastVal: unknown = undefined;
+      let hasExecutedStep = false;
+
       for (const step of toolData.pipelineSteps) {
         if (step.enabled === false) continue;
-        if (step.type === "custom_code" && step.customCode?.trim()) {
+        hasExecutedStep = true;
+
+        if (step.type === "transform" || step.type === "transformer") {
+          const trDef = findTransformerNode(def.id, step, canvasNodes, canvasEdges);
+          const code =
+            trDef?.code ||
+            (typeof step.customCode === "string" ? step.customCode : "") ||
+            "";
+          const trName =
+            trDef?.name ||
+            step.functionRef?.name ||
+            step.transformerName ||
+            step.label ||
+            step.name ||
+            "Transformer";
+
+          if (!code.trim()) {
+            throw new Error(
+              `Transformer "${trName}" in tool "${def.name}" has an empty function body or could not be found.`,
+            );
+          }
+
+          const inputs: StepStateRecord = {};
+          if (Array.isArray(step.inputBindings) && step.inputBindings.length > 0) {
+            for (const b of step.inputBindings) {
+              if (b && b.argName) {
+                inputs[b.argName] = resolveInputValue(b.source, {
+                  state,
+                  reqBody: parsedArgs,
+                  stepOutputs,
+                });
+              }
+            }
+          } else if (trDef?.inputSchema && trDef.inputSchema.length > 0) {
+            for (const param of trDef.inputSchema) {
+              if (!param?.name) continue;
+              if (stepOutputs.has(param.name)) {
+                inputs[param.name] = stepOutputs.get(param.name);
+              } else if (parsedArgs[param.name] !== undefined) {
+                inputs[param.name] = parsedArgs[param.name] as StepStateValue;
+              } else if (state[param.name] !== undefined) {
+                inputs[param.name] = state[param.name] as StepStateValue;
+              }
+            }
+          } else {
+            for (const [k, v] of Object.entries(parsedArgs)) {
+              inputs[k] = v as StepStateValue;
+            }
+          }
+
+          lastVal = await runTransformer({
+            code,
+            name: trName,
+            inputs,
+            state,
+            cloneFn,
+          });
+        } else if (step.type === "custom_code" && step.customCode?.trim()) {
           const fn = new AsyncFunction("input", "state", "clone", "steps", step.customCode);
           lastVal = await fn(parsedArgs, state, cloneFn, Object.fromEntries(stepOutputs));
         } else if (step.type === "variable") {
@@ -484,17 +555,45 @@ export async function executeConnectedToolCall(params: {
             (b) => b.argName === "value" || b.argName === "val",
           );
           const src = valBinding?.source || step.variableSource;
-          if (src?.kind === "req_body" || src?.kind === "state") {
-            lastVal = src.field ? parsedArgs[src.field] ?? state[src.field] : parsedArgs;
-          } else if (src?.kind === "inline") {
-            lastVal = "value" in src ? src.value : undefined;
-          }
+          lastVal = resolveInputValue(src, {
+            state,
+            reqBody: parsedArgs,
+            stepOutputs,
+          });
+        } else if (step.type === "return_response" || step.type === "early_return") {
+          const bodyBinding = step.inputBindings?.find(
+            (b) => b.argName === "body" || b.argName === "returnValue",
+          );
+          lastVal = bodyBinding
+            ? resolveInputValue(bodyBinding.source, {
+                state,
+                reqBody: parsedArgs,
+                stepOutputs,
+              })
+            : lastVal;
         }
+
         const outKey = step.outputVariable?.trim() || step.id;
-        stepOutputs.set(step.id, lastVal);
-        stepOutputs.set(outKey, lastVal);
+        const stepVal = lastVal as StepStateValue;
+        stepOutputs.set(step.id, stepVal);
+        stepOutputs.set(outKey, stepVal);
+        if (step.label?.trim()) {
+          stepOutputs.set(step.label.trim(), stepVal);
+        }
       }
-      result = lastVal;
+
+      if (toolData.returnBinding?.source) {
+        result = resolveInputValue(toolData.returnBinding.source, {
+          state,
+          reqBody: parsedArgs,
+          stepOutputs,
+        });
+      } else {
+        result = hasExecutedStep ? lastVal : { success: true };
+      }
+    } else if (toolData?.functionBody?.trim()) {
+      const fn = new AsyncFunction("input", "state", "clone", toolData.functionBody);
+      result = await fn(parsedArgs, state, cloneFn);
     } else {
       result = "Tool execution success";
     }

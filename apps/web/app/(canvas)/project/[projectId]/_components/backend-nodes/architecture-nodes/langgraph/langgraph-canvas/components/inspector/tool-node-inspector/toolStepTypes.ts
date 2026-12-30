@@ -23,7 +23,9 @@ import type {
   Parameter,
   AvailableSource,
   PipelineStepDraft,
+  BackendNode,
 } from "@workspace/canvas";
+import { resolveStepOutputPaths } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/source-paths/step-resolvers";
 import {
   parseSchemaJsonToFields,
   schemaFieldsToJsonSchema,
@@ -205,6 +207,7 @@ export function buildToolReturnSources(
   inputFields?: Parameter[],
   inputSchema?: string,
   stateChannels: LangGraphStateChannel[] = [],
+  allNodes: BackendNode[] = [],
 ): AvailableSource[] {
   const sources: AvailableSource[] = [];
 
@@ -212,6 +215,21 @@ export function buildToolReturnSources(
     if (s.enabled === false) continue;
     const outVar = s.outputVariable?.trim() || toCamelCase(s.label || s.id);
     if (!outVar) continue;
+
+    let resolvedPaths =
+      s.type === "transformer" || isGenericToolPipelineStep(s) || s.type === "transform"
+        ? resolveStepOutputPaths(
+            (s.type === "transformer" ? { ...s, type: "transform" } : s) as PipelineStepDraft,
+            allNodes,
+          ).filter((p) => Boolean(p.path))
+        : [];
+
+    if (resolvedPaths.length === 0 && Array.isArray(s.outputSchema) && s.outputSchema.length > 0) {
+      resolvedPaths = s.outputSchema
+        .filter((os) => Boolean(os?.name))
+        .map((os) => ({ path: os.name, type: os.type || "string" }));
+    }
+
     sources.push({
       id: `step:${s.id}`,
       label: `${s.label || s.type} (${outVar})`,
@@ -219,13 +237,7 @@ export function buildToolReturnSources(
       stepId: s.id,
       variableName: outVar,
       rootVariableName: outVar,
-      paths: [
-        {
-          path: "",
-          type: "any",
-          description: `Entire return value of ${outVar}`,
-        },
-      ],
+      paths: resolvedPaths,
     });
   }
 

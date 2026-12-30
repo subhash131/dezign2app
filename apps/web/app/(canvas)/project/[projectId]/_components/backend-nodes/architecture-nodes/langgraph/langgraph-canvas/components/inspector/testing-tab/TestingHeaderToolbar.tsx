@@ -2,6 +2,7 @@ import React from "react";
 import {
   Play,
   Plus,
+  Radio,
 } from "lucide-react";
 import {
   Select,
@@ -11,6 +12,8 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { Badge } from "@workspace/ui/components/badge";
+import { Switch } from "@workspace/ui/components/switch";
+import { cn } from "@workspace/ui/lib/utils";
 import type { LangGraphMemoryConfig } from "@workspace/canvas";
 import { LocalInput } from "../../../../../common";
 import {
@@ -31,6 +34,9 @@ export interface TestingHeaderToolbarProps {
   handleSaveApiKey?: (k: string) => void;
   showKeyInput?: boolean;
   setShowKeyInput?: React.Dispatch<React.SetStateAction<boolean>>;
+  streamEnabled?: boolean;
+  setStreamEnabled?: (enabled: boolean) => void;
+  isRunning?: boolean;
 }
 
 export function TestingHeaderToolbar({
@@ -47,10 +53,13 @@ export function TestingHeaderToolbar({
   handleSaveApiKey: _handleSaveApiKey,
   showKeyInput: _showKeyInput,
   setShowKeyInput: _setShowKeyInput,
+  streamEnabled = true,
+  setStreamEnabled,
+  isRunning = false,
 }: TestingHeaderToolbarProps) {
   return (
     <div className="p-3.5 border-b border-border/60 bg-background/50 flex flex-col gap-2.5 shrink-0">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <div className="p-1.5 rounded-lg border bg-primary/10 text-primary border-primary/20">
             <Play className="w-3.5 h-3.5" />
@@ -88,6 +97,28 @@ export function TestingHeaderToolbar({
             </p>
           </div>
         </div>
+        {setStreamEnabled && (
+          <label
+            className={cn(
+              "flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10px] font-mono select-none shrink-0 transition-colors",
+              streamEnabled
+                ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-400"
+                : "bg-muted/40 border-border/60 text-muted-foreground",
+              isRunning ? "opacity-60 cursor-not-allowed" : "cursor-pointer",
+            )}
+            title="Toggle real-time SSE streaming response"
+          >
+            <Radio className={cn("w-3 h-3", streamEnabled && "animate-pulse")} />
+            <span className="font-semibold">Stream</span>
+            <Switch
+              checked={streamEnabled}
+              onCheckedChange={setStreamEnabled}
+              disabled={isRunning}
+              aria-label="Stream response"
+              className="scale-75 origin-right"
+            />
+          </label>
+        )}
       </div>
 
       {/* ── Thread & Memory Config ── */}

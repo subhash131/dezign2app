@@ -72,6 +72,8 @@ export async function executeServerLangGraph(
     provider = "groq",
     apiKey,
     modelName,
+    stream: streamFlag,
+    onStreamEvent,
   } = params;
 
   const trace: SimulationTraceEntry[] = [];
@@ -121,6 +123,13 @@ export async function executeServerLangGraph(
     const isStep = node.type === "step";
 
     builder.addNode(node.id, async (state: Record<string, unknown>) => {
+      onStreamEvent?.({
+        type: "node_start",
+        nodeId: node.id,
+        nodeLabel: nodeName,
+        timestamp: Date.now(),
+      });
+
       if (isAgent) {
         const result = await executeAgentNode({
           node,
@@ -136,6 +145,8 @@ export async function executeServerLangGraph(
           nodeStreamBatchesMap,
           nodeLlmRequestMap,
           nodeToolCallsMap,
+          stream: streamFlag,
+          onStreamEvent,
         });
         if (result.latestAssistantResponse) {
           latestAssistantResponse = result.latestAssistantResponse;
@@ -156,6 +167,8 @@ export async function executeServerLangGraph(
           apiKey,
           modelName,
           nodeStreamBatchesMap,
+          stream: streamFlag,
+          onStreamEvent,
         });
         if (result.latestAssistantResponse) {
           latestAssistantResponse = result.latestAssistantResponse;
@@ -232,21 +245,33 @@ export async function executeServerLangGraph(
       );
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      trace.push({
+      const cpErrorTrace: SimulationTraceEntry = {
         id: `trace_${generateId()}`,
         kind: "step",
         label: "Checkpointer Error",
         status: "failed",
         nodeId: "START",
         output: { error: errMsg },
+      };
+      trace.push(cpErrorTrace);
+      onStreamEvent?.({
+        type: "node_complete",
+        traceEntry: cpErrorTrace,
+        visitedNodes: ["START"],
       });
-      return {
+      const cpErrorResult: ServerExecutionResult = {
         finalState: {},
         trace,
         totalDurationMs: Date.now() - startTime,
         visitedNodes: ["START"],
         error: errMsg,
       };
+      onStreamEvent?.({
+        type: "error",
+        error: errMsg,
+        result: cpErrorResult,
+      });
+      return cpErrorResult;
     }
   }
 
@@ -287,7 +312,7 @@ export async function executeServerLangGraph(
 
   // Record START trace
   visitedNodes.push("START");
-  trace.push({
+  const startTraceEntry: SimulationTraceEntry = {
     id: `trace_${generateId()}`,
     kind: "step",
     label: "START",
@@ -295,6 +320,12 @@ export async function executeServerLangGraph(
     nodeId: "START",
     input: clone(initialState),
     output: clone(initialState),
+  };
+  trace.push(startTraceEntry);
+  onStreamEvent?.({
+    type: "node_complete",
+    traceEntry: startTraceEntry,
+    visitedNodes: [...visitedNodes],
   });
 
   // 7. Execute official LangGraph streaming run
@@ -323,13 +354,15 @@ export async function executeServerLangGraph(
                 (intermediateNode.data as { label?: string })?.label ||
                 intermediateNode.id;
               visitedNodes.push(intermediateNode.id);
-              allRunLogs.push({
+              const loopLog: SimulationStepLogEntry = {
                 timestamp: Date.now(),
                 level: "step",
                 nodeId: intermediateNode.id,
                 nodeLabel: refLabel,
                 message: `Looping back to "${nodeLabelMap.get(nodeId) || nodeId}" via loop reference "${refLabel}"`,
-              });
+              };
+              allRunLogs.push(loopLog);
+              onStreamEvent?.({ type: "log", entry: loopLog });
             }
           }
         }
@@ -471,6 +504,7 @@ export async function executeServerLangGraph(
         }
 
         const recordedLogs = nodeLogsMap.get(nodeId);
+        const recordedCount = recordedLogs?.length ?? 0;
         const stepLogs: SimulationStepLogEntry[] =
           recordedLogs && recordedLogs.length > 0
             ? [...recordedLogs]
@@ -532,9 +566,12 @@ export async function executeServerLangGraph(
             nodeLabel: nodeName,
           });
         }
+        for (const extraLog of stepLogs.slice(recordedCount)) {
+          onStreamEvent?.({ type: "log", entry: extraLog });
+        }
         allRunLogs.push(...stepLogs);
 
-        trace.push({
+        const nodeTraceEntry: SimulationTraceEntry = {
           id: `trace_${generateId()}`,
           kind: "step",
           label: nodeName,
@@ -542,6 +579,12 @@ export async function executeServerLangGraph(
           nodeId,
           output: clone(serializedDelta),
           logs: stepLogs,
+        };
+        trace.push(nodeTraceEntry);
+        onStreamEvent?.({
+          type: "node_complete",
+          traceEntry: nodeTraceEntry,
+          visitedNodes: [...visitedNodes],
         });
       }
     }
@@ -558,14 +601,23 @@ export async function executeServerLangGraph(
       },
     ];
     allRunLogs.push(...endLogs);
+    if (endLogs[0]) {
+      onStreamEvent?.({ type: "log", entry: endLogs[0] });
+    }
 
-    trace.push({
+    const endTraceEntry: SimulationTraceEntry = {
       id: `trace_${generateId()}`,
       kind: "step",
       label: "END",
       status: "completed",
       nodeId: "END",
       logs: endLogs,
+    };
+    trace.push(endTraceEntry);
+    onStreamEvent?.({
+      type: "node_complete",
+      traceEntry: endTraceEntry,
+      visitedNodes: [...visitedNodes],
     });
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
@@ -577,7 +629,8 @@ export async function executeServerLangGraph(
       nodeLabel: "Error",
     };
     allRunLogs.push(errLog);
-    trace.push({
+    onStreamEvent?.({ type: "log", entry: errLog });
+    const errTraceEntry: SimulationTraceEntry = {
       id: `trace_${generateId()}`,
       kind: "step",
       label: "Error",
@@ -585,8 +638,14 @@ export async function executeServerLangGraph(
       nodeId: visitedNodes[visitedNodes.length - 1] || "START",
       output: { error: errMsg },
       logs: [errLog],
+    };
+    trace.push(errTraceEntry);
+    onStreamEvent?.({
+      type: "node_complete",
+      traceEntry: errTraceEntry,
+      visitedNodes: [...visitedNodes],
     });
-    return {
+    const errorResult: ServerExecutionResult = {
       finalState: {},
       trace,
       logs: allRunLogs,
@@ -595,6 +654,12 @@ export async function executeServerLangGraph(
       latestAssistantResponse,
       error: errMsg,
     };
+    onStreamEvent?.({
+      type: "error",
+      error: errMsg,
+      result: errorResult,
+    });
+    return errorResult;
   }
 
   // 8. Extract final state snapshot & checkpoints from official StateGraph checkpointer
@@ -639,7 +704,7 @@ export async function executeServerLangGraph(
     }
   }
 
-  return {
+  const finalResult: ServerExecutionResult = {
     finalState,
     trace,
     logs: allRunLogs,
@@ -648,4 +713,6 @@ export async function executeServerLangGraph(
     latestAssistantResponse,
     checkpoints,
   };
+  onStreamEvent?.({ type: "result", result: finalResult });
+  return finalResult;
 }

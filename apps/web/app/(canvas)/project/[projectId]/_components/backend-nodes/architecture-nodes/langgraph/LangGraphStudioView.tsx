@@ -61,6 +61,7 @@ import {
   executeBrowserLangGraph,
   type BrowserExecutionResult,
 } from "@/lib/simulation/browserLangGraphRunner";
+import { mergeGlobalTransformerNodes } from "@/lib/simulation/transformerRuntime";
 import type {
   CanvasNode,
   StepNode,
@@ -740,13 +741,18 @@ export function LangGraphStudioView({
         Object.assign(combinedInputs, testCase.request.body);
       }
 
+      const executionNodes = mergeGlobalTransformerNodes(
+        nodes,
+        useBackendCanvasStore.getState().nodes,
+      );
+
       let execResult: BrowserExecutionResult | undefined;
       try {
         const response = await fetch("/api/langgraph/execute", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            nodes,
+            nodes: executionNodes,
             edges,
             stateChannels,
             inputChannels,
@@ -766,7 +772,7 @@ export function LangGraphStudioView({
 
       if (!execResult) {
         execResult = await executeBrowserLangGraph({
-          nodes,
+          nodes: executionNodes as LangGraphCanvasNode[],
           edges,
           stateChannels,
           inputChannels,
