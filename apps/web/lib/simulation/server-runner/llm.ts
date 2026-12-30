@@ -3,13 +3,25 @@ import type { LangGraphAgentResponseFormatConfig } from "@workspace/canvas";
 import type { ServerLLMProvider, ServerLLMResult, ServerLLMStreamBatch } from "./types";
 import { recordGroqSdkUsage } from "@/lib/ai/usageTracker";
 import { buildCustomLLMHeaders, resolveCustomChatCompletionsUrl } from "../langgraph";
+import {
+  accumulateOpenAIToolCalls,
+  extractOpenAIMessageToolCalls,
+  finalizeOpenAIToolCalls,
+  toAnthropicMessages,
+  toAnthropicTools,
+  toOpenAITools,
+  type LLMToolCall,
+  type LLMToolDefinition,
+  type StreamingToolCallAccumulatorEntry,
+  type ToolChatMessage,
+} from "../toolCalling";
 
 export interface CallServerLLMParams {
   provider: ServerLLMProvider;
   apiKey?: string;
   modelName: string;
   systemPrompt: string;
-  messages: Array<{ role: string; content: string }>;
+  messages: ToolChatMessage[];
   customUrl?: string;
   method?: string;
   headersJson?: string;
@@ -17,6 +29,34 @@ export interface CallServerLLMParams {
   maxTokens?: number;
   responseFormat?: LangGraphAgentResponseFormatConfig;
   streamEnabled?: boolean;
+  tools?: LLMToolDefinition[];
+}
+
+function toOpenAIChatMessages(systemPrompt: string, messages: ToolChatMessage[]) {
+  return [
+    { role: "system" as const, content: systemPrompt },
+    ...messages.map((m) => {
+      if (m.role === "tool") {
+        return {
+          role: "tool" as const,
+          tool_call_id: m.tool_call_id || "tool_call",
+          ...(m.name ? { name: m.name } : {}),
+          content: m.content,
+        };
+      }
+      if (m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
+        return {
+          role: "assistant" as const,
+          content: m.content || "",
+          tool_calls: m.tool_calls,
+        };
+      }
+      return {
+        role: m.role === "assistant" ? ("assistant" as const) : ("user" as const),
+        content: m.content,
+      };
+    }),
+  ];
 }
 
 export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLLMResult> {
@@ -33,9 +73,11 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
     maxTokens,
     responseFormat,
     streamEnabled = true,
+    tools,
   } = args;
 
   const isStructured = Boolean(responseFormat?.enabled);
+  const hasTools = Boolean(tools && tools.length > 0);
   const schemaStr = responseFormat?.schemaJson?.trim();
 
   let effectiveSystemPrompt = systemPrompt;
@@ -46,6 +88,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
   }
 
   const resolvedTemperature = isStructured ? 0.2 : (temperature ?? 0.7);
+  const openAITools = hasTools && tools ? toOpenAITools(tools) : undefined;
+  const useJsonResponseFormat = isStructured && !hasTools;
 
   // 1. Groq (streaming & non-streaming)
   if (provider === "groq") {
@@ -58,13 +102,12 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
     }
     const groq = new Groq({ apiKey: key });
     const resolvedModel = modelName || "openai/gpt-oss-120b";
-    const promptMessages = [
-      { role: "system" as const, content: effectiveSystemPrompt },
-      ...messages.map((m) => ({
-        role: m.role === "assistant" ? ("assistant" as const) : ("user" as const),
-        content: m.content,
-      })),
-    ];
+    const promptMessages = toOpenAIChatMessages(
+      effectiveSystemPrompt,
+      messages,
+    ) as unknown as Groq.Chat.ChatCompletionMessageParam[];
+
+    const groqTools = openAITools as unknown as Groq.Chat.ChatCompletionTool[] | undefined;
 
     if (!streamEnabled) {
       const startedAt = Date.now();
@@ -74,7 +117,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
         temperature: resolvedTemperature,
         ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
         stream: false,
-        ...(isStructured ? { response_format: { type: "json_object" as const } } : {}),
+        ...(groqTools ? { tools: groqTools } : {}),
+        ...(useJsonResponseFormat ? { response_format: { type: "json_object" as const } } : {}),
       });
       if (usingPlatformKey) {
         void recordGroqSdkUsage({
@@ -87,11 +131,10 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
           status: "success",
         });
       }
-      const text =
-        "choices" in completion
-          ? completion.choices[0]?.message?.content || ""
-          : "";
-      return { text, streamBatches: [] };
+      const choiceMsg = "choices" in completion ? completion.choices[0]?.message : undefined;
+      const text = choiceMsg?.content || "";
+      const toolCalls = extractOpenAIMessageToolCalls(choiceMsg);
+      return { text, streamBatches: [], ...(toolCalls.length > 0 ? { toolCalls } : {}) };
     }
 
     try {
@@ -102,10 +145,12 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
         temperature: resolvedTemperature,
         ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
         stream: true,
-        ...(isStructured ? { response_format: { type: "json_object" as const } } : {}),
+        ...(groqTools ? { tools: groqTools } : {}),
+        ...(useJsonResponseFormat ? { response_format: { type: "json_object" as const } } : {}),
       });
 
       const streamBatches: ServerLLMStreamBatch[] = [];
+      const toolCallsAcc = new Map<number, StreamingToolCallAccumulatorEntry>();
       let fullText = "";
       let idx = 0;
       let finalUsagePayload: unknown = null;
@@ -120,9 +165,13 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
         if (chunkUsage || xGroqUsage) {
           finalUsagePayload = chunk;
         }
-        const delta = chunk.choices[0]?.delta?.content || "";
+        const deltaObj = chunk.choices[0]?.delta;
+        const delta = deltaObj?.content || "";
         if (delta) {
           fullText += delta;
+        }
+        if (deltaObj && "tool_calls" in deltaObj) {
+          accumulateOpenAIToolCalls(toolCallsAcc, deltaObj.tool_calls);
         }
         streamBatches.push({
           index: idx++,
@@ -145,7 +194,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
         });
       }
 
-      return { text: fullText, streamBatches };
+      const toolCalls = finalizeOpenAIToolCalls(toolCallsAcc);
+      return { text: fullText, streamBatches, ...(toolCalls.length > 0 ? { toolCalls } : {}) };
     } catch {
       // Fallback to non-streaming if stream mode encountered an issue
       const startedAt = Date.now();
@@ -155,7 +205,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
         temperature: resolvedTemperature,
         ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
         stream: false,
-        ...(isStructured ? { response_format: { type: "json_object" as const } } : {}),
+        ...(groqTools ? { tools: groqTools } : {}),
+        ...(useJsonResponseFormat ? { response_format: { type: "json_object" as const } } : {}),
       });
       if (usingPlatformKey) {
         void recordGroqSdkUsage({
@@ -168,21 +219,23 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
           status: "success",
         });
       }
-      const text =
-        "choices" in completion
-          ? completion.choices[0]?.message?.content || ""
-          : "";
+      const choiceMsg = "choices" in completion ? completion.choices[0]?.message : undefined;
+      const text = choiceMsg?.content || "";
+      const toolCalls = extractOpenAIMessageToolCalls(choiceMsg);
       return {
         text,
-        streamBatches: [
-          {
-            index: 0,
-            delta: text,
-            content: text,
-            timestamp: new Date().toISOString(),
-            raw: "choices" in completion ? completion.choices[0] : completion,
-          },
-        ],
+        streamBatches: text
+          ? [
+              {
+                index: 0,
+                delta: text,
+                content: text,
+                timestamp: new Date().toISOString(),
+                raw: "choices" in completion ? completion.choices[0] : completion,
+              },
+            ]
+          : [],
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
       };
     }
   }
@@ -198,10 +251,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
   const url =
     provider === "anthropic" ? rawUrl : resolveCustomChatCompletionsUrl(rawUrl);
 
-  const promptMessages = [
-    { role: "system", content: effectiveSystemPrompt },
-    ...messages.map((m) => ({ role: m.role, content: m.content })),
-  ];
+  const promptMessages = toOpenAIChatMessages(effectiveSystemPrompt, messages);
+  const anthropicTools = hasTools && tools ? toAnthropicTools(tools) : undefined;
 
   const headers = buildCustomLLMHeaders({
     headersJson,
@@ -218,10 +269,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
             model: modelName,
             max_tokens: maxTokens ?? 2048,
             system: effectiveSystemPrompt,
-            messages: messages.map((m) => ({
-              role: m.role === "assistant" ? "assistant" : "user",
-              content: m.content,
-            })),
+            messages: toAnthropicMessages(messages),
+            ...(anthropicTools ? { tools: anthropicTools } : {}),
             stream: streamEnabled,
           }
         : {
@@ -229,8 +278,9 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
             messages: promptMessages,
             temperature: resolvedTemperature,
             ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
+            ...(openAITools ? { tools: openAITools } : {}),
             stream: streamEnabled,
-            ...(isStructured
+            ...(useJsonResponseFormat
               ? { response_format: { type: "json_object" } }
               : {}),
           },
@@ -246,17 +296,32 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
 
   if (!streamEnabled) {
     const json = (await res.json()) as {
-      content?: Array<{ text?: string }>;
-      choices?: Array<{ message?: { content?: string } }>;
+      content?: Array<{ type?: string; text?: string; id?: string; name?: string; input?: unknown }>;
+      choices?: Array<{ message?: { content?: string; tool_calls?: unknown } }>;
     };
-    const content =
-      provider === "anthropic"
-        ? json.content?.[0]?.text || ""
-        : json.choices?.[0]?.message?.content || "";
-    return { text: content, streamBatches: [] };
+    if (provider === "anthropic") {
+      const text = (json.content || [])
+        .filter((b) => b.type === "text" || b.text !== undefined)
+        .map((b) => b.text || "")
+        .join("");
+      const toolCalls: LLMToolCall[] = (json.content || [])
+        .filter((b) => b.type === "tool_use" && b.name)
+        .map((b, i) => ({
+          id: b.id || `call_${i}_${Date.now()}`,
+          name: b.name!,
+          arguments: JSON.stringify(b.input ?? {}),
+        }));
+      return { text, streamBatches: [], ...(toolCalls.length > 0 ? { toolCalls } : {}) };
+    }
+    const msg = json.choices?.[0]?.message;
+    const content = msg?.content || "";
+    const toolCalls = extractOpenAIMessageToolCalls(msg);
+    return { text: content, streamBatches: [], ...(toolCalls.length > 0 ? { toolCalls } : {}) };
   }
 
   const streamBatches: ServerLLMStreamBatch[] = [];
+  const openAIToolCallsAcc = new Map<number, StreamingToolCallAccumulatorEntry>();
+  const anthropicToolBlocks = new Map<number, StreamingToolCallAccumulatorEntry>();
   let fullText = "";
   let idx = 0;
   let rawBody = "";
@@ -274,16 +339,39 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
       try {
         const parsed = JSON.parse(dataStr) as {
           type?: string;
-          delta?: { text?: string };
-          choices?: Array<{ delta?: { content?: string } }>;
+          index?: number;
+          content_block?: { type?: string; id?: string; name?: string };
+          delta?: { type?: string; text?: string; partial_json?: string };
+          choices?: Array<{ delta?: { content?: string; tool_calls?: unknown } }>;
         };
         let delta = "";
         if (provider === "anthropic") {
-          if (parsed.type === "content_block_delta") {
-            delta = parsed.delta?.text || "";
+          if (
+            parsed.type === "content_block_start" &&
+            parsed.content_block?.type === "tool_use" &&
+            typeof parsed.index === "number"
+          ) {
+            anthropicToolBlocks.set(parsed.index, {
+              id: parsed.content_block.id || `call_${parsed.index}_${Date.now()}`,
+              name: parsed.content_block.name || "",
+              arguments: "",
+            });
+          } else if (parsed.type === "content_block_delta") {
+            if (parsed.delta?.type === "input_json_delta" && typeof parsed.index === "number") {
+              const entry = anthropicToolBlocks.get(parsed.index);
+              if (entry && parsed.delta.partial_json) {
+                entry.arguments += parsed.delta.partial_json;
+              }
+            } else {
+              delta = parsed.delta?.text || "";
+            }
           }
         } else {
-          delta = parsed.choices?.[0]?.delta?.content || "";
+          const choiceDelta = parsed.choices?.[0]?.delta;
+          delta = choiceDelta?.content || "";
+          if (choiceDelta?.tool_calls) {
+            accumulateOpenAIToolCalls(openAIToolCallsAcc, choiceDelta.tool_calls);
+          }
         }
         if (delta) {
           fullText += delta;
@@ -322,37 +410,76 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
     }
   }
 
-  // Fallback if reader didn't yield batches (e.g. non-streaming JSON endpoint response)
-  if (!fullText && streamBatches.length === 0) {
+  const streamedToolCalls =
+    provider === "anthropic"
+      ? finalizeOpenAIToolCalls(anthropicToolBlocks)
+      : finalizeOpenAIToolCalls(openAIToolCallsAcc);
+
+  // Fallback if reader didn't yield batches or tool calls (e.g. non-streaming JSON endpoint response)
+  if (!fullText && streamedToolCalls.length === 0 && streamBatches.length === 0) {
     try {
       const json = (
         rawBody.trim()
           ? JSON.parse(rawBody)
           : await res.json()
       ) as {
-        content?: Array<{ text?: string }>;
-        choices?: Array<{ message?: { content?: string } }>;
+        content?: Array<{ type?: string; text?: string; id?: string; name?: string; input?: unknown }>;
+        choices?: Array<{ message?: { content?: string; tool_calls?: unknown } }>;
       };
-      const content =
-        provider === "anthropic"
-          ? json.content?.[0]?.text || ""
-          : json.choices?.[0]?.message?.content || "";
+      if (provider === "anthropic") {
+        const content = (json.content || [])
+          .filter((b) => b.type === "text" || b.text !== undefined)
+          .map((b) => b.text || "")
+          .join("");
+        const toolCalls: LLMToolCall[] = (json.content || [])
+          .filter((b) => b.type === "tool_use" && b.name)
+          .map((b, i) => ({
+            id: b.id || `call_${i}_${Date.now()}`,
+            name: b.name!,
+            arguments: JSON.stringify(b.input ?? {}),
+          }));
+        return {
+          text: content,
+          streamBatches: content
+            ? [
+                {
+                  index: 0,
+                  delta: content,
+                  content,
+                  timestamp: new Date().toISOString(),
+                  raw: json,
+                },
+              ]
+            : [],
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        };
+      }
+      const msg = json.choices?.[0]?.message;
+      const content = msg?.content || "";
+      const toolCalls = extractOpenAIMessageToolCalls(msg);
       return {
         text: content,
-        streamBatches: [
-          {
-            index: 0,
-            delta: content,
-            content,
-            timestamp: new Date().toISOString(),
-            raw: json,
-          },
-        ],
+        streamBatches: content
+          ? [
+              {
+                index: 0,
+                delta: content,
+                content,
+                timestamp: new Date().toISOString(),
+                raw: json,
+              },
+            ]
+          : [],
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
       };
     } catch {
       // return as-is
     }
   }
 
-  return { text: fullText, streamBatches };
+  return {
+    text: fullText,
+    streamBatches,
+    ...(streamedToolCalls.length > 0 ? { toolCalls: streamedToolCalls } : {}),
+  };
 }

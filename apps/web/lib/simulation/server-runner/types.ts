@@ -98,9 +98,12 @@ export interface ServerLLMStreamBatch {
   raw?: unknown;
 }
 
+import type { LLMToolCall } from "../toolCalling";
+
 export interface ServerLLMResult {
   text: string;
   streamBatches: ServerLLMStreamBatch[];
+  toolCalls?: LLMToolCall[];
 }
 
 export interface ServerExecutionResult {

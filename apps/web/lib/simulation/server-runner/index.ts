@@ -19,6 +19,10 @@ import type {
   SimulationStepLogEntry,
 } from "../types";
 import type { StreamBatchItem } from "../streamFormatter";
+import {
+  annotateToolsUsage,
+  type ExecutedToolCallRecord,
+} from "../toolCalling";
 
 import {
   ServerExecutionParams,
@@ -75,6 +79,7 @@ export async function executeServerLangGraph(
   const visitedNodes: string[] = [];
   const nodeStreamBatchesMap = new Map<string, StreamBatchItem[]>();
   const nodeLlmRequestMap = new Map<string, unknown>();
+  const nodeToolCallsMap = new Map<string, ExecutedToolCallRecord[]>();
   let latestAssistantResponse: string | undefined;
 
   // 1. Build Dynamic Annotation Schema for @langchain/langgraph StateGraph
@@ -130,6 +135,7 @@ export async function executeServerLangGraph(
           modelName,
           nodeStreamBatchesMap,
           nodeLlmRequestMap,
+          nodeToolCallsMap,
         });
         if (result.latestAssistantResponse) {
           latestAssistantResponse = result.latestAssistantResponse;
@@ -367,11 +373,12 @@ export async function executeServerLangGraph(
           serializedDelta.llmRequest = llmReq;
         }
 
-        // Attach generic connected tools and middleware
+        // Attach generic connected tools (with used/unused status) and middleware
         const connectedTools = resolveConnectedToolsForNode(
           nodeId,
           nodes,
           edges,
+          Array.isArray(agentData?.tools) ? agentData.tools : undefined,
         ).map(({ id, name, source }) => ({
           id,
           name,
@@ -390,8 +397,15 @@ export async function executeServerLangGraph(
             };
           });
 
+        const executedToolCalls = nodeToolCallsMap.get(nodeId);
+        if (executedToolCalls !== undefined) {
+          serializedDelta.toolCalls = executedToolCalls;
+        }
         if (connectedTools.length > 0) {
-          serializedDelta.tools = connectedTools;
+          serializedDelta.tools = annotateToolsUsage(
+            connectedTools,
+            executedToolCalls || [],
+          ).tools;
         }
         if (connectedMiddleware.length > 0) {
           serializedDelta.middleware = connectedMiddleware;
@@ -470,10 +484,17 @@ export async function executeServerLangGraph(
                 },
               ];
 
-        if (connectedTools.length > 0 && !stepLogs.some((l) => l.level === "tool")) {
+        if (
+          connectedTools.length > 0 &&
+          !stepLogs.some(
+            (l) =>
+              l.level === "tool" ||
+              (l.level === "config" && l.message.startsWith("Tool usage:")),
+          )
+        ) {
           stepLogs.push({
             timestamp: Date.now(),
-            level: "tool",
+            level: "config",
             message: `Connected tools (${connectedTools.length}): ${connectedTools.map((t) => t.name).join(", ")}`,
             nodeId,
             nodeLabel: nodeName,

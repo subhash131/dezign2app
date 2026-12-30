@@ -606,5 +606,194 @@ describe("executeServerLangGraph: Official @langchain/langgraph StateGraph Execu
       vi.unstubAllGlobals();
     }
   });
+
+  it("binds connected tools (via langgraph_tool_ref), executes tool_calls, and marks used vs unused tools", async () => {
+    let callCount = 0;
+    const fetchMock = vi.fn().mockImplementation(async (_url, init) => {
+      callCount++;
+      const body = JSON.parse(String(init?.body || "{}"));
+      if (callCount === 1) {
+        expect(Array.isArray(body.tools)).toBe(true);
+        expect(body.tools.map((t: { function: { name: string } }) => t.function.name)).toEqual([
+          "add",
+          "subtract",
+          "my_tool",
+        ]);
+        const sse = [
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_add_1",
+                      type: "function",
+                      function: { name: "add", arguments: '{"a":1,' },
+                    },
+                  ],
+                },
+              },
+            ],
+          })}\n\n`,
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      function: { arguments: '"b":2}' },
+                    },
+                  ],
+                },
+              },
+            ],
+          })}\n\n`,
+          "data: [DONE]\n\n",
+        ].join("");
+        return new Response(sse, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+
+      const toolMsg = body.messages.find((m: { role: string }) => m.role === "tool");
+      expect(toolMsg).toBeDefined();
+      expect(toolMsg.content).toBe("3");
+
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "The result of 1 + 2 is 3." } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const nodes: LangGraphCanvasNode[] = [
+        { id: "START", type: "start", position: { x: 0, y: 0 }, data: { label: "START" } },
+        {
+          id: "llm_1",
+          type: "langgraph_llm",
+          position: { x: 0, y: -150 },
+          data: {
+            label: "freeai",
+            llmId: "llm_1",
+            provider: "custom",
+            model: "auto/coding:free",
+            url: "https://www.freeai.com/api/v1",
+            apiKeyHeader: "token",
+          },
+        },
+        {
+          id: "tool_add",
+          type: "langgraph_tool",
+          position: { x: -200, y: 100 },
+          data: {
+            label: "add",
+            toolId: "tool_add",
+            name: "add",
+            description: "Add two numbers",
+            source: "inline",
+            inputFields: [
+              { id: "p1", name: "a", type: "number", required: true },
+              { id: "p2", name: "b", type: "number", required: true },
+            ],
+            functionBody: "return Number(input.a) + Number(input.b);",
+          },
+        },
+        {
+          id: "tool_sub",
+          type: "langgraph_tool",
+          position: { x: -100, y: 100 },
+          data: {
+            label: "subtract",
+            toolId: "tool_sub",
+            name: "subtract",
+            description: "Subtract two numbers",
+            source: "inline",
+            functionBody: "return Number(input.a) - Number(input.b);",
+          },
+        },
+        {
+          id: "tool_my",
+          type: "langgraph_tool",
+          position: { x: 0, y: 100 },
+          data: {
+            label: "my_tool",
+            toolId: "tool_my",
+            name: "my_tool",
+            description: "Custom tool",
+            source: "inline",
+            functionBody: "return 'ok';",
+          },
+        },
+        {
+          id: "tool_ref_agentNode",
+          type: "langgraph_tool_ref",
+          position: { x: 100, y: 100 },
+          data: {
+            label: "tool_ref_agentNode",
+            refId: "tool_ref_agentNode",
+            toolRefs: ["tool_add", "tool_sub", "tool_my"],
+          },
+        },
+        {
+          id: "agentNode",
+          type: "langgraph_node",
+          position: { x: 250, y: 0 },
+          data: {
+            label: "agentNode",
+            name: "agentNode",
+            systemPrompt: "Always use tools.",
+            llmConfig: { enabled: true },
+          },
+        },
+        { id: "END", type: "end", position: { x: 500, y: 0 }, data: { label: "END" } },
+      ];
+
+      const edges: LangGraphCanvasEdge[] = [
+        { id: "e_start", source: "START", target: "agentNode" },
+        { id: "e_end", source: "agentNode", target: "END" },
+        { id: "e_llm", source: "llm_1", sourceHandle: "llm_out", target: "agentNode", targetHandle: "llm_in" },
+        { id: "e_tools", source: "tool_ref_agentNode", sourceHandle: "tool_out", target: "agentNode", targetHandle: "tools_in" },
+      ];
+
+      const result = await executeServerLangGraph({
+        nodes,
+        edges,
+        stateChannels: [{ key: "messages", type: "messages", reducer: "add_messages", defaultValue: [] }],
+        inputChannels: [],
+        inputValues: { messages: [{ role: "user", content: "add 1 and 2" }] },
+        threadId: "test-tools-server",
+      });
+
+      expect(result.error).toBeUndefined();
+      expect(result.latestAssistantResponse).toBe("The result of 1 + 2 is 3.");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      const agentTrace = result.trace.find((t) => t.nodeId === "agentNode");
+      const out = agentTrace?.output as Record<string, unknown>;
+      expect(out.toolCalls).toEqual([
+        expect.objectContaining({
+          id: "call_add_1",
+          toolId: "tool_add",
+          name: "add",
+          args: { a: 1, b: 2 },
+          result: 3,
+          status: "success",
+        }),
+      ]);
+      expect(out.tools).toEqual([
+        { id: "tool_add", name: "add", source: "inline", used: true, callCount: 1 },
+        { id: "tool_sub", name: "subtract", source: "inline", used: false, callCount: 0 },
+        { id: "tool_my", name: "my_tool", source: "inline", used: false, callCount: 0 },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 

@@ -3,6 +3,7 @@ import type {
   LangGraphCanvasEdge,
 } from "@workspace/canvas";
 import { resolveConnectedToolsForNode } from "../langgraph";
+import { annotateToolsUsage, type ExecutedToolCallRecord } from "../toolCalling";
 import type { BrowserAddLogFn } from "./types";
 
 /**
@@ -111,8 +112,18 @@ export function attachConnectedToolsAndMiddleware(params: {
     });
 
   if (connectedTools.length > 0) {
-    outputDelta.tools = connectedTools;
-    addLog("tool", `Connected tools (${connectedTools.length}): ${connectedTools.map((t) => t.name).join(", ")}`);
+    if (!Array.isArray(outputDelta.tools) || outputDelta.tools.length === 0) {
+      const toolCalls = Array.isArray(outputDelta.toolCalls)
+        ? (outputDelta.toolCalls as ExecutedToolCallRecord[])
+        : [];
+      outputDelta.tools = annotateToolsUsage(connectedTools, toolCalls).tools;
+    }
+    if (!Array.isArray(outputDelta.toolCalls)) {
+      addLog(
+        "config",
+        `Connected tools (${connectedTools.length}): ${connectedTools.map((t) => t.name).join(", ")}`,
+      );
+    }
   }
   if (connectedMiddleware.length > 0) {
     outputDelta.middleware = connectedMiddleware;

@@ -9,6 +9,13 @@ import {
   resolveEffectiveLLMConfig,
 } from "../langgraph";
 import { formatStreamingBatch, type StreamBatchItem } from "../streamFormatter";
+import {
+  annotateToolsUsage,
+  buildLLMToolDefinitions,
+  executeConnectedToolCall,
+  type ExecutedToolCallRecord,
+  type ToolChatMessage,
+} from "../toolCalling";
 import { callBrowserLLM } from "./llm";
 import {
   clone,
@@ -18,6 +25,7 @@ import {
   applyAgentStateUpdates,
 } from "./state";
 import type {
+  BrowserLLMStreamBatch,
   ConnectedToolInfo,
   ConnectedMiddlewareInfo,
   ExecuteBrowserAgentParams,
@@ -139,16 +147,20 @@ export async function executeBrowserAgentNode(
   }
 
   // Extract connected tools (expanding ToolRef lists via edges and agent data)
-  const connectedTools: ConnectedToolInfo[] = resolveConnectedToolsForNode(
+  const resolvedToolsRaw = resolveConnectedToolsForNode(
     node.id,
     nodes,
     edges,
     Array.isArray(agentData.tools) ? agentData.tools : undefined,
-  ).map(({ id, name, source }) => ({
-    id,
-    name,
-    ...(source !== undefined ? { source } : {}),
-  }));
+  );
+  const toolDefs = buildLLMToolDefinitions(resolvedToolsRaw);
+  const connectedTools: ConnectedToolInfo[] = resolvedToolsRaw.map(
+    ({ id, name, source }) => ({
+      id,
+      name,
+      ...(source !== undefined ? { source } : {}),
+    }),
+  );
 
   // Extract connected middleware
   const connectedMiddleware: ConnectedMiddlewareInfo[] = [];
@@ -191,7 +203,7 @@ export async function executeBrowserAgentNode(
   }
 
   if (connectedTools.length > 0) {
-    outputDelta.tools = connectedTools;
+    outputDelta.tools = annotateToolsUsage(connectedTools, []).tools;
   }
   if (connectedMiddleware.length > 0) {
     outputDelta.middleware = connectedMiddleware;
@@ -288,20 +300,103 @@ export async function executeBrowserAgentNode(
       } catch {}
     }
     addLog("llm", `Calling LLM: ${effectiveProvider.toUpperCase()} / ${effectiveModel} (${messages.length} message(s))`);
-    const { text: responseText, streamBatches } = await callBrowserLLM({
-      provider: effectiveProvider,
-      apiKey: effectiveApiKey,
-      modelName: effectiveModel,
-      systemPrompt: interpolateBrowserPrompt(systemPrompt, state),
-      messages,
-      customUrl: resolvedLlm.customUrl,
-      method: resolvedLlm.method,
-      headersJson: resolvedLlm.headersJson,
-      temperature: resolvedLlm.temperature,
-      maxTokens: resolvedLlm.maxTokens,
-      responseFormat,
-      streamEnabled,
-    });
+
+    const MAX_TOOL_ITERATIONS = 8;
+    const conversationMessages: ToolChatMessage[] = [...messages];
+    const executedToolCalls: ExecutedToolCallRecord[] = [];
+    const collectedBatches: BrowserLLMStreamBatch[] = [];
+    let responseText = "";
+    const interpolatedPrompt = interpolateBrowserPrompt(systemPrompt, state);
+
+    for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
+      const llmResult = await callBrowserLLM({
+        provider: effectiveProvider,
+        apiKey: effectiveApiKey,
+        modelName: effectiveModel,
+        systemPrompt: interpolatedPrompt,
+        messages: conversationMessages,
+        customUrl: resolvedLlm.customUrl,
+        method: resolvedLlm.method,
+        headersJson: resolvedLlm.headersJson,
+        temperature: resolvedLlm.temperature,
+        maxTokens: resolvedLlm.maxTokens,
+        responseFormat,
+        streamEnabled,
+        tools: toolDefs.length > 0 ? toolDefs : undefined,
+      });
+
+      if (llmResult.streamBatches.length > 0) {
+        collectedBatches.push(...llmResult.streamBatches);
+      }
+
+      if (llmResult.toolCalls && llmResult.toolCalls.length > 0) {
+        conversationMessages.push({
+          role: "assistant",
+          content: llmResult.text || "",
+          tool_calls: llmResult.toolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function",
+            function: {
+              name: tc.name,
+              arguments: tc.arguments,
+            },
+          })),
+        });
+
+        for (const tc of llmResult.toolCalls) {
+          const record = await executeConnectedToolCall({
+            toolCall: tc,
+            toolDefs,
+            state,
+            cloneFn: clone,
+            nodes,
+            edges,
+          });
+          executedToolCalls.push(record);
+          const resultStr =
+            record.status === "error"
+              ? JSON.stringify({ error: record.error })
+              : typeof record.result === "string"
+                ? record.result
+                : JSON.stringify(record.result ?? null);
+          const preview =
+            resultStr.length > 120 ? `${resultStr.slice(0, 120)}...` : resultStr;
+          addLog(
+            "tool",
+            `Tool "${record.name}"(${JSON.stringify(record.args)}) → ${
+              record.status === "error" ? `ERROR: ${record.error}` : preview
+            }`,
+            record,
+          );
+          conversationMessages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            name: record.name,
+            content: resultStr,
+          });
+        }
+        continue;
+      }
+
+      responseText = llmResult.text;
+      break;
+    }
+
+    const streamBatches = collectedBatches;
+    if (connectedTools.length > 0) {
+      const usageSummary = annotateToolsUsage(connectedTools, executedToolCalls);
+      outputDelta.tools = usageSummary.tools;
+      outputDelta.toolCalls = executedToolCalls;
+      addLog(
+        "config",
+        `Tool usage: ${usageSummary.usedTools.length} used (${
+          usageSummary.usedTools.map((t) => `${t.name}×${t.callCount}`).join(", ") || "none"
+        }) | ${usageSummary.unusedTools.length} unused (${
+          usageSummary.unusedTools.map((t) => t.name).join(", ") || "none"
+        })`,
+        usageSummary,
+      );
+    }
 
     latestAssistantResponse = responseText;
     addLog("llm", `Received LLM response (${responseText.length} chars, ${streamBatches.length} streaming batch(es))`);
