@@ -2,7 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "dezign2app",
   "main": ".open-next/worker.js",
-  "compatibility_date": "2025-04-01",
+  "compatibility_date": "2026-12-30",
+  "upload_source_maps": false,
   "compatibility_flags": [
     "nodejs_compat"
   ],
@@ -24,8 +25,6 @@
     "NEXT_PUBLIC_DESKTOP_AUTH_URL": "https://dezign2app.com",
     "NEXT_PUBLIC_BETA_PRODUCT_ID": "prod_3SqZz0dwcsNP45v1pDXguW",
     "NEXT_PUBLIC_CREEM_PAYMENT_URL": "https://www.creem.io/payment/prod_3SqZz0dwcsNP45v1pDXguW",
-    "NODE_OPTIONS": "--max-old-space-size=4096",
-    "NODE_VERSION": "22",
     "TEST_MODE": "false"
   }
 }
