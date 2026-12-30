@@ -152,4 +152,78 @@ describe("AssistantReasoningBlock", () => {
 
     expect(body.scrollTop).toBe(20);
   });
+
+  it("does not re-show the loading indicator when streaming ends while isLoading is still true", () => {
+    const userMsg: Message = {
+      id: "msg_user_1" as Id<"project_chat_messages">,
+      role: "user",
+      content: "Design a service",
+    };
+
+    const { rerender } = render(
+      <AiPanelChatView
+        messages={[userMsg]}
+        input=""
+        setInput={vi.fn()}
+        isLoading={true}
+        streamingStatus="Analyzing architecture..."
+        onSubmit={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    // Before assistant message exists, fallback loading indicator is shown
+    expect(screen.getByTestId("assistant-thinking-indicator")).toBeInTheDocument();
+    expect(screen.getByText("Analyzing architecture...")).toBeInTheDocument();
+
+    // Streaming starts with content
+    rerender(
+      <AiPanelChatView
+        messages={[
+          userMsg,
+          {
+            id: msgId,
+            role: "assistant",
+            content: "Here is your service.",
+            isStreaming: true,
+          },
+        ]}
+        input=""
+        setInput={vi.fn()}
+        isLoading={true}
+        streamingStatus="Generating response..."
+        onSubmit={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.queryByTestId("assistant-thinking-indicator"),
+    ).not.toBeInTheDocument();
+
+    // Stream ends (isStreaming: false) while persistence/checkpoint finalization keeps isLoading: true
+    rerender(
+      <AiPanelChatView
+        messages={[
+          userMsg,
+          {
+            id: msgId,
+            role: "assistant",
+            content: "Here is your service.",
+            isStreaming: false,
+          },
+        ]}
+        input=""
+        setInput={vi.fn()}
+        isLoading={true}
+        streamingStatus="Generating response..."
+        onSubmit={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.queryByTestId("assistant-thinking-indicator"),
+    ).not.toBeInTheDocument();
+  });
 });
