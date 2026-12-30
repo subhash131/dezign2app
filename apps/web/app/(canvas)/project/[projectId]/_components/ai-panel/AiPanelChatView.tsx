@@ -100,7 +100,7 @@ interface AiPanelChatViewProps {
 
 export function AssistantThinkingIndicator({ status }: { status: string }) {
   return (
-    <div className="space-y-2 py-0.5">
+    <div className="space-y-2 py-0.5" data-testid="assistant-thinking-indicator">
       <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
         <Spinner className="size-3.5 text-primary shrink-0" />
         <span className="text-sidebar-foreground/90 font-medium">
@@ -438,9 +438,7 @@ export function AiPanelChatView({
   }, [input]);
 
   const lastMessage = messages[messages.length - 1];
-  const hasStreamingAssistantPlaceholder = Boolean(
-    lastMessage?.role === "assistant" && lastMessage?.isStreaming,
-  );
+  const hasTrailingAssistantMessage = lastMessage?.role === "assistant";
 
   const composerPlaceholder = isLoading
     ? "Type a follow-up message to queue while AI Architect works..."
@@ -827,8 +825,8 @@ export function AiPanelChatView({
           );
         })}
 
-        {/* Immediate in-feed working state if loading starts before streaming assistant item exists */}
-        {isLoading && !hasStreamingAssistantPlaceholder && (
+        {/* Immediate in-feed working state if loading starts before an assistant message exists */}
+        {isLoading && !hasTrailingAssistantMessage && (
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-2">
               <div className="size-5 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
