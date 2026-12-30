@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useCallback } from "react";
 import { Sparkles, X } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
+import { STEP_TYPE_ROUTER } from "../../constants";
 import type {
   LangGraphStateChannel,
   LangGraphCustomReducer,
@@ -136,6 +137,41 @@ export function InspectorTabContent({
   customReducers,
   onClose,
 }: InspectorTabContentProps) {
+  const isNonRouterStep = Boolean(
+    selectedStepData && selectedStepData.stepType !== STEP_TYPE_ROUTER,
+  );
+
+  const effectiveAgentData: AgentNodeData | null = selectedAgentData
+    ? selectedAgentData
+    : isNonRouterStep && selectedStepData
+      ? {
+          ...(selectedStepData as unknown as AgentNodeData),
+          id: selectedNodeId || selectedStepData.stepId,
+          agentId: selectedNodeId || selectedStepData.stepId,
+          name: selectedStepData.label,
+          label: selectedStepData.label,
+        }
+      : null;
+
+  const effectiveOnUpdateAgent = useCallback(
+    (changes: Partial<AgentNodeData>) => {
+      if (selectedAgentData) {
+        onUpdateAgent?.(changes);
+        return;
+      }
+      if (isNonRouterStep) {
+        const stepChanges: Partial<StepNodeData> = {
+          ...(changes as Partial<StepNodeData>),
+        };
+        if (typeof changes.name === "string" && !("label" in changes)) {
+          stepChanges.label = changes.name;
+        }
+        onUpdateStep(stepChanges);
+      }
+    },
+    [selectedAgentData, isNonRouterStep, onUpdateAgent, onUpdateStep],
+  );
+
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-4 pb-100">
       {onClose && (
@@ -195,11 +231,11 @@ export function InspectorTabContent({
           connectedRoutes={connectedRoutes}
           nodes={nodes}
         />
-      ) : selectedAgentData ? (
+      ) : effectiveAgentData ? (
         <AgentNodeInspector
-          selectedAgentData={selectedAgentData}
+          selectedAgentData={effectiveAgentData}
           onDeleteAgent={onDeleteStep}
-          onUpdateAgent={onUpdateAgent || (() => {})}
+          onUpdateAgent={effectiveOnUpdateAgent}
           availableLLMNodes={availableLLMNodes}
           availableToolNodes={availableToolNodes}
           availableMiddlewareNodes={availableMiddlewareNodes}
