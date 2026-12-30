@@ -36,6 +36,7 @@ describe("buildIndividualLLMFile", () => {
       {
         id: "llm_1",
         data: {
+          llmId: "llm_1",
           label: "freeai",
           provider: "custom",
           model: "auto/coding:free",
@@ -57,6 +58,7 @@ describe("buildIndividualLLMFile", () => {
       {
         id: "llm_2",
         data: {
+          llmId: "llm_2",
           label: "localOllama",
           provider: "ollama",
           model: "llama3",
