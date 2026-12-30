@@ -30,6 +30,8 @@ interface UseAutoDiskSyncProps {
   outputDir: string;
   /** Scoped files for passive auto-save (written with cleanStale: false). */
   files: CompiledFile[];
+  /** Whether the active route has finished hydrating its store slice. */
+  ready?: boolean;
   enabled?: boolean;
 }
 
@@ -64,6 +66,7 @@ export function useAutoDiskSync({
   projectName = "Dezign2App",
   outputDir,
   files,
+  ready = true,
   enabled = true,
 }: UseAutoDiskSyncProps) {
   const inElectron = isElectron();
@@ -324,7 +327,11 @@ export function useAutoDiskSync({
 
   // Passive scoped auto-save: writes only the active page's files with cleanStale: false
   useEffect(() => {
-    if (!inElectron || !autoSyncEnabled || !outputDir || files.length === 0) {
+    if (!inElectron || !autoSyncEnabled || !ready || !outputDir || files.length === 0) {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
       return;
     }
 
@@ -347,7 +354,7 @@ export function useAutoDiskSync({
         clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [inElectron, autoSyncEnabled, outputDir, files, executeSync]);
+  }, [inElectron, autoSyncEnabled, ready, outputDir, files, executeSync]);
 
   return {
     syncStatus,

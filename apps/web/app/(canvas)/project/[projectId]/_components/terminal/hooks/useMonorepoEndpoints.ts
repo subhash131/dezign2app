@@ -7,6 +7,7 @@ import {
   getCombinedCanvasNodes,
 } from "@/lib/stores/backendCanvasStore";
 import { useSimulationStore } from "@/lib/stores/simulationStore";
+import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import { useTestUsersStore } from "../../test-users/useTestUsersStore";
 import { useStudioMergedNodes } from "../../hooks/useStudioMergedNodes";
 import { CompiledMonorepoResult } from "@/lib/compiler";
@@ -69,12 +70,31 @@ export function useMonorepoEndpoints(
   const events = useBackendCanvasStore((s) => s.events);
   const testCases = useSimulationStore((s) => s.testCases);
   const personas = useTestUsersStore((s) => s.personas);
+  const hydratedScope = useDiskSyncStore((s) => s.hydratedScope);
   const isProjectMismatch = Boolean(projectId && storeProjectId !== projectId);
 
   const syncScope = useMemo(
     () => resolveDiskAutoSyncScope(pathname, canvasView),
     [pathname, canvasView],
   );
+
+  const isScopeHydrated = useMemo(() => {
+    if (!projectId || isProjectMismatch || !hydratedScope) return false;
+    if (syncScope.kind === "langgraph") {
+      return hydratedScope === `${projectId}:langgraph:${syncScope.nodeId}`;
+    }
+    if (syncScope.kind === "schema") {
+      return hydratedScope === `${projectId}:schema` || hydratedScope === `${projectId}:all`;
+    }
+    if (pathname?.includes("/compiler")) {
+      return hydratedScope === `${projectId}:all` || hydratedScope === `${projectId}:architecture`;
+    }
+    return (
+      hydratedScope === `${projectId}:architecture` ||
+      hydratedScope === `${projectId}:sequence` ||
+      hydratedScope === `${projectId}:all`
+    );
+  }, [projectId, isProjectMismatch, hydratedScope, syncScope, pathname]);
 
   const stableNodesRef = useRef<BackendNode[]>(rawNodes);
   const baseNodes = useMemo(() => {
@@ -115,7 +135,7 @@ export function useMonorepoEndpoints(
       services: [],
       webClients: [],
     };
-    if (isProjectMismatch) {
+    if (isProjectMismatch || !isScopeHydrated) {
       return { monorepoResult: emptyResult, autoSyncFiles: [], compileError: null };
     }
     const result = compileScopedFilesForAutoSync({
@@ -137,6 +157,7 @@ export function useMonorepoEndpoints(
     return result;
   }, [
     isProjectMismatch,
+    isScopeHydrated,
     syncScope,
     nodes,
     edges,
@@ -243,6 +264,7 @@ export function useMonorepoEndpoints(
     monorepoResult,
     files,
     autoSyncFiles,
+    autoSyncReady: isScopeHydrated && compileError === null,
     syncScope,
     serviceEndpoints,
     compileError,

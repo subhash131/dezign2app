@@ -44,9 +44,11 @@ function writePersistedPending(projectId: string, entry: HardSyncPendingEntry | 
 }
 
 interface DiskSyncStoreState {
+  hydratedScope: string | null;
   hardSyncPendingByProject: Record<string, HardSyncPendingEntry>;
   inFlightLocalMutationsByProject: Record<string, number>;
   lastLocalMutationAtByProject: Record<string, number>;
+  setHydratedScope: (scope: string | null) => void;
   hydratePendingFromStorage: (projectId: string) => void;
   beginLocalMutation: (projectId: string) => void;
   endLocalMutation: (projectId: string) => void;
@@ -56,9 +58,12 @@ interface DiskSyncStoreState {
 }
 
 export const useDiskSyncStore = create<DiskSyncStoreState>((set, get) => ({
+  hydratedScope: null,
   hardSyncPendingByProject: {},
   inFlightLocalMutationsByProject: {},
   lastLocalMutationAtByProject: {},
+
+  setHydratedScope: (scope) => set({ hydratedScope: scope }),
 
   hydratePendingFromStorage: (projectId) => {
     if (!projectId) return;

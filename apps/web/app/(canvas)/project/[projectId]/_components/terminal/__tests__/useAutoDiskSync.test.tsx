@@ -231,4 +231,38 @@ describe("useAutoDiskSync", () => {
     expect(mockWriteProject.mock.calls[0]?.[2]).toEqual({ cleanStale: true });
     expect(result.current.hardSyncPending).toBe(false);
   });
+
+  it("skips passive auto-save and cancels pending debounce when ready is false", async () => {
+    const { rerender } = renderHook(
+      ({ ready }: { ready: boolean }) =>
+        useAutoDiskSync({
+          projectId: "proj-1",
+          projectName: "Test App",
+          outputDir: "/tmp/proj-1",
+          ready,
+          files: [
+            {
+              filename: "packages/langgraph/agent/src/graph.ts",
+              language: "typescript",
+              content: "export const x = 1;",
+            },
+          ],
+        }),
+      { initialProps: { ready: true } },
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+
+    // Simulate navigating before debounce completes (ready switches to false)
+    rerender({ ready: false });
+
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+      await Promise.resolve();
+    });
+
+    expect(mockWriteProject).not.toHaveBeenCalled();
+  });
 });

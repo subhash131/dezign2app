@@ -104,6 +104,19 @@ export function compileScopedFilesForAutoSync({
         };
       }
 
+      // Guard against ArchitectureView slim-summary nodes before LangGraph Studio hydrates
+      const isSlimSummaryOnly =
+        targetNode.data?.studioNormalized === true &&
+        !Array.isArray(targetNode.data?.graphEdges) &&
+        !Array.isArray(targetNode.data?.nodes);
+      if (isSlimSummaryOnly) {
+        return {
+          monorepoResult: emptyResult,
+          autoSyncFiles: [],
+          compileError: null,
+        };
+      }
+
       const compiledDb = compileDatabaseNodes(nodes, edges, personas);
       const compiledRedis = compileRedisNodes(nodes, edges);
       const pkgOut = compileSingleLangGraphPackage({

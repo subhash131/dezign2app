@@ -119,7 +119,7 @@ export function Terminal({
     fallbackPickDirectory;
 
   // 2. Monorepo compilation & endpoints
-  const { formattedProjectName, files, autoSyncFiles, serviceEndpoints } =
+  const { formattedProjectName, files, autoSyncFiles, autoSyncReady, serviceEndpoints } =
     useMonorepoEndpoints(projectName, projectId);
 
   // 3. Dynamic User-Created Terminal Sessions (Persistent across drawers/nodes)
@@ -153,6 +153,7 @@ export function Terminal({
     projectName,
     outputDir,
     files: autoSyncFiles,
+    ready: autoSyncReady,
   });
 
   // Download project as ZIP (Browser / fallback mode)

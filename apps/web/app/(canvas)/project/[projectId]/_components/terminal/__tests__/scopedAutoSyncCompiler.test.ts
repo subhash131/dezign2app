@@ -148,4 +148,32 @@ describe("scopedAutoSyncCompiler", () => {
       result.autoSyncFiles.some((f) => f.filename.startsWith("apps/")),
     ).toBe(true);
   });
+
+  it("refuses to compile a slim ArchitectureView langgraph summary before Studio hydrates", () => {
+    const slimLgNode: BackendNode = {
+      id: "lg-1",
+      type: "langgraph",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "LangGraph Agent",
+        studioNormalized: true,
+        agentDefinitions: [{ id: "agent_1", agentId: "agent_1", name: "agentNode" }],
+      },
+    };
+
+    const result = compileScopedFilesForAutoSync({
+      scope: { kind: "langgraph", nodeId: "lg-1" },
+      nodes: [slimLgNode],
+      edges: [],
+      endpoints: [],
+      events: [],
+      testCases: [],
+      formattedProjectName: "Test Monorepo",
+      personas: [],
+    });
+
+    expect(result.compileError).toBeNull();
+    expect(result.autoSyncFiles).toEqual([]);
+  });
 });
