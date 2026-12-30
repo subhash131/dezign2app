@@ -3,6 +3,7 @@ import type {
   BrowserLLMStreamBatch,
   CallBrowserLLMArgs,
 } from "./types";
+import { buildCustomLLMHeaders, resolveCustomChatCompletionsUrl } from "../langgraph";
 
 /**
  * Direct browser LLM invocation via client-side fetch.
@@ -17,6 +18,10 @@ export async function callBrowserLLM(args: CallBrowserLLMArgs): Promise<BrowserL
     systemPrompt,
     messages,
     customUrl,
+    method,
+    headersJson,
+    temperature,
+    maxTokens,
     responseFormat,
     streamEnabled = true,
   } = args;
@@ -35,30 +40,42 @@ export async function callBrowserLLM(args: CallBrowserLLMArgs): Promise<BrowserL
     }\nDo not include any conversational preamble, explanations, markdown backticks, or any text other than the JSON object itself.`;
   }
 
+  const resolvedTemperature = isStructured ? 0.2 : (temperature ?? 0.7);
   const streamBatches: BrowserLLMStreamBatch[] = [];
   let fullText = "";
   let idx = 0;
 
-  // 1. Custom / Local LLM (Ollama, local vLLM, etc.)
-  if (customUrl || provider === "custom") {
-    const url = customUrl || "http://localhost:11434/v1/chat/completions";
+  const isDefaultPresetUrl =
+    (provider === "groq" && customUrl === "https://api.groq.com/openai/v1/chat/completions") ||
+    (provider === "openai" && customUrl === "https://api.openai.com/v1/chat/completions") ||
+    (provider === "anthropic" && customUrl === "https://api.anthropic.com/v1/messages");
+
+  // 1. Custom / Local LLM (Ollama, local vLLM, OpenAI-compatible RAW API, etc.)
+  if (
+    provider === "custom" ||
+    provider === "ollama" ||
+    (customUrl && !isDefaultPresetUrl)
+  ) {
+    const url = resolveCustomChatCompletionsUrl(
+      customUrl || "http://localhost:11434/v1/chat/completions",
+    );
     const promptMessages = [
       { role: "system", content: effectiveSystemPrompt },
       ...messages.map((m) => ({ role: m.role, content: m.content })),
     ];
+    const headers = buildCustomLLMHeaders({ headersJson, apiKey, provider });
     let res: Response;
     try {
       res = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-        },
+        method: method || "POST",
+        headers,
         body: JSON.stringify({
           model: modelName,
           messages: promptMessages,
-          temperature: isStructured ? 0.2 : 0.7,
-          stream: true,
+          temperature: resolvedTemperature,
+          ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
+          stream: streamEnabled,
+          ...(isStructured ? { response_format: { type: "json_object" } } : {}),
         }),
       });
     } catch (netErr: unknown) {
@@ -72,42 +89,56 @@ export async function callBrowserLLM(args: CallBrowserLLMArgs): Promise<BrowserL
       throw new Error(`Custom LLM endpoint (${url}) returned HTTP ${res.status}: ${errText}`);
     }
 
+    if (!streamEnabled) {
+      const data = await res.json();
+      const content = data.choices?.[0]?.message?.content || "";
+      return { text: content, streamBatches: [] };
+    }
+
+    let rawBody = "";
     if (res.body) {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      const processSseLine = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed === "data: [DONE]") return;
+        if (!trimmed.startsWith("data: ")) return;
+        try {
+          const parsed = JSON.parse(trimmed.slice(6));
+          const delta = parsed.choices?.[0]?.delta?.content || "";
+          if (delta) fullText += delta;
+          streamBatches.push({
+            index: idx++,
+            delta,
+            content: fullText,
+            timestamp: new Date().toISOString(),
+            raw: parsed.choices?.[0],
+          });
+        } catch {}
+      };
       try {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          buffer += decoder.decode(value, { stream: true });
+          const chunkText = decoder.decode(value, { stream: true });
+          rawBody += chunkText;
+          buffer += chunkText;
           const lines = buffer.split("\n");
           buffer = lines.pop() || "";
           for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed || trimmed === "data: [DONE]") continue;
-            if (trimmed.startsWith("data: ")) {
-              try {
-                const parsed = JSON.parse(trimmed.slice(6));
-                const delta = parsed.choices?.[0]?.delta?.content || "";
-                if (delta) fullText += delta;
-                streamBatches.push({
-                  index: idx++,
-                  delta,
-                  content: fullText,
-                  timestamp: new Date().toISOString(),
-                  raw: parsed.choices?.[0],
-                });
-              } catch {}
-            }
+            processSseLine(line);
           }
+        }
+        if (buffer.trim()) {
+          processSseLine(buffer);
         }
       } catch {}
     }
 
     if (!fullText && streamBatches.length === 0) {
       try {
-        const data = await res.json();
+        const data = rawBody.trim() ? JSON.parse(rawBody) : await res.json();
         const content = data.choices?.[0]?.message?.content || "";
         return {
           text: content,
@@ -184,42 +215,50 @@ export async function callBrowserLLM(args: CallBrowserLLMArgs): Promise<BrowserL
       };
     }
 
+    let rawBody = "";
     if (res.body) {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      const processSseLine = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed === "data: [DONE]") return;
+        if (!trimmed.startsWith("data: ")) return;
+        try {
+          const parsed = JSON.parse(trimmed.slice(6));
+          const delta = parsed.choices?.[0]?.delta?.content || "";
+          if (delta) fullText += delta;
+          streamBatches.push({
+            index: idx++,
+            delta,
+            content: fullText,
+            timestamp: new Date().toISOString(),
+            raw: parsed.choices?.[0],
+          });
+        } catch {}
+      };
       try {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          buffer += decoder.decode(value, { stream: true });
+          const chunkText = decoder.decode(value, { stream: true });
+          rawBody += chunkText;
+          buffer += chunkText;
           const lines = buffer.split("\n");
           buffer = lines.pop() || "";
           for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed || trimmed === "data: [DONE]") continue;
-            if (trimmed.startsWith("data: ")) {
-              try {
-                const parsed = JSON.parse(trimmed.slice(6));
-                const delta = parsed.choices?.[0]?.delta?.content || "";
-                if (delta) fullText += delta;
-                streamBatches.push({
-                  index: idx++,
-                  delta,
-                  content: fullText,
-                  timestamp: new Date().toISOString(),
-                  raw: parsed.choices?.[0],
-                });
-              } catch {}
-            }
+            processSseLine(line);
           }
+        }
+        if (buffer.trim()) {
+          processSseLine(buffer);
         }
       } catch {}
     }
 
     if (!fullText && streamBatches.length === 0) {
       try {
-        const data = await res.json();
+        const data = rawBody.trim() ? JSON.parse(rawBody) : await res.json();
         const content = data.choices?.[0]?.message?.content || "";
         return {
           text: content,

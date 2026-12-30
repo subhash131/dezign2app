@@ -4,12 +4,15 @@ import type {
   LangGraphCanvasEdge,
   StepNode,
   StepNodeData,
-  LangGraphLLMNode,
   ToolNode,
   TransformerParameter,
 } from "@workspace/canvas";
 import { formatStreamingBatch, type StreamBatchItem } from "../streamFormatter";
-import { resolveConnectedToolsForNode } from "../langgraph";
+import {
+  resolveConnectedLLMForNode,
+  resolveConnectedToolsForNode,
+  resolveEffectiveLLMConfig,
+} from "../langgraph";
 import type {
   SimulationStepLogEntry,
   SimulationStepLogLevel,
@@ -49,10 +52,6 @@ export interface ExecuteStepNodeResult {
 
 function isStepExecutionStepNode(node: StepExecutionNode): node is StepNode {
   return node.type === "step";
-}
-
-function isStepExecutionLLMNode(node: StepExecutionNode): node is LangGraphLLMNode {
-  return node.type === "langgraph_llm";
 }
 
 function isStepExecutionToolNode(node: StepExecutionNode): node is ToolNode {
@@ -552,17 +551,50 @@ export async function executeStepNode(
         stepType === "evaluator"
       ) {
         // LLM sub-step
+        const { data: connectedLlmData } = resolveConnectedLLMForNode(
+          node.id,
+          nodes as LangGraphCanvasNode[],
+          edges,
+        );
         const stepRecord = typeof subStep === "object" && subStep !== null ? subStep : undefined;
         const modelCfg = stepRecord && "modelConfig" in stepRecord && typeof stepRecord.modelConfig === "object" && stepRecord.modelConfig !== null ? stepRecord.modelConfig : undefined;
         const prompt = modelCfg && "systemPrompt" in modelCfg && typeof modelCfg.systemPrompt === "string" ? modelCfg.systemPrompt : "Process inputs concisely.";
-        const subModel = modelCfg && "model" in modelCfg && typeof modelCfg.model === "string" ? modelCfg.model : modelName || "gpt-4o-mini";
+        const subModel = modelCfg && "model" in modelCfg && typeof modelCfg.model === "string" ? modelCfg.model : undefined;
+        const resolvedSubLlm = resolveEffectiveLLMConfig({
+          llmData: connectedLlmData,
+          nodeModelConfig: { model: subModel },
+          fallbackProvider: provider,
+          fallbackModelName: modelName,
+          fallbackApiKey: apiKey,
+        });
+        const effectiveSubProvider: ServerLLMProvider =
+          resolvedSubLlm.provider === "openai" ||
+          resolvedSubLlm.provider === "groq" ||
+          resolvedSubLlm.provider === "anthropic" ||
+          resolvedSubLlm.provider === "custom"
+            ? resolvedSubLlm.provider
+            : "custom";
+        const effectiveSubApiKey =
+          resolvedSubLlm.explicitApiKey ||
+          (effectiveSubProvider === "groq"
+            ? process.env.GROQ_API_KEY
+            : effectiveSubProvider === "openai"
+              ? process.env.OPENAI_API_KEY
+              : effectiveSubProvider === "anthropic"
+                ? process.env.ANTHROPIC_API_KEY
+                : undefined);
         addLog("llm", `Executing sub-step LLM call: "${subStep.name || `llm_${i}`}"`);
         const { text: responseText } = await callServerLLM({
-          provider,
-          apiKey,
-          modelName: subModel,
+          provider: effectiveSubProvider,
+          apiKey: effectiveSubApiKey,
+          modelName: resolvedSubLlm.model,
           systemPrompt: prompt,
           messages: [{ role: "user", content: JSON.stringify({ ...state, ...Object.fromEntries(stepOutputs) }) }],
+          customUrl: resolvedSubLlm.customUrl,
+          method: resolvedSubLlm.method,
+          headersJson: resolvedSubLlm.headersJson,
+          temperature: resolvedSubLlm.temperature,
+          maxTokens: resolvedSubLlm.maxTokens,
         });
         const outKey = subStep.outputVariable || subStep.id || `llm_step_${i}`;
         stepOutputs.set(outKey, responseText);
@@ -579,47 +611,38 @@ export async function executeStepNode(
       stepData.stepType === "summarizer" ||
       stepData.stepType === "evaluator"
     ) {
-      const llmEdge = edges.find(
-        (e) => e.target === node.id && e.targetHandle === "llm_in",
+      const { data: llmData } = resolveConnectedLLMForNode(
+        node.id,
+        nodes as LangGraphCanvasNode[],
+        edges,
       );
-      const llmCandidate = llmEdge ? nodes.find((n) => n.id === llmEdge.source) : null;
-      const llmNode: LangGraphLLMNode | null =
-        llmCandidate && isStepExecutionLLMNode(llmCandidate) ? llmCandidate : null;
-      const llmData = llmNode?.data;
 
-      const candidateProvider = llmData?.provider || provider;
-      let effectiveProvider: ServerLLMProvider = "groq";
-      if (candidateProvider === "openai") {
-        effectiveProvider = "openai";
-      } else if (candidateProvider === "groq") {
-        effectiveProvider = "groq";
-      } else if (candidateProvider === "anthropic") {
-        effectiveProvider = "anthropic";
-      } else if (candidateProvider === "custom") {
-        effectiveProvider = "custom";
-      }
+      const resolvedLlm = resolveEffectiveLLMConfig({
+        llmData,
+        nodeModelConfig: stepData.modelConfig,
+        fallbackProvider: provider,
+        fallbackModelName: modelName,
+        fallbackApiKey: apiKey,
+      });
 
-      const effectiveModel =
-        llmData?.model ||
-        stepData.modelConfig?.model ||
-        modelName ||
-        (effectiveProvider === "groq" ? "openai/gpt-oss-120b" : "gpt-4o-mini");
+      const effectiveProvider: ServerLLMProvider =
+        resolvedLlm.provider === "openai" ||
+        resolvedLlm.provider === "groq" ||
+        resolvedLlm.provider === "anthropic" ||
+        resolvedLlm.provider === "custom"
+          ? resolvedLlm.provider
+          : "custom";
+      const effectiveModel = resolvedLlm.model;
 
-      const rawStepApiKey =
-        stepData.modelConfig?.apiKeyHeader || llmData?.apiKeyHeader
-          ? String(
-              stepData.modelConfig?.apiKeyHeader || llmData?.apiKeyHeader,
-            )
-              .replace(/^Bearer\s+/i, "")
-              .trim()
-          : "";
-      const effectiveApiKey = rawStepApiKey ||
-        apiKey ||
+      const effectiveApiKey =
+        resolvedLlm.explicitApiKey ||
         (effectiveProvider === "groq"
           ? process.env.GROQ_API_KEY
           : effectiveProvider === "openai"
             ? process.env.OPENAI_API_KEY
-            : process.env.ANTHROPIC_API_KEY);
+            : effectiveProvider === "anthropic"
+              ? process.env.ANTHROPIC_API_KEY
+              : undefined);
 
       const systemPrompt =
         stepData.modelConfig?.systemPrompt ||
@@ -645,7 +668,11 @@ export async function executeStepNode(
         modelName: effectiveModel,
         systemPrompt,
         messages: msgs,
-        customUrl: llmData?.url || llmData?.baseUrl,
+        customUrl: resolvedLlm.customUrl,
+        method: resolvedLlm.method,
+        headersJson: resolvedLlm.headersJson,
+        temperature: resolvedLlm.temperature,
+        maxTokens: resolvedLlm.maxTokens,
       });
 
       latestAssistantResponse = responseText;

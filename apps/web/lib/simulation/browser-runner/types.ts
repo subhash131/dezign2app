@@ -72,6 +72,10 @@ export interface CallBrowserLLMArgs {
   systemPrompt: string;
   messages: GraphChatMessage[];
   customUrl?: string;
+  method?: string;
+  headersJson?: string;
+  temperature?: number;
+  maxTokens?: number;
   responseFormat?: LangGraphAgentResponseFormatConfig;
   streamEnabled?: boolean;
 }

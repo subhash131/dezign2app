@@ -126,4 +126,118 @@ describe("browserLangGraphRunner: Infinite Loop Guard", () => {
     expect(result.finalState.count).toBe(15);
     expect(result.finalState.notes).toBe("");
   });
+
+  it("dereferences langgraph_llm_ref to master langgraph_llm node in browser execution", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "Browser freeai response" } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const nodes: LangGraphCanvasNode[] = [
+        {
+          id: "START",
+          type: "start",
+          position: { x: 0, y: 0 },
+          data: { label: "START" },
+        },
+        {
+          id: "llm_freeai",
+          type: "langgraph_llm",
+          position: { x: -200, y: -150 },
+          data: {
+            label: "freeai",
+            llmId: "llm_freeai",
+            provider: "custom",
+            model: "auto/coding:free",
+            url: "https://www.freeai.com/api/v1",
+            apiKeyHeader: "freeai-browser-token",
+          },
+        },
+        {
+          id: "llm_ref_1",
+          type: "langgraph_llm_ref",
+          position: { x: 100, y: -100 },
+          data: {
+            label: "freeai (Ref)",
+            refId: "llm_ref_1",
+            llmRef: "llm_freeai",
+          },
+        },
+        {
+          id: "agentNode",
+          type: "langgraph_node",
+          position: { x: 250, y: 0 },
+          data: {
+            label: "agentNode",
+            name: "agentNode",
+            systemPrompt: "You are a precise Calculator Agent.",
+            llmConfig: { enabled: true },
+          },
+        },
+        {
+          id: "END",
+          type: "end",
+          position: { x: 500, y: 0 },
+          data: { label: "END" },
+        },
+      ];
+
+      const edges: LangGraphCanvasEdge[] = [
+        { id: "e_start", source: "START", target: "agentNode" },
+        { id: "e_end", source: "agentNode", target: "END" },
+        {
+          id: "e_llm",
+          source: "llm_ref_1",
+          sourceHandle: "llm_out",
+          target: "agentNode",
+          targetHandle: "llm_in",
+        },
+      ];
+
+      const stateChannels: LangGraphStateChannel[] = [
+        { key: "messages", type: "messages", reducer: "add_messages", defaultValue: [] },
+      ];
+
+      const result = await executeBrowserLangGraph({
+        nodes,
+        edges,
+        stateChannels,
+        inputChannels: [],
+        inputValues: { messages: [{ role: "user", content: "hi" }] },
+        threadId: "test-llm-ref-browser",
+        provider: "groq",
+        modelName: "openai/gpt-oss-120b",
+        apiKey: "groq-fallback-key",
+      });
+
+      expect(result.error).toBeUndefined();
+      expect(result.latestAssistantResponse).toBe("Browser freeai response");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const [calledUrl, calledInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(calledUrl).toBe("https://www.freeai.com/api/v1/chat/completions");
+      expect(calledInit.headers).toMatchObject({
+        "Content-Type": "application/json",
+        Authorization: "Bearer freeai-browser-token",
+      });
+      const parsedBody = JSON.parse(String(calledInit.body));
+      expect(parsedBody.model).toBe("auto/coding:free");
+
+      const agentTrace = result.trace.find((t) => t.nodeId === "agentNode");
+      expect(agentTrace?.output).toMatchObject({
+        llmRequest: {
+          provider: "custom",
+          model: "auto/coding:free",
+        },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

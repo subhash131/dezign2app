@@ -9,12 +9,13 @@ import type {
   LangGraphCanvasEdge,
   LangGraphStateChannel,
   AgentNodeData,
-  LangGraphLLMNodeData,
   MiddlewareNodeData,
 } from "@workspace/canvas";
 import {
   extractJsonFromText,
+  resolveConnectedLLMForNode,
   resolveConnectedToolsForNode,
+  resolveEffectiveLLMConfig,
   resolveStructuredFieldValue,
 } from "../langgraph";
 import { formatStreamingBatch, type StreamBatchItem } from "../streamFormatter";
@@ -102,12 +103,12 @@ export async function executeAgentNode(
   const pipelineSteps = agentData.pipelineSteps;
   const hasPipelineSteps = Array.isArray(pipelineSteps) && pipelineSteps.length > 0;
 
-  // Detect LLM node connected to this agent
-  const llmEdge = edges.find(
-    (e) => e.target === node.id && e.targetHandle === "llm_in",
+  // Detect LLM node connected to this agent (dereferencing langgraph_llm_ref if needed)
+  const { node: llmNode, data: llmData } = resolveConnectedLLMForNode(
+    node.id,
+    nodes,
+    edges,
   );
-  const llmNode = llmEdge ? nodes.find((n) => n.id === llmEdge.source) : null;
-  const llmData = llmNode?.data as LangGraphLLMNodeData | undefined;
 
   // Is LLM actually enabled/configured for this node?
   const isExplicitlyDisabled = agentData.llmConfig?.enabled === false;
@@ -139,22 +140,31 @@ export async function executeAgentNode(
     );
   }
 
-  const effectiveProvider =
-    (llmData?.provider as typeof provider) || provider || "groq";
-  const effectiveModel =
-    llmData?.model ||
-    modelName ||
-    (effectiveProvider === "groq"
-      ? "openai/gpt-oss-120b"
-      : effectiveProvider === "openai"
-        ? "gpt-4o-mini"
-        : "claude-3-5-sonnet-20241022");
+  const resolvedLlm = resolveEffectiveLLMConfig({
+    llmData,
+    nodeModelConfig: {
+      provider: agentData.llmConfig?.provider || agentData.modelConfig?.provider,
+      model: agentData.llmConfig?.model || agentData.modelConfig?.model,
+      temperature:
+        agentData.llmConfig?.temperature ?? agentData.modelConfig?.temperature,
+      apiKeyHeader: agentData.modelConfig?.apiKeyHeader,
+    },
+    fallbackProvider: provider,
+    fallbackModelName: modelName,
+    fallbackApiKey: apiKey,
+  });
 
-  const rawApiKey = llmData?.apiKeyHeader
-    ? String(llmData.apiKeyHeader).replace(/^Bearer\s+/i, "").trim()
-    : "";
-  const effectiveApiKey = rawApiKey ||
-    apiKey ||
+  const effectiveProvider: typeof provider =
+    resolvedLlm.provider === "openai" ||
+    resolvedLlm.provider === "groq" ||
+    resolvedLlm.provider === "anthropic" ||
+    resolvedLlm.provider === "custom"
+      ? resolvedLlm.provider
+      : "custom";
+  const effectiveModel = resolvedLlm.model;
+
+  const effectiveApiKey =
+    resolvedLlm.explicitApiKey ||
     (effectiveProvider === "groq"
       ? process.env.GROQ_API_KEY
       : effectiveProvider === "openai"
@@ -374,7 +384,11 @@ export async function executeAgentNode(
       modelName: effectiveModel,
       systemPrompt: effectivePrompt,
       messages,
-      customUrl: llmData?.url || llmData?.baseUrl,
+      customUrl: resolvedLlm.customUrl,
+      method: resolvedLlm.method,
+      headersJson: resolvedLlm.headersJson,
+      temperature: resolvedLlm.temperature,
+      maxTokens: resolvedLlm.maxTokens,
       responseFormat,
       streamEnabled,
     });

@@ -2,14 +2,18 @@ import type {
   AgentNodeData,
   MiddlewareNodeData,
 } from "@workspace/canvas";
-import { extractJsonFromText, resolveConnectedToolsForNode } from "../langgraph";
+import {
+  extractJsonFromText,
+  resolveConnectedLLMForNode,
+  resolveConnectedToolsForNode,
+  resolveEffectiveLLMConfig,
+} from "../langgraph";
 import { formatStreamingBatch, type StreamBatchItem } from "../streamFormatter";
 import { callBrowserLLM } from "./llm";
 import {
   clone,
   extractMessages,
   interpolateBrowserPrompt,
-  isLangGraphLLMNode,
   getEnvKeyForProvider,
   applyAgentStateUpdates,
 } from "./state";
@@ -50,12 +54,12 @@ export async function executeBrowserAgentNode(
   const pipelineSteps = agentData.pipelineSteps;
   const hasPipelineSteps = Array.isArray(pipelineSteps) && pipelineSteps.length > 0;
 
-  // Detect LLM node connected to this agent on the canvas
-  const llmEdge = edges.find(
-    (e) => e.target === node.id && e.targetHandle === "llm_in",
+  // Detect LLM node connected to this agent on the canvas (dereferencing langgraph_llm_ref if needed)
+  const { node: llmNode, data: llmData } = resolveConnectedLLMForNode(
+    node.id,
+    nodes,
+    edges,
   );
-  const llmNode = llmEdge ? nodes.find((n) => n.id === llmEdge.source) : null;
-  const llmData = isLangGraphLLMNode(llmNode) ? llmNode.data : undefined;
 
   // Is LLM actually enabled/configured for this node?
   const isExplicitlyDisabled = agentData.llmConfig?.enabled === false;
@@ -97,23 +101,25 @@ export async function executeBrowserAgentNode(
     );
   }
 
-  const effectiveProvider: LangGraphSimulationProvider =
-    llmData?.provider || provider || "groq";
-  const effectiveModel =
-    llmData?.model ||
-    modelName ||
-    (effectiveProvider === "groq"
-      ? "openai/gpt-oss-120b"
-      : effectiveProvider === "openai"
-      ? "gpt-4o-mini"
-      : "claude-3-5-sonnet-20241022");
+  const resolvedLlm = resolveEffectiveLLMConfig({
+    llmData,
+    nodeModelConfig: {
+      provider: agentData.llmConfig?.provider || agentData.modelConfig?.provider,
+      model: agentData.llmConfig?.model || agentData.modelConfig?.model,
+      temperature:
+        agentData.llmConfig?.temperature ?? agentData.modelConfig?.temperature,
+      apiKeyHeader: agentData.modelConfig?.apiKeyHeader,
+    },
+    fallbackProvider: provider,
+    fallbackModelName: modelName,
+    fallbackApiKey: apiKey,
+  });
 
-  // Prefer passed apiKey, then LLM node apiKeyHeader, then localStorage, then NEXT_PUBLIC env
-  const rawApiKeyHeader =
-    typeof llmData?.apiKeyHeader === "string"
-      ? llmData.apiKeyHeader.replace(/^Bearer\s+/i, "").trim()
-      : "";
-  let effectiveApiKey = apiKey || rawApiKeyHeader || undefined;
+  const effectiveProvider: LangGraphSimulationProvider = resolvedLlm.provider;
+  const effectiveModel = resolvedLlm.model;
+
+  // Prefer explicit node/compatible key, then localStorage, then NEXT_PUBLIC env
+  let effectiveApiKey = resolvedLlm.explicitApiKey;
   if (!effectiveApiKey && typeof window !== "undefined") {
     const envKey = getEnvKeyForProvider(effectiveProvider);
     effectiveApiKey =
@@ -126,7 +132,7 @@ export async function executeBrowserAgentNode(
     effectiveApiKey = process.env.NEXT_PUBLIC_GROQ_API_KEY;
   }
 
-  if (isLlmActive && !effectiveApiKey && effectiveProvider !== "custom") {
+  if (isLlmActive && !effectiveApiKey && effectiveProvider !== "custom" && effectiveProvider !== "ollama") {
     throw new Error(
       `Missing API Key: Agent node "${nodeName}" requires a valid ${effectiveProvider.toUpperCase()} API key. Please enter your API key in the toolbar.`,
     );
@@ -288,7 +294,11 @@ export async function executeBrowserAgentNode(
       modelName: effectiveModel,
       systemPrompt: interpolateBrowserPrompt(systemPrompt, state),
       messages,
-      customUrl: llmData?.url || llmData?.baseUrl,
+      customUrl: resolvedLlm.customUrl,
+      method: resolvedLlm.method,
+      headersJson: resolvedLlm.headersJson,
+      temperature: resolvedLlm.temperature,
+      maxTokens: resolvedLlm.maxTokens,
       responseFormat,
       streamEnabled,
     });

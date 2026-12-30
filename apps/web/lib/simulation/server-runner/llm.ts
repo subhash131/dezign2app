@@ -2,6 +2,7 @@ import Groq from "groq-sdk";
 import type { LangGraphAgentResponseFormatConfig } from "@workspace/canvas";
 import type { ServerLLMProvider, ServerLLMResult, ServerLLMStreamBatch } from "./types";
 import { recordGroqSdkUsage } from "@/lib/ai/usageTracker";
+import { buildCustomLLMHeaders, resolveCustomChatCompletionsUrl } from "../langgraph";
 
 export interface CallServerLLMParams {
   provider: ServerLLMProvider;
@@ -10,6 +11,10 @@ export interface CallServerLLMParams {
   systemPrompt: string;
   messages: Array<{ role: string; content: string }>;
   customUrl?: string;
+  method?: string;
+  headersJson?: string;
+  temperature?: number;
+  maxTokens?: number;
   responseFormat?: LangGraphAgentResponseFormatConfig;
   streamEnabled?: boolean;
 }
@@ -22,6 +27,10 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
     systemPrompt,
     messages,
     customUrl,
+    method,
+    headersJson,
+    temperature,
+    maxTokens,
     responseFormat,
     streamEnabled = true,
   } = args;
@@ -35,6 +44,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
       schemaStr || '{"aiResponse": "string"}'
     }\nDo not include any conversational preamble, explanations, markdown backticks, or any text other than the JSON object itself.`;
   }
+
+  const resolvedTemperature = isStructured ? 0.2 : (temperature ?? 0.7);
 
   // 1. Groq (streaming & non-streaming)
   if (provider === "groq") {
@@ -60,7 +71,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
       const completion = await groq.chat.completions.create({
         model: resolvedModel,
         messages: promptMessages,
-        temperature: isStructured ? 0.2 : 0.7,
+        temperature: resolvedTemperature,
+        ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
         stream: false,
         ...(isStructured ? { response_format: { type: "json_object" as const } } : {}),
       });
@@ -87,7 +99,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
       const stream = await groq.chat.completions.create({
         model: resolvedModel,
         messages: promptMessages,
-        temperature: isStructured ? 0.2 : 0.7,
+        temperature: resolvedTemperature,
+        ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
         stream: true,
         ...(isStructured ? { response_format: { type: "json_object" as const } } : {}),
       });
@@ -139,7 +152,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
       const completion = await groq.chat.completions.create({
         model: resolvedModel,
         messages: promptMessages,
-        temperature: isStructured ? 0.2 : 0.7,
+        temperature: resolvedTemperature,
+        ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
         stream: false,
         ...(isStructured ? { response_format: { type: "json_object" as const } } : {}),
       });
@@ -174,39 +188,35 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
   }
 
   // 2. OpenAI & Anthropic & Custom HTTP
-  const url =
+  const rawUrl =
     customUrl ||
     (provider === "openai"
       ? "https://api.openai.com/v1/chat/completions"
       : provider === "anthropic"
         ? "https://api.anthropic.com/v1/messages"
         : "http://localhost:11434/v1/chat/completions");
+  const url =
+    provider === "anthropic" ? rawUrl : resolveCustomChatCompletionsUrl(rawUrl);
 
   const promptMessages = [
     { role: "system", content: effectiveSystemPrompt },
     ...messages.map((m) => ({ role: m.role, content: m.content })),
   ];
 
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (apiKey) {
-    if (provider === "anthropic") {
-      headers["x-api-key"] = apiKey;
-      headers["anthropic-version"] = "2023-06-01";
-    } else {
-      headers["Authorization"] = `Bearer ${apiKey}`;
-    }
-  }
+  const headers = buildCustomLLMHeaders({
+    headersJson,
+    apiKey,
+    provider,
+  });
 
   const res = await fetch(url, {
-    method: "POST",
+    method: method || "POST",
     headers,
     body: JSON.stringify(
       provider === "anthropic"
         ? {
             model: modelName,
-            max_tokens: 2048,
+            max_tokens: maxTokens ?? 2048,
             system: effectiveSystemPrompt,
             messages: messages.map((m) => ({
               role: m.role === "assistant" ? "assistant" : "user",
@@ -217,7 +227,8 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
         : {
             model: modelName,
             messages: promptMessages,
-            temperature: isStructured ? 0.2 : 0.7,
+            temperature: resolvedTemperature,
+            ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
             stream: streamEnabled,
             ...(isStructured
               ? { response_format: { type: "json_object" } }
@@ -227,8 +238,9 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
   });
 
   if (!res.ok) {
+    const errBody = await res.text();
     throw new Error(
-      `${provider.toUpperCase()} API returned HTTP ${res.status}: ${await res.text()}`,
+      `${provider.toUpperCase()} API (${url}) returned HTTP ${res.status}: ${errBody || res.statusText || "Request failed"}`,
     );
   }
 
@@ -247,65 +259,77 @@ export async function callServerLLM(args: CallServerLLMParams): Promise<ServerLL
   const streamBatches: ServerLLMStreamBatch[] = [];
   let fullText = "";
   let idx = 0;
+  let rawBody = "";
 
   if (res.body) {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
 
+    const processSseLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed === "data: [DONE]") return;
+      if (!trimmed.startsWith("data: ")) return;
+      const dataStr = trimmed.slice(6).trim();
+      try {
+        const parsed = JSON.parse(dataStr) as {
+          type?: string;
+          delta?: { text?: string };
+          choices?: Array<{ delta?: { content?: string } }>;
+        };
+        let delta = "";
+        if (provider === "anthropic") {
+          if (parsed.type === "content_block_delta") {
+            delta = parsed.delta?.text || "";
+          }
+        } else {
+          delta = parsed.choices?.[0]?.delta?.content || "";
+        }
+        if (delta) {
+          fullText += delta;
+        }
+        streamBatches.push({
+          index: idx++,
+          delta,
+          content: fullText,
+          timestamp: new Date().toISOString(),
+          raw: parsed,
+        });
+      } catch {
+        // ignore non-json SSE lines
+      }
+    };
+
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+        const chunkText = decoder.decode(value, { stream: true });
+        rawBody += chunkText;
+        buffer += chunkText;
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
 
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed || trimmed === "data: [DONE]") continue;
-
-          if (trimmed.startsWith("data: ")) {
-            const dataStr = trimmed.slice(6).trim();
-            try {
-              const parsed = JSON.parse(dataStr) as {
-                type?: string;
-                delta?: { text?: string };
-                choices?: Array<{ delta?: { content?: string } }>;
-              };
-              let delta = "";
-              if (provider === "anthropic") {
-                if (parsed.type === "content_block_delta") {
-                  delta = parsed.delta?.text || "";
-                }
-              } else {
-                delta = parsed.choices?.[0]?.delta?.content || "";
-              }
-              if (delta) {
-                fullText += delta;
-              }
-              streamBatches.push({
-                index: idx++,
-                delta,
-                content: fullText,
-                timestamp: new Date().toISOString(),
-                raw: parsed,
-              });
-            } catch {
-              // ignore non-json SSE lines
-            }
-          }
+          processSseLine(line);
         }
+      }
+      if (buffer.trim()) {
+        processSseLine(buffer);
       }
     } catch {
       // Stream reading ended
     }
   }
 
-  // Fallback if reader didn't yield batches (e.g. non-streaming endpoint response)
+  // Fallback if reader didn't yield batches (e.g. non-streaming JSON endpoint response)
   if (!fullText && streamBatches.length === 0) {
     try {
-      const json = (await res.json()) as {
+      const json = (
+        rawBody.trim()
+          ? JSON.parse(rawBody)
+          : await res.json()
+      ) as {
         content?: Array<{ text?: string }>;
         choices?: Array<{ message?: { content?: string } }>;
       };
