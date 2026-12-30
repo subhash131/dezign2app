@@ -21,6 +21,7 @@ import {
 } from "@workspace/canvas";
 import { BackendEdge, BackendNode } from "@/types/canvas";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import { toast } from "sonner";
 import {
   StudioCatalogDataOption,
@@ -362,11 +363,16 @@ export function useStudioPersistence({
       }
 
       scheduleDebouncedSave(`sections:${targetId}`, 250, () => {
+        useDiskSyncStore.getState().beginLocalMutation(projectId);
         void patchNodeData({
           projectId: projectId as Id<"projects">,
           nodeId: targetId,
           patch: { sections: projectedSections },
-        }).catch(() => {});
+        })
+          .catch(() => {})
+          .finally(() => {
+            useDiskSyncStore.getState().endLocalMutation(projectId);
+          });
       });
     },
     [
@@ -432,6 +438,7 @@ export function useStudioPersistence({
       const flatRecords = flattenStudioTreeToRecords(pageNodeId, normalizedRoot);
 
       scheduleDebouncedSave(`tree:${pageNodeId}`, 400, () => {
+        useDiskSyncStore.getState().beginLocalMutation(projectId);
         void syncPageStudioNodes({
           projectId: projectId as Id<"projects">,
           pageNodeId,
@@ -440,7 +447,11 @@ export function useStudioPersistence({
           studioSchemaVersion: 2,
           ...(layoutScope ? { layoutScope } : {}),
           nodes: flatRecords,
-        }).catch(() => {});
+        })
+          .catch(() => {})
+          .finally(() => {
+            useDiskSyncStore.getState().endLocalMutation(projectId);
+          });
       });
 
       if (!options?.skipSectionProjection) {
@@ -678,11 +689,16 @@ export function useStudioPersistence({
           },
         });
       }
+      useDiskSyncStore.getState().beginLocalMutation(projectId);
       void patchNodeData({
         projectId: projectId as Id<"projects">,
         nodeId: targetId,
         patch: { sections: nextSections, metadata: nextMeta },
-      }).catch(() => {});
+      })
+        .catch(() => {})
+        .finally(() => {
+          useDiskSyncStore.getState().endLocalMutation(projectId);
+        });
     },
     [
       activeTargetNode.id,
@@ -767,13 +783,18 @@ export function useStudioPersistence({
           updatedAt: now,
         },
       }));
+      useDiskSyncStore.getState().beginLocalMutation(projectId);
       void upsertStudioDocument({
         projectId: projectId as Id<"projects">,
         nodeId: effectiveWebAppNode.id,
         docType: "webapp",
         studioSchemaVersion: 2,
         customComponents: nextCustom,
-      }).catch(() => {});
+      })
+        .catch(() => {})
+        .finally(() => {
+          useDiskSyncStore.getState().endLocalMutation(projectId);
+        });
       toast.success(`Saved custom component "${component.name}"`);
     },
     [effectiveWebAppNode, customComponents, studioDocsMap, upsertStudioDocument, projectId],
@@ -820,13 +841,18 @@ export function useStudioPersistence({
       }
       const webAppNodeId = effectiveWebAppNode.id;
       scheduleDebouncedSave(`theme:${webAppNodeId}`, 400, () => {
+        useDiskSyncStore.getState().beginLocalMutation(projectId);
         void upsertStudioDocument({
           projectId: projectId as Id<"projects">,
           nodeId: webAppNodeId,
           docType: "webapp",
           studioSchemaVersion: 2,
           themeTokens: nextTokens,
-        }).catch(() => {});
+        })
+          .catch(() => {})
+          .finally(() => {
+            useDiskSyncStore.getState().endLocalMutation(projectId);
+          });
       });
     },
     [

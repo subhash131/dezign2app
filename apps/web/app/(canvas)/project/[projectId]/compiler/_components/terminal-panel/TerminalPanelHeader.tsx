@@ -20,6 +20,7 @@ import { Button } from "@workspace/ui/components/button";
 import { TerminalPanelTab } from "@workspace/canvas/types";
 import { TerminalSession } from "../../../_components/terminal/types";
 import { AutoSyncStatus } from "../../../_components/terminal/hooks/useAutoDiskSync";
+import type { HardSyncPendingReason } from "@/lib/stores/diskSyncStore";
 import { formatDistanceToNow } from "date-fns";
 
 export interface TerminalPanelHeaderProps {
@@ -42,6 +43,8 @@ export interface TerminalPanelHeaderProps {
   downloadingZip?: boolean;
   syncStatus?: AutoSyncStatus;
   lastSyncedAt?: Date | null;
+  hardSyncPending?: boolean;
+  hardSyncReason?: HardSyncPendingReason;
   onForceSync?: () => void;
 }
 
@@ -62,6 +65,8 @@ export function TerminalPanelHeader({
   downloadingZip = false,
   syncStatus = "idle",
   lastSyncedAt,
+  hardSyncPending = false,
+  hardSyncReason,
   onForceSync,
 }: TerminalPanelHeaderProps) {
   const isWin =
@@ -168,20 +173,27 @@ export function TerminalPanelHeader({
       {/* Right: VS Code Panel Actions */}
       <div className="flex items-center gap-1">
 
-        {/* Real-time Auto-Sync Status Badge (Electron only) */}
+        {/* Hard Sync + Scoped Auto-Sync Status Button (Electron only) */}
         {inElectron && outputDir && onForceSync && (
           <button
             type="button"
             onClick={onForceSync}
-            className="flex items-center gap-1.5 h-6 px-2 text-[10px] rounded bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 text-slate-300 transition-colors"
+            disabled={syncStatus === "syncing"}
+            className={`flex items-center gap-1.5 h-6 px-2 text-[10px] rounded border transition-colors relative ${
+              hardSyncPending && syncStatus !== "syncing"
+                ? "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/50 text-amber-200"
+                : "bg-slate-800/80 hover:bg-slate-700/80 border-slate-700 text-slate-300"
+            }`}
             title={
               syncStatus === "syncing"
-                ? "Syncing canvas changes to disk..."
-                : syncStatus === "synced"
-                  ? `Live synced to disk at ${formattedSyncTime || "just now"}. Click to force re-sync.`
-                  : syncStatus === "error"
-                    ? "Sync error occurred. Click to retry."
-                    : "Auto-sync active. Click to force sync."
+                ? "Hard syncing all pages to disk..."
+                : hardSyncPending
+                  ? `${hardSyncReason === "mcp" ? "Updated via MCP" : hardSyncReason === "ai" ? "Updated via AI Architect" : "Project updated"} — click to Hard Sync all pages to disk.`
+                  : syncStatus === "synced"
+                    ? `Scoped auto-save active (last synced ${formattedSyncTime || "just now"}). Click to Hard Sync all pages.`
+                    : syncStatus === "error"
+                      ? "Sync error occurred. Click to Hard Sync."
+                      : "Scoped auto-save active. Click to Hard Sync all pages."
             }
           >
             {syncStatus === "syncing" ? (
@@ -189,6 +201,14 @@ export function TerminalPanelHeader({
                 <RefreshCw className="w-3 h-3 text-sky-400 animate-spin" />
                 <span className="text-sky-300 font-mono hidden md:inline">
                   Syncing...
+                </span>
+              </>
+            ) : hardSyncPending ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                <FolderSync className="w-3 h-3 text-amber-400" />
+                <span className="text-amber-200 font-mono font-semibold hidden md:inline">
+                  Hard Sync
                 </span>
               </>
             ) : syncStatus === "synced" ? (
@@ -209,7 +229,7 @@ export function TerminalPanelHeader({
               <>
                 <Zap className="w-3 h-3 text-slate-400" />
                 <span className="text-slate-400 font-mono hidden md:inline">
-                  Auto-Sync
+                  Hard Sync
                 </span>
               </>
             )}

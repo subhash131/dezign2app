@@ -6,6 +6,7 @@ import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
 import { toast } from "sonner";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
+import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import { AiChatCheckpoint, Message } from "./types";
 
 interface UseProjectChatsOptions {
@@ -192,6 +193,7 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
           checkpointId,
         });
         useBackendCanvasStore.getState().setPreviewMode(false);
+        useDiskSyncStore.getState().markHardSyncPending(projectId, "ai");
         const studioSummary =
           res.restoredStudioNodesCount > 0 || res.restoredStudioDocsCount > 0
             ? `, ${res.restoredStudioNodesCount} studio nodes`
@@ -221,6 +223,7 @@ export function useProjectChats({ projectId }: UseProjectChatsOptions) {
           checkpointId,
         });
         useBackendCanvasStore.getState().setPreviewMode(false);
+        useDiskSyncStore.getState().markHardSyncPending(projectId, "ai");
         const studioSummary =
           res.restoredStudioNodesCount > 0 || res.restoredStudioDocsCount > 0
             ? `, ${res.restoredStudioNodesCount} studio nodes`

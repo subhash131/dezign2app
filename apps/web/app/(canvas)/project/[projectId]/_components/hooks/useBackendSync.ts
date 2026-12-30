@@ -10,6 +10,7 @@ import {
   EventWithNode,
   IdentityProviderWithNode,
 } from "@/lib/stores/backendCanvasStore";
+import { useDiskSyncStore } from "@/lib/stores/diskSyncStore";
 import {
   ensureLangGraphDataReachability,
   hasLegacyEmbeddedLangGraphData,
@@ -957,6 +958,7 @@ export function useBackendSync(
       );
 
       try {
+        useDiskSyncStore.getState().beginLocalMutation(projectId);
         // 1. Execute all removals first so old edges and nodes in Convex are removed before any upserts
         await Promise.all([
           ...uniqueEdgeRemovals.map((id) =>
@@ -1250,6 +1252,8 @@ export function useBackendSync(
         );
       } catch (err) {
         console.error("Canvas backend sync failed:", err);
+      } finally {
+        useDiskSyncStore.getState().endLocalMutation(projectId);
       }
     }, 500);
 
