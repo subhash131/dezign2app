@@ -1,5 +1,5 @@
 import React from "react";
-import { MessageSquare, ChevronDown, ChevronUp, GitBranch, Plus } from "lucide-react";
+import { MessageSquare, ChevronDown, ChevronUp, GitBranch, Plus, Play, RotateCcw, Loader2 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
@@ -20,6 +20,8 @@ export interface TestingInputsSectionProps {
   chatMessage: string;
   setChatMessage: (msg: string) => void;
   handleExecute: (overrideMsg?: string) => void;
+  isRunning?: boolean;
+  handleClearThread?: () => void;
   isInputCollapsed: boolean;
   setIsInputCollapsed: React.Dispatch<React.SetStateAction<boolean>>;
   threadId: string;
@@ -35,6 +37,8 @@ export function TestingInputsSection({
   chatMessage,
   setChatMessage,
   handleExecute,
+  isRunning = false,
+  handleClearThread,
   isInputCollapsed,
   setIsInputCollapsed,
   threadId,
@@ -209,6 +213,39 @@ export function TestingInputsSection({
           ))}
         </>
       )}
+
+      {/* ── Action Buttons ── */}
+      <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-border/40">
+        {handleClearThread && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-[10px] px-2 text-muted-foreground hover:text-foreground"
+            onClick={handleClearThread}
+            title="Clear checkpoints for active thread"
+          >
+            <RotateCcw className="w-3 h-3 mr-1" /> Clear
+          </Button>
+        )}
+        <Button
+          size="sm"
+          className="h-7 text-xs px-3 font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm gap-1.5"
+          disabled={isRunning}
+          onClick={() => handleExecute()}
+        >
+          {isRunning ? (
+            <>
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>Running...</span>
+            </>
+          ) : (
+            <>
+              <Play className="w-3 h-3 fill-current" />
+              <span>Run Graph</span>
+            </>
+          )}
+        </Button>
+      </div>
     </div>
   );
 }

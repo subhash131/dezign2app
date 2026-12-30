@@ -79,6 +79,10 @@ import type { LangGraphStepConfig } from "@/types/canvas";
 
 import { useConnectedRoutes } from "./LangGraphNode";
 import { detectInfiniteLoops, type LoopWarning } from "./langgraph-canvas/utils/loopDetection";
+import {
+  validateGraphConnectivity,
+  type GraphNodeError,
+} from "./langgraph-canvas/utils/graphValidation";
 
 const langGraphCanvasEdgeTypes = {
   "langgraph-reference": LangGraphReferenceEdge,
@@ -530,6 +534,15 @@ export function LangGraphStudioView({
     return detectInfiniteLoops({ nodes: stableTopologyNodes, edges });
   }, [stableTopologyNodes, edges]);
 
+  const graphErrorsMap = useMemo(() => {
+    return validateGraphConnectivity({ nodes: stableTopologyNodes, edges });
+  }, [stableTopologyNodes, edges]);
+
+  const graphErrorList = useMemo(
+    () => Array.from(graphErrorsMap.values()),
+    [graphErrorsMap],
+  );
+
   const activeNodeIds = useSimulationStore((s) => s.activeNodeIds);
   const activeEdgeIds = useSimulationStore((s) => s.activeEdgeIds);
   const currentNodeId = useSimulationStore((s) => s.currentNodeId);
@@ -616,6 +629,7 @@ export function LangGraphStudioView({
         isCurrent: boolean;
         isActive: boolean;
         loopWarning: LoopWarning | undefined;
+        graphError: GraphNodeError | undefined;
         result: LangGraphCanvasNode;
       }
     >(),
@@ -656,6 +670,7 @@ export function LangGraphStudioView({
       const isCurrent = currentNodeId === n.id;
       const isActive = activeNodeSet.has(n.id);
       const loopWarning = loopWarningMap.get(n.id);
+      const graphError = graphErrorsMap.get(n.id);
 
       const cached = cache.get(n);
       if (
@@ -663,7 +678,8 @@ export function LangGraphStudioView({
         cached.isSelected === isSelected &&
         cached.isCurrent === isCurrent &&
         cached.isActive === isActive &&
-        cached.loopWarning === loopWarning
+        cached.loopWarning === loopWarning &&
+        cached.graphError === graphError
       ) {
         return cached.result;
       }
@@ -672,12 +688,17 @@ export function LangGraphStudioView({
       const baseRounded = "rounded-xl";
 
       const existingLoopWarning = (n.data as Record<string, unknown> | undefined)?.loopWarning;
+      const existingGraphError = (n.data as Record<string, unknown> | undefined)?.graphError;
       const nextData =
-        loopWarning === undefined && existingLoopWarning === undefined
+        loopWarning === undefined &&
+        existingLoopWarning === undefined &&
+        graphError === undefined &&
+        existingGraphError === undefined
           ? n.data
           : {
             ...n.data,
             loopWarning,
+            graphError,
           };
 
       const existingClass = n.className || "";
@@ -701,10 +722,10 @@ export function LangGraphStudioView({
             }`,
         }) as LangGraphCanvasNode;
 
-      cache.set(n, { isSelected, isCurrent, isActive, loopWarning, result });
+      cache.set(n, { isSelected, isCurrent, isActive, loopWarning, graphError, result });
       return result;
     });
-  }, [nodes, activeNodeIds, currentNodeId, loopWarnings, selectedNodeId]);
+  }, [nodes, activeNodeIds, currentNodeId, loopWarnings, graphErrorsMap, selectedNodeId]);
 
   const runGraphTestCase = async (testCase: SimulationTestCase) => {
     // If the test case has explicit mock overrides configured, simulate with those mocks.
@@ -1010,6 +1031,34 @@ export function LangGraphStudioView({
         terminalOpen={terminalOpen}
         onToggleTerminal={toggleTerminal}
       />
+
+      {/* Graph Connectivity Error Banner */}
+      {graphErrorList.length > 0 && (
+        <div className="bg-destructive/15 border-b border-destructive/30 px-4 py-1.5 flex items-center justify-between text-xs text-destructive font-medium backdrop-blur-sm z-20">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              {graphErrorList.length === 1
+                ? `Invalid graph: "${graphNodeLabels[graphErrorList[0]!.nodeId] || graphErrorList[0]!.nodeId}" — ${graphErrorList[0]!.message}`
+                : `Invalid graph: ${graphErrorList.length} agent/step nodes are disconnected or unreachable between START and END.`}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {graphErrorList.slice(0, 3).map((err) => (
+              <Button
+                key={err.nodeId}
+                size="sm"
+                variant="outline"
+                className="h-6 text-[11px] px-2 py-0 border-destructive/40 text-destructive hover:bg-destructive/20 cursor-pointer"
+                onClick={() => openNodeInspector(err.nodeId)}
+                title={err.message}
+              >
+                {graphNodeLabels[err.nodeId] || err.nodeId}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Checkpointer Configuration Warning Banner */}
       {checkpointerMissingError && (

@@ -484,9 +484,6 @@ export function StartNodeTestingTab({
         executionMode={executionMode}
         setExecutionMode={setExecutionMode}
         memoryConfig={memoryConfig}
-        isRunning={isRunning}
-        handleClearThread={handleClearThread}
-        handleExecute={handleExecute}
         threadId={threadId}
         setThreadId={handleThreadIdChange}
         knownThreads={knownThreads}
@@ -568,6 +565,8 @@ export function StartNodeTestingTab({
           chatMessage={chatMessage}
           setChatMessage={setChatMessage}
           handleExecute={handleExecute}
+          isRunning={isRunning}
+          handleClearThread={handleClearThread}
           isInputCollapsed={isInputCollapsed}
           setIsInputCollapsed={setIsInputCollapsed}
           threadId={threadId}

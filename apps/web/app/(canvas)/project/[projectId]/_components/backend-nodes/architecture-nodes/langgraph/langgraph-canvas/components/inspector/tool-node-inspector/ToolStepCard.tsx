@@ -17,8 +17,10 @@ import {
 } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor";
 import type {
   AvailableSource,
+  LangGraphCanvasNode,
   LangGraphNodePipelineStep,
   LangGraphStateChannel,
+  PipelineStepDraft,
   PipelineStepInputBinding,
 } from "@workspace/canvas";
 import { LANGGRAPH_STEP_META } from "../agent-inspector/stepTypes";
@@ -38,6 +40,7 @@ interface ToolStepCardProps {
   allSteps: LangGraphNodePipelineStep[];
   stateChannels: LangGraphStateChannel[];
   extraSources: AvailableSource[];
+  nodes?: LangGraphCanvasNode[];
   onToggle: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
@@ -55,6 +58,7 @@ export function ToolStepCard({
   allSteps,
   stateChannels,
   extraSources,
+  nodes = [],
   onToggle,
   onMoveUp,
   onMoveDown,
@@ -129,8 +133,12 @@ export function ToolStepCard({
       return code ? `${code.slice(0, 36)}${code.length > 36 ? "..." : ""}` : "Custom TS snippet";
     }
     if (step.type === "transformer" || step.type === "transform") {
+      const fnName = step.functionRef?.name || step.transformerName;
       const count = step.inputBindings?.length || 0;
-      return `${count} mapped inputs ${outVar}`.trim();
+      const label = fnName
+        ? `${fnName} (${count} in)`
+        : `${count} mapped inputs`;
+      return `${label} ${outVar}`.trim();
     }
     return outVar || step.description || meta?.description || step.type;
   }, [step, meta?.description]);
@@ -138,6 +146,23 @@ export function ToolStepCard({
   const handleUpdateBindings = (nextBindings: PipelineStepInputBinding[]) => {
     onUpdateStep({ ...step, inputBindings: nextBindings });
   };
+
+  const genericStep = useMemo<PipelineStepDraft | null>(() => {
+    if (isGenericToolPipelineStep(step)) return step;
+    if (step.type === "transform") return { ...step, type: "transform" };
+    if (
+      step.type === "transformer" &&
+      (!step.customCode?.trim() ||
+        Boolean(
+          step.transformerNodeId ||
+            step.transformerRef ||
+            step.functionRef,
+        ))
+    ) {
+      return { ...step, type: "transform" };
+    }
+    return null;
+  }, [step]);
 
   return (
     <Draggable draggableId={step.id} index={index}>
@@ -223,14 +248,15 @@ export function ToolStepCard({
           {/* Step Body */}
           {isExpanded && (
             <div className="p-3 flex flex-col gap-3">
-              {isGenericToolPipelineStep(step) ? (
+              {genericStep ? (
                 <AgentGenericPipelineStepContent
-                  step={step}
+                  step={genericStep}
                   index={index}
                   priorSteps={priorDrafts}
                   allSteps={allDrafts}
                   stateChannels={stateChannels}
                   extraSources={extraSources}
+                  langGraphNodes={nodes}
                   onUpdateStep={onUpdateStep}
                 />
               ) : step.type === "custom_code" ? (

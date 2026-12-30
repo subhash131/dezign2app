@@ -174,4 +174,22 @@ describe("LangGraph Studio Default Graph (START -> agentNode -> END)", () => {
     expect(addedNode?.data?.inputChannels?.[0]?.key).toBe("message");
     expect(addedNode?.data?.stateChannels?.[0]?.key).toBe("messages");
   });
+
+  it("does not resurrect agentNode when agentDefinitions was explicitly emptied after deletion", () => {
+    const deletedAgentData: BackendNodeData = {
+      label: "LangGraph Agent",
+      studioNormalized: true,
+      agentDefinitions: [],
+      graphSteps: [],
+      graphEdges: [],
+    };
+
+    const nodes = buildInitialNodes(deletedAgentData);
+    const edges = buildInitialEdges(deletedAgentData, nodes);
+
+    expect(nodes.some((n) => n.id === DEFAULT_LANGGRAPH_AGENT_NODE_ID)).toBe(
+      false,
+    );
+    expect(edges).toHaveLength(0);
+  });
 });

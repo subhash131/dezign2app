@@ -16,6 +16,8 @@ export interface ToolCallLogArgs {
   edgeId?: string;
   nodeId?: string;
   endpointId?: string;
+  toolId?: string;
+  toolName?: string;
   functionName?: string;
   databaseNodeId?: string;
   databaseLabel?: string;
@@ -331,6 +333,8 @@ export function formatToolCallLog(
       return `LangGraph Agent: ${safeArgs.label || "Agent"}`;
     case "upsert_langgraph_studio_graph":
       return `LangGraph Studio: ${safeArgs.nodeId || "Graph"}`;
+    case "upsert_langgraph_tool_pipeline_steps":
+      return `LangGraph Tool Steps: ${safeArgs.toolName || safeArgs.toolId || "Tool"}`;
     case "connect_graph_nodes": {
       const src = safeArgs.sourceNodeId || safeArgs.source || "";
       const tgt = safeArgs.targetNodeId || safeArgs.target || "";

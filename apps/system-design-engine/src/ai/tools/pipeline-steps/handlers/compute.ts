@@ -17,7 +17,12 @@ export function configureTransformStep(
   const candidates = nodes.filter(
     (n) => n.type === "transformer" || n.type === "transformer_ref",
   );
-  const fnName = step.functionRef?.name || step.operationId || step.name;
+  const fnName =
+    step.functionRef?.name ||
+    (step as { transformerName?: string }).transformerName ||
+    step.operationId ||
+    step.name ||
+    (step as { label?: string }).label;
   const fnNorm = normalizeIdentifier(fnName);
 
   const matchedNode = candidates.find(
@@ -88,6 +93,7 @@ export function configureTransformStep(
       ...(step.functionRef || {}),
       name: resolvedFnName,
       importPath,
+      ...(isGlobal ? { isGlobal: true } : {}),
       ...(nodeInputSchema ? { inputSchema: nodeInputSchema } : {}),
       ...(nodeReturnSchema ? { returnSchema: nodeReturnSchema } : {}),
     },

@@ -334,7 +334,9 @@ export function buildInitialNodes(
   const savedAgents =
     data.agentDefinitions && data.agentDefinitions.length > 0
       ? data.agentDefinitions
-      : steps.length === 0
+      : !data.studioNormalized &&
+          !Array.isArray(data.agentDefinitions) &&
+          steps.length === 0
         ? [DEFAULT_LANGGRAPH_AGENT_DEFINITION]
         : [];
   savedAgents.forEach((agDef) => {
@@ -645,14 +647,17 @@ export function buildInitialEdges(
   const agentDefs: LangGraphAgentDefinition[] =
     data.agentDefinitions && data.agentDefinitions.length > 0
       ? data.agentDefinitions
-      : steps.length === 0
+      : !data.studioNormalized &&
+          !Array.isArray(data.agentDefinitions) &&
+          steps.length === 0
         ? [DEFAULT_LANGGRAPH_AGENT_DEFINITION]
         : [];
   const graphEdges: LangGraphEdgeConfig[] =
     data.graphEdges && data.graphEdges.length > 0
       ? data.graphEdges
-      : steps.length === 0 &&
-          (!data.agentDefinitions || data.agentDefinitions.length === 0)
+      : !data.studioNormalized &&
+          !Array.isArray(data.agentDefinitions) &&
+          steps.length === 0
         ? [...DEFAULT_LANGGRAPH_GRAPH_EDGES]
         : [];
 

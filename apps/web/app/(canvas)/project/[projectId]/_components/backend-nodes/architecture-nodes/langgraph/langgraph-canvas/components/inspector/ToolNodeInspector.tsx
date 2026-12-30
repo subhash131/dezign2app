@@ -83,6 +83,7 @@ export function ToolNodeInspector({
           selectedToolData={selectedToolData}
           onUpdateTool={onUpdateTool}
           stateChannels={stateChannels}
+          nodes={nodes}
         />
       )}
 

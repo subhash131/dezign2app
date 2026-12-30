@@ -34,6 +34,8 @@ const SCHEMA_HINTS_BY_TOOL: Record<string, string> = {
     '\nFix the exact validation issue(s) listed above (✖ ... → at <field>). Provide `serviceNodeId`, `endpointId` (or `method` + `route`), and `pipelineSteps[]` where every step has `type` and `name`.',
   upsert_langgraph_agent:
     '\nFix the exact validation issue(s) listed above (✖ ... → at <field>). Include `label` (string, e.g. "AI Consultant Agent") and optional `provider`, `model`, `checkpointer`, `stateChannels`, `graphSteps`, `graphEdges`.',
+  upsert_langgraph_tool_pipeline_steps:
+    '\nFix the exact validation issue(s) listed above (✖ ... → at <field>). Provide `nodeId` (or omit if single LangGraph node), `toolId` or `toolName`, and `pipelineSteps[]` where every step has `type` and `name`.',
 };
 
 export function createToolExecutorNode(generatorLlm?: SupportedChatModel) {

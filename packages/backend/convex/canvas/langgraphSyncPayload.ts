@@ -227,7 +227,16 @@ function toPipelineStep(
         }
       : {}),
     ...(step.outputSchema !== undefined
-      ? { outputSchema: step.outputSchema }
+      ? {
+          outputSchema: step.outputSchema.map((f) => ({
+            name: f.name,
+            type: f.type,
+            ...(f.required !== undefined ? { required: f.required } : {}),
+            ...(f.description !== undefined
+              ? { description: f.description }
+              : {}),
+          })),
+        }
       : {}),
     ...("transformerRef" in step && typeof step.transformerRef === "string"
       ? { transformerRef: step.transformerRef }

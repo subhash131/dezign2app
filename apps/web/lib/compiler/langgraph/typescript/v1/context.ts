@@ -392,5 +392,55 @@ export function buildDependencies(ctx: CompileContext): Record<string, string> {
     }
   }
 
+  // Detect @workspace/transformers usage across agent, step, and tool pipelines
+  const usesGlobalTransformers = (() => {
+    const visitSteps = (steps: unknown): boolean => {
+      if (!Array.isArray(steps)) return false;
+      for (const raw of steps) {
+        if (!raw || typeof raw !== "object") continue;
+        const s = raw as {
+          functionRef?: { importPath?: string; isGlobal?: boolean };
+          thenSteps?: unknown;
+          elseSteps?: unknown;
+          trySteps?: unknown;
+          catchSteps?: unknown;
+          finallySteps?: unknown;
+          loopSteps?: unknown;
+          branches?: Array<{ steps?: unknown }>;
+          cases?: Array<{ steps?: unknown }>;
+        };
+        if (
+          s.functionRef?.importPath === "@workspace/transformers" ||
+          s.functionRef?.importPath?.startsWith("@workspace/transformers/")
+        ) {
+          return true;
+        }
+        if (
+          visitSteps(s.thenSteps) ||
+          visitSteps(s.elseSteps) ||
+          visitSteps(s.trySteps) ||
+          visitSteps(s.catchSteps) ||
+          visitSteps(s.finallySteps) ||
+          visitSteps(s.loopSteps) ||
+          (Array.isArray(s.branches) && s.branches.some((b) => visitSteps(b?.steps))) ||
+          (Array.isArray(s.cases) && s.cases.some((c) => visitSteps(c?.steps)))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    return (
+      ctx.agentNodes.some((n) => visitSteps(n.data.pipelineSteps)) ||
+      ctx.stepNodes.some((n) => visitSteps(n.data.pipelineSteps)) ||
+      ctx.toolNodes.some((n) => visitSteps(n.data.pipelineSteps))
+    );
+  })();
+
+  if (usesGlobalTransformers && ctx.input.outputMode === "package" && !deps["@workspace/transformers"]) {
+    deps["@workspace/transformers"] = "workspace:*";
+  }
+
   return deps;
 }

@@ -11,7 +11,7 @@ function normalizeKey(raw: string): string {
     .replace(/_+/g, "_");
 }
 
-function parseJsonIfString(val: unknown): unknown {
+export function parseJsonIfString(val: unknown): unknown {
   if (typeof val !== "string") return val;
   const trimmed = val.trim();
   if (
@@ -359,6 +359,10 @@ const SOURCE_KIND_ALIASES: Record<string, string> = {
   body: "req_body",
   request_body: "req_body",
   reqbody: "req_body",
+  input: "req_body",
+  tool_input: "req_body",
+  args: "req_body",
+  tool_args: "req_body",
   params: "req_params",
   path_params: "req_params",
   path_param: "req_params",
@@ -415,7 +419,7 @@ function coerceInlineValue(val: unknown): string | number | boolean {
   }
 }
 
-function normalizeStepSource(raw: unknown): { kind: string; [k: string]: unknown } | undefined {
+export function normalizeStepSource(raw: unknown): { kind: string; [k: string]: unknown } | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
     return { kind: "inline", value: raw };
@@ -605,7 +609,7 @@ function sanitizeConditionExprForConvex(
   return undefined;
 }
 
-function normalizeInputBinding(raw: unknown): unknown {
+export function normalizeInputBinding(raw: unknown): unknown {
   if (!isPlainObject(raw)) return raw;
   const nb = stripNullishFields(raw);
   const argName = pickNonEmptyString(nb.argName, nb.arg, nb.param, nb.targetField, nb.field, nb.name, nb.key);
@@ -915,7 +919,7 @@ function normalizeParamItem(item: unknown): unknown {
   return cleaned;
 }
 
-function normalizeParamList(raw: unknown): unknown {
+export function normalizeParamList(raw: unknown): unknown {
   const parsed = parseJsonIfString(raw);
   if (typeof parsed === "string") {
     const item = normalizeParamItem(parsed);
@@ -1103,7 +1107,7 @@ export function normalizeUpsertEndpointPipelineStepsInput(raw: unknown): unknown
   return next;
 }
 
-const inputBindingSchema = z.object({
+export const inputBindingSchema = z.object({
   argName: z
     .string()
     .describe("Target column/PK/parameter name (e.g. 'title', 'userId', 'id', 'body')"),
@@ -1115,7 +1119,7 @@ const inputBindingSchema = z.object({
     ),
 });
 
-const paramSchemaField = z.object({
+export const paramSchemaField = z.object({
   id: z.string().optional(),
   name: z.string(),
   type: z.string().optional(),

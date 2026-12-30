@@ -17,13 +17,38 @@ interface MockBackendCanvasSlice {
 }
 
 // Mock heavy store / sub-hooks not under test in unit isolation
-vi.mock("@/lib/stores/backendCanvasStore", () => ({
-  useBackendCanvasStore: <TResult,>(
-    selector: (state: MockBackendCanvasSlice) => TResult,
-  ): TResult => selector({ nodes: [], edges: [] }),
-}));
+vi.mock("@/lib/stores/backendCanvasStore", () => {
+  const state: MockBackendCanvasSlice = { nodes: [], edges: [] };
+  const useBackendCanvasStore = (<TResult,>(
+    selector: (slice: MockBackendCanvasSlice) => TResult,
+  ): TResult => selector(state)) as unknown as {
+    <TResult>(selector: (slice: MockBackendCanvasSlice) => TResult): TResult;
+    getState: () => MockBackendCanvasSlice;
+  };
+  useBackendCanvasStore.getState = () => state;
+  return {
+    useBackendCanvasStore,
+    getCombinedCanvasNodes: () => state.nodes,
+  };
+});
 
 // StepCombobox pulls @base-ui/react which hits dual-React useContext mismatch under Vitest
+vi.mock("@workspace/ui/components/combobox", () => ({
+  Combobox: ({ children }: { children?: React.ReactNode }) => (
+    <div data-testid="step-combobox">{children}</div>
+  ),
+  ComboboxInput: ({ placeholder }: { placeholder?: string }) => (
+    <input placeholder={placeholder || "Select"} readOnly />
+  ),
+  ComboboxContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  ComboboxList: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  ComboboxItem: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  ComboboxEmpty: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  ComboboxGroup: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  ComboboxLabel: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  ComboboxCollection: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+}));
+
 vi.mock(
   "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/StepCombobox",
   () => ({
@@ -180,5 +205,51 @@ describe("toolStepTypes, ToolPipelineSection, ToolTestCasesSection & ToolNodeIns
     expect(updated?.testCases).toHaveLength(2);
     expect(updated?.testCases?.[0]?.name).toContain("Happy Path");
     expect(updated?.testCases?.[1]?.expectError).toBe(true);
+  });
+
+  it("renders TransformerStepSection instead of raw custom code for linked transform steps", () => {
+    const onUpdateTool = vi.fn<(changes: Partial<ToolNodeData>) => void>();
+    const toolData: ToolNodeData = {
+      label: "add",
+      toolId: "tool_calc_add",
+      name: "add",
+      description: "Add two numbers",
+      source: "inline",
+      implementationMode: "pipeline",
+      inputFields: [
+        { id: "f1", name: "a", type: "number", required: true },
+        { id: "f2", name: "b", type: "number", required: true },
+      ],
+      pipelineSteps: [
+        {
+          id: "step_add",
+          type: "transform",
+          label: "addNumbers",
+          name: "addNumbers",
+          transformerNodeId: "tr_add",
+          functionRef: {
+            name: "addNumbers",
+            importPath: "@workspace/transformers",
+            isGlobal: true,
+          },
+          outputVariable: "sumResult",
+          inputBindings: [
+            { argName: "a", source: { kind: "req_body", field: "a" } },
+            { argName: "b", source: { kind: "req_body", field: "b" } },
+          ],
+        },
+      ],
+    };
+
+    render(
+      <ToolPipelineSection
+        selectedToolData={toolData}
+        onUpdateTool={onUpdateTool}
+        stateChannels={[]}
+      />,
+    );
+
+    expect(screen.getByText("Data Transformer Function")).toBeDefined();
+    expect(screen.queryByText("Custom Transform Body")).toBeNull();
   });
 });

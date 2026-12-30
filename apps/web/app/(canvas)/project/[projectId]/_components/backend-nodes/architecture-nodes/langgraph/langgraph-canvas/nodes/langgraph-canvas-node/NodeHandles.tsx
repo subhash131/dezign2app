@@ -23,7 +23,15 @@ import {
   HANDLE_TRANSFORMER_OUT,
 } from "../../constants";
 
-export const NodeHandles: React.FC = () => {
+interface NodeHandlesProps {
+  missingIn?: boolean;
+  missingOut?: boolean;
+}
+
+export const NodeHandles: React.FC<NodeHandlesProps> = ({
+  missingIn = false,
+  missingOut = false,
+}) => {
   const { getNodes } = useReactFlow<LangGraphCanvasNode>();
   return (
     <>
@@ -131,9 +139,10 @@ export const NodeHandles: React.FC = () => {
         className={cn(
           CANVAS_HANDLE_CLASS,
           CANVAS_HANDLE_LEFT_OFFSET_CLASS,
-          "!bg-foreground !border-2 !border-background hover:!scale-125 transition-transform",
+          "!border-2 !border-background hover:!scale-125 transition-transform",
+          missingIn ? "!bg-destructive animate-pulse" : "!bg-foreground",
         )}
-        title="Input Flow"
+        title={missingIn ? "Missing incoming flow from START" : "Input Flow"}
       />
       <Handle
         type="source"
@@ -142,9 +151,10 @@ export const NodeHandles: React.FC = () => {
         className={cn(
           CANVAS_HANDLE_CLASS,
           CANVAS_HANDLE_RIGHT_OFFSET_CLASS,
-          "!bg-foreground !border-2 !border-background hover:!scale-125 transition-transform",
+          "!border-2 !border-background hover:!scale-125 transition-transform",
+          missingOut ? "!bg-destructive animate-pulse" : "!bg-foreground",
         )}
-        title="Output Flow"
+        title={missingOut ? "Missing outgoing flow to END" : "Output Flow"}
       />
     </>
   );

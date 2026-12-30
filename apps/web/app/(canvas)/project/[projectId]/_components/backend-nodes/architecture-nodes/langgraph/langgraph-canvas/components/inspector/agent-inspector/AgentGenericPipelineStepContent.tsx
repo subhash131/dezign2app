@@ -7,6 +7,12 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import type {
   PipelineStepDraft,
   LangGraphStateChannel,
+  LangGraphCanvasNode,
+  TransformerCanvasNode,
+} from "@workspace/canvas";
+import {
+  isTransformerCanvasNode,
+  isTransformerRefCanvasNode,
 } from "@workspace/canvas";
 import {
   AvailableSource,
@@ -31,6 +37,8 @@ import {
 } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor";
 import { BufferedInput } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor";
 import { StorageOperationStepSection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/StorageOperationStepSection";
+import { TransformerStepSection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/TransformerStepSection";
+import type { AvailableTransformer } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor/types";
 
 const HAS_OUTPUT_VAR_TYPES = new Set([
   "variable",
@@ -52,6 +60,7 @@ interface AgentGenericPipelineStepContentProps {
   allSteps?: PipelineStepDraft[];
   stateChannels?: LangGraphStateChannel[];
   extraSources?: AvailableSource[];
+  langGraphNodes?: LangGraphCanvasNode[];
   onUpdateStep: (updatedStep: PipelineStepDraft) => void;
 }
 
@@ -62,6 +71,7 @@ export function AgentGenericPipelineStepContent({
   allSteps,
   stateChannels = [],
   extraSources: propExtraSources,
+  langGraphNodes = [],
   onUpdateStep,
 }: AgentGenericPipelineStepContentProps) {
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
@@ -91,6 +101,7 @@ export function AgentGenericPipelineStepContent({
 
   const {
     availableSources,
+    availableTransformers,
     selectedDbId,
     expectedArgs,
     isUnconfigured,
@@ -107,6 +118,48 @@ export function AgentGenericPipelineStepContent({
     extraSources,
     onChange: onUpdateStep,
   });
+
+  const mergedAvailableTransformers = useMemo<AvailableTransformer[]>(() => {
+    const combined = [...availableTransformers];
+    const seen = new Set(
+      combined.map((t) => (t.name || t.id).toLowerCase()),
+    );
+
+    for (const lgNode of langGraphNodes) {
+      let master: TransformerCanvasNode | undefined;
+      if (isTransformerCanvasNode(lgNode)) {
+        master = lgNode;
+      } else if (isTransformerRefCanvasNode(lgNode)) {
+        master = langGraphNodes.find(
+          (m): m is TransformerCanvasNode =>
+            isTransformerCanvasNode(m) && m.id === lgNode.data.transformerRef,
+        );
+      }
+      if (!master) continue;
+      const fnName = (master.data.functionName || master.data.label || master.id).trim();
+      if (!fnName || seen.has(fnName.toLowerCase())) continue;
+      seen.add(fnName.toLowerCase());
+      const scope = master.data.scope === "local" ? "local" : "global";
+      combined.push({
+        id: lgNode.id,
+        name: fnName,
+        description: master.data.description,
+        scope,
+        sourceType: "canvas_node",
+        nodeId: master.id,
+        transformerRefNodeId: isTransformerRefCanvasNode(lgNode) ? lgNode.id : undefined,
+        importPath:
+          scope === "global" ? "@workspace/transformers" : `../transformers/${fnName}`,
+        inputSchema: master.data.inputSchema || [],
+        returnSchema: master.data.returnSchema || [],
+        logicMode: master.data.logicMode,
+        code: master.data.code,
+        prompt: master.data.prompt,
+        isAsync: master.data.isAsync,
+      });
+    }
+    return combined;
+  }, [availableTransformers, langGraphNodes]);
 
   const argumentBindingsSection = (
     <ArgumentBindingsSection
@@ -435,6 +488,20 @@ export function AgentGenericPipelineStepContent({
             >
               {argumentBindingsSection}
             </WebRtcEmitStepSection>
+          );
+        }
+
+        if (step.type === "transform") {
+          return (
+            <TransformerStepSection
+              step={step}
+              availableTransformers={mergedAvailableTransformers}
+              expectedArgs={expectedArgs}
+              onChange={onUpdateStep}
+              onAutoMapArguments={handleAutoMapArguments}
+            >
+              {argumentBindingsSection}
+            </TransformerStepSection>
           );
         }
 

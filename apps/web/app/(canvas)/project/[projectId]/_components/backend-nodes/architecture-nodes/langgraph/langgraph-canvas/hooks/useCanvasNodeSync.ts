@@ -353,6 +353,15 @@ export function useCanvasNodeSync({
               onSelectNode: () => {
                 setSelectedNodeId(n.id);
               },
+              onDeleteAgent: () => {
+                setNodes((nodes) => nodes.filter((node) => node.id !== n.id));
+                setEdges((edges) =>
+                  edges.filter(
+                    (edge) => edge.source !== n.id && edge.target !== n.id,
+                  ),
+                );
+                setSelectedNodeId((curr) => (curr === n.id ? null : curr));
+              },
             },
           };
         }

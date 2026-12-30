@@ -1,12 +1,9 @@
 import React from "react";
 import {
   Play,
-  RotateCcw,
-  Loader2,
   Plus,
   AlertCircle,
 } from "lucide-react";
-import { Button } from "@workspace/ui/components/button";
 import {
   Select,
   SelectContent,
@@ -27,9 +24,6 @@ export interface TestingHeaderToolbarProps {
   executionMode: ExecutionMode;
   setExecutionMode: (mode: ExecutionMode) => void;
   memoryConfig?: LangGraphMemoryConfig;
-  isRunning: boolean;
-  handleClearThread: () => void;
-  handleExecute: () => void;
   threadId: string;
   setThreadId: (tid: string) => void;
   knownThreads: string[];
@@ -48,9 +42,6 @@ export function TestingHeaderToolbar({
   executionMode,
   setExecutionMode,
   memoryConfig,
-  isRunning,
-  handleClearThread,
-  handleExecute,
   threadId,
   setThreadId,
   knownThreads,
@@ -115,36 +106,6 @@ export function TestingHeaderToolbar({
                 : "Actual LLM calls · Client-side preview"}
             </p>
           </div>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 text-[10px] px-2 text-muted-foreground hover:text-foreground"
-            onClick={handleClearThread}
-            title="Clear checkpoints for active thread"
-          >
-            <RotateCcw className="w-3 h-3 mr-1" /> Clear
-          </Button>
-          <Button
-            size="sm"
-            className="h-7 text-xs px-3 font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm gap-1.5"
-            disabled={isRunning}
-            onClick={() => handleExecute()}
-          >
-            {isRunning ? (
-              <>
-                <Loader2 className="w-3 h-3 animate-spin" />
-                <span>Running...</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-3 h-3 fill-current" />
-                <span>Run Graph</span>
-              </>
-            )}
-          </Button>
         </div>
       </div>
 

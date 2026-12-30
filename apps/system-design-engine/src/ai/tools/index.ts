@@ -85,6 +85,7 @@ import { upsertExternalApiTool, upsertKafkaAndEventsTool } from "./brokers";
 import { upsertServiceWebSocketListenerTool, upsertWebSocketTool } from "./websocket";
 import { upsertServiceWebRtcListenerTool, upsertWebRtcTool } from "./webrtc";
 import { upsertLangGraphAgentTool, upsertLangGraphStudioGraphTool } from "./langgraph";
+import { upsertLangGraphToolPipelineStepsTool } from "./langgraphToolSteps";
 import { upsertLangGraphInvokeStepTool } from "./langgraphInvokeStep";
 
 export * from "./shared";
@@ -101,6 +102,7 @@ export * from "./brokers";
 export * from "./websocket";
 export * from "./webrtc";
 export * from "./langgraph";
+export * from "./langgraphToolSteps";
 export * from "./langgraphInvokeStep";
 export * from "./action-generators";
 
@@ -199,6 +201,7 @@ export const BACKEND_AND_INFRA_TOOLS = [
   upsertExternalApiTool,
   upsertLangGraphAgentTool,
   upsertLangGraphStudioGraphTool,
+  upsertLangGraphToolPipelineStepsTool,
 ];
 
 export const UNIVERSAL_WIRING_AND_EDIT_TOOLS = [
@@ -246,6 +249,7 @@ export const allTools = [
   upsertExternalApiTool,
   upsertLangGraphAgentTool,
   upsertLangGraphStudioGraphTool,
+  upsertLangGraphToolPipelineStepsTool,
   designWebAppAndPagesTool,
   upsertWebAppTool,
   manageWebAppZoneTool,
@@ -318,6 +322,7 @@ export function selectToolsForPlanStatus(planStatus?: string) {
       upsertWebSocketTool,
       upsertServiceWebSocketListenerTool,
       upsertLangGraphAgentTool,
+      upsertLangGraphToolPipelineStepsTool,
     ];
   }
   return allTools;
