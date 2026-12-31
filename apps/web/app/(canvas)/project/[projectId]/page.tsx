@@ -16,8 +16,12 @@ import {
   IdentityProviderWithNode,
   useBackendCanvasStore,
 } from "@/lib/stores/backendCanvasStore";
+import dynamic from "next/dynamic";
 import { CanvasToolbar } from "./_components/CanvasToolbar";
-import { BackendCanvas } from "./_components/BackendCanvas";
+const BackendCanvas = dynamic(
+  () => import("./_components/BackendCanvas").then((m) => m.BackendCanvas),
+  { ssr: false },
+);
 import { CreateCommitDialog } from "./_components/history/CreateCommitDialog";
 import { VersionHistoryDrawer } from "./_components/history/VersionHistoryDrawer";
 import { VersionPreviewBanner } from "./_components/history/VersionPreviewBanner";
