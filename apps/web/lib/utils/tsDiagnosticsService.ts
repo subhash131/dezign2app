@@ -371,7 +371,7 @@ export function buildReducerFileContent(params: {
   const trimmed = (reducerCode || "").trim();
   const usesAction = /\baction\b/.test(trimmed);
   const updateType = usesAction
-    ? `{ action: string; value?: ${prevType}; index?: number; [key: string]: unknown } | ${prevType}`
+    ? `{ action?: string; value?: ${prevType}; index?: number; [key: string]: unknown } | (${prevType} & { action?: undefined; value?: undefined; index?: undefined })`
     : prevType;
 
   const prefixLines = [
