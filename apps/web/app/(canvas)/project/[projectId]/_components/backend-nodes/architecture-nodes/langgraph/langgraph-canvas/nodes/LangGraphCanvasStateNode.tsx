@@ -135,6 +135,8 @@ export const LangGraphCanvasStateNode = ({
             reducerName: `${ch.key || "channel"}Reducer`,
             reducerCode: ch.customReducerCode || "",
             fieldType: ch.type,
+            packageImports: ch.packageImports,
+            reducerType: ch.reducer,
           });
           return {
             key: `channel-${ch.key}`,

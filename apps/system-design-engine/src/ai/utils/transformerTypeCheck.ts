@@ -422,7 +422,13 @@ function buildReducerTsSource(params: {
   reducerCode: string;
   fieldType?: string;
   isArray?: boolean;
-}): { fullFileContent: string; headerLineCount: number } {
+  packageImports?: PackageImportItem[];
+  reducerType?: string;
+}): {
+  fullFileContent: string;
+  headerLineCount: number;
+  packageImports: PackageImportItem[];
+} {
   const safeName = toVarName(params.reducerName || "reducer");
   const prevType = mapSimpleFieldTypeToTs(params.fieldType, params.isArray);
   const trimmed = (params.reducerCode || "").trim();
@@ -430,7 +436,24 @@ function buildReducerTsSource(params: {
   const updateType = usesAction
     ? `{ action?: string; value?: ${prevType}; index?: number; [key: string]: unknown } | (${prevType} & { action?: undefined; value?: undefined; index?: undefined })`
     : prevType;
+
+  const packageImports: PackageImportItem[] = [...(params.packageImports || [])];
+  if (
+    (params.reducerType === "add_messages" || /\baddMessages\b/.test(trimmed)) &&
+    !packageImports.some((p) => p.namedImports?.includes("addMessages"))
+  ) {
+    packageImports.push({
+      packageName: "@langchain/langgraph",
+      namedImports: ["addMessages"],
+    });
+  }
+  const importsStr = packageImports
+    .map(formatPackageImport)
+    .filter(Boolean)
+    .join("\n");
+
   const prefixLines = [
+    ...(importsStr ? importsStr.split("\n") : []),
     `type ReducerPrev = ${prevType};`,
     `type ReducerUpdate = ${updateType};`,
   ];
@@ -444,12 +467,14 @@ function buildReducerTsSource(params: {
     return {
       fullFileContent: `${header}${rest};\n`,
       headerLineCount: prefixLines.length,
+      packageImports,
     };
   }
   const header = `${prefixLines.join("\n")}\nexport const ${safeName}: (prev: ReducerPrev, next: ReducerUpdate) => ReducerPrev = `;
   return {
     fullFileContent: `${header}${trimmed || "(prev, next) => next"};\n`,
     headerLineCount: prefixLines.length,
+    packageImports,
   };
 }
 
@@ -493,6 +518,7 @@ export async function checkNodeReducersAndHooksWithTsc(
     fullFileContent: string;
     headerLineCount: number;
   }> = [];
+  const allPackages: PackageImportItem[] = [];
 
   for (const node of targetNodes) {
     const data = (node.data || {}) as Record<string, unknown>;
@@ -504,11 +530,16 @@ export async function checkNodeReducersAndHooksWithTsc(
             reducerCode: f.customReducerCode,
             fieldType: typeof f.type === "string" ? f.type : undefined,
             isArray: Boolean(f.isArray),
+            packageImports: Array.isArray(f.packageImports)
+              ? (f.packageImports as PackageImportItem[])
+              : undefined,
           });
+          allPackages.push(...built.packageImports);
           snippets.push({
             nodeId: node.nodeId,
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_f_${String(f.id || f.name || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
-            ...built,
+            fullFileContent: built.fullFileContent,
+            headerLineCount: built.headerLineCount,
           });
         }
       }
@@ -540,11 +571,17 @@ export async function checkNodeReducersAndHooksWithTsc(
             reducerName: `${String(ch.key || "channel")}Reducer`,
             reducerCode: ch.customReducerCode,
             fieldType: typeof ch.type === "string" ? ch.type : undefined,
+            packageImports: Array.isArray(ch.packageImports)
+              ? (ch.packageImports as PackageImportItem[])
+              : undefined,
+            reducerType: typeof ch.reducer === "string" ? ch.reducer : undefined,
           });
+          allPackages.push(...built.packageImports);
           snippets.push({
             nodeId: node.nodeId,
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_ch_${String(ch.key || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
-            ...built,
+            fullFileContent: built.fullFileContent,
+            headerLineCount: built.headerLineCount,
           });
         }
       }
@@ -568,6 +605,11 @@ export async function checkNodeReducersAndHooksWithTsc(
       await fs.writeFile(path.join(tmpDir, s.fileName), s.fullFileContent, "utf8");
     }
 
+    const ambientDts = buildAmbientDeclarations(allPackages, []);
+    if (ambientDts) {
+      await fs.writeFile(path.join(tmpDir, "env.d.ts"), ambientDts, "utf8");
+    }
+
     await fs.writeFile(
       path.join(tmpDir, "tsconfig.json"),
       JSON.stringify(
@@ -583,7 +625,7 @@ export async function checkNodeReducersAndHooksWithTsc(
             skipLibCheck: true,
             noEmit: true,
           },
-          include: ["./*.ts"],
+          include: ["./*.ts", "./*.d.ts"],
         },
         null,
         2,

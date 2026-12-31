@@ -364,8 +364,14 @@ export function buildReducerFileContent(params: {
   reducerCode: string;
   fieldType?: string;
   isArray?: boolean;
-}): { fullFileContent: string; headerLineCount: number } {
-  const { reducerName, reducerCode, fieldType, isArray } = params;
+  packageImports?: TransformerPackageImport[];
+  reducerType?: string;
+}): {
+  fullFileContent: string;
+  headerLineCount: number;
+  packageImports: TransformerPackageImport[];
+} {
+  const { reducerName, reducerCode, fieldType, isArray, reducerType } = params;
   const safeName = toVarName(reducerName || "reducer");
   const prevType = mapSimpleFieldTypeToTs(fieldType, isArray);
   const trimmed = (reducerCode || "").trim();
@@ -374,7 +380,25 @@ export function buildReducerFileContent(params: {
     ? `{ action?: string; value?: ${prevType}; index?: number; [key: string]: unknown } | (${prevType} & { action?: undefined; value?: undefined; index?: undefined })`
     : prevType;
 
+  const packageImports: TransformerPackageImport[] = [
+    ...(params.packageImports || []),
+  ];
+  if (
+    (reducerType === "add_messages" || /\baddMessages\b/.test(trimmed)) &&
+    !packageImports.some((p) => p.namedImports?.includes("addMessages"))
+  ) {
+    packageImports.push({
+      id: "imp_langgraph_add_messages_auto",
+      packageName: "@langchain/langgraph",
+      namedImports: ["addMessages"],
+    });
+  }
+  const importLines = packageImports
+    .map(formatPackageImportStatement)
+    .filter(Boolean);
+
   const prefixLines = [
+    ...importLines,
     `type ReducerPrev = ${prevType};`,
     `type ReducerUpdate = ${updateType};`,
   ];
@@ -390,6 +414,7 @@ export function buildReducerFileContent(params: {
     return {
       fullFileContent: `${header}${rest};\n`,
       headerLineCount: prefixLines.length,
+      packageImports,
     };
   }
 
@@ -397,6 +422,7 @@ export function buildReducerFileContent(params: {
   return {
     fullFileContent: `${header}${trimmed || "(prev, next) => next"};\n`,
     headerLineCount: prefixLines.length,
+    packageImports,
   };
 }
 

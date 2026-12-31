@@ -86,4 +86,22 @@ describe("buildReducerFileContent", () => {
     expect(fullFileContent).toContain("action?: undefined");
     expect(fullFileContent).toContain("export const valueReducer = (prev: ReducerPrev, next: ReducerUpdate): ReducerPrev =>");
   });
+
+  it("includes packageImports and addMessages import for LangGraph message reducers", () => {
+    const { fullFileContent, headerLineCount, packageImports } =
+      buildReducerFileContent({
+        reducerName: "messagesReducer",
+        fieldType: "messages",
+        reducerType: "add_messages",
+        reducerCode: "(prev, next) => addMessages(prev, next)",
+      });
+
+    expect(fullFileContent).toContain(
+      'import { addMessages } from "@langchain/langgraph";',
+    );
+    expect(headerLineCount).toBe(3);
+    expect(packageImports.some((p) => p.namedImports?.includes("addMessages"))).toBe(
+      true,
+    );
+  });
 });
