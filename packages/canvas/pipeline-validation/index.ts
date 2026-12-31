@@ -34,6 +34,7 @@ import {
 import {
   collectEndpointPipelineValidationIssues,
   collectNodePipelineValidationIssues,
+  getReturnResponseMismatchIssue,
   isEndpointOutputSchemaMissing,
 } from "./endpointAndNodeValidation";
 import type {
@@ -51,7 +52,10 @@ export type {
   ValidationStepLike,
 } from "./types";
 
-export { isEndpointOutputSchemaMissing } from "./endpointAndNodeValidation";
+export {
+  getReturnResponseMismatchIssue,
+  isEndpointOutputSchemaMissing,
+} from "./endpointAndNodeValidation";
 
 export {
   collectNestedSteps,
@@ -105,7 +109,10 @@ export function isStepInputUnconfigured(
   const s = step as PipelineStepDraft;
   if (s.enabled === false) return false;
   if (s.type === "return_response") {
-    return getStepEndpointSourceIssues(s, endpoint).length > 0;
+    return (
+      getStepEndpointSourceIssues(s, endpoint).length > 0 ||
+      Boolean(getReturnResponseMismatchIssue(s, endpoint))
+    );
   }
 
   // Recursively check nested steps in control flow branches
@@ -201,6 +208,14 @@ export function getStepValidationIssues(
     case "webrtc_emit":
       baseIssues = getWebRtcEmitStepValidationIssues(s, mutableNodes, endpoint);
       break;
+    case "return_response": {
+      const responseMismatch = getReturnResponseMismatchIssue(s, endpoint);
+      baseIssues = [
+        ...getStepEndpointSourceIssues(s, endpoint),
+        ...(responseMismatch ? [responseMismatch] : []),
+      ];
+      break;
+    }
     default:
       baseIssues = getStepEndpointSourceIssues(s, endpoint);
       break;

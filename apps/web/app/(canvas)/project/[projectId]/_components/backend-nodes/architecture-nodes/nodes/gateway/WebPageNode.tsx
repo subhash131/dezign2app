@@ -443,9 +443,11 @@ export const WebPageNode = React.memo(({
     useShallow((s) => s.nodes.filter((n) => n.type === "webApp" || n.type === "webPage")),
   );
   const edges = useBackendCanvasStore((s) => s.edges);
+  const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const typeValidationNodes = useBackendCanvasStore(
-    useShallow((s) =>
-      s.nodes.filter(
+    useShallow((s) => {
+      const combined = s.schemaNodes?.length ? [...s.nodes, ...s.schemaNodes] : s.nodes;
+      return combined.filter(
         (n) =>
           n.type === "types" ||
           n.type === "entity" ||
@@ -454,13 +456,24 @@ export const WebPageNode = React.memo(({
           n.type === "state_store" ||
           n.type === "service" ||
           n.type === "serverless" ||
-          n.type === "api_gateway",
-      ),
-    ),
+          n.type === "api_gateway" ||
+          n.type === "external" ||
+          n.type === "transformer" ||
+          n.type === "transformer_ref" ||
+          n.type === "langgraph" ||
+          n.type === "websocket" ||
+          n.type === "webrtc" ||
+          n.type === "auth" ||
+          n.type === "storage",
+      );
+    }),
   );
   const typeMismatches = React.useMemo(
-    () => getWebPageTypeMismatches(data.sections || [], typeValidationNodes, data.localHooks),
-    [data.sections, typeValidationNodes, data.localHooks],
+    () =>
+      getWebPageTypeMismatches(data.sections || [], typeValidationNodes, data.localHooks, {
+        endpoints,
+      }),
+    [data.sections, typeValidationNodes, data.localHooks, endpoints],
   );
   const hasTypeMismatch = typeMismatches.length > 0;
   const [mismatchMenuOpen, setMismatchMenuOpen] = React.useState(false);

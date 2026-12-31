@@ -72,8 +72,9 @@ export const FrontendStepRow: React.FC<FrontendStepRowProps> = ({
       getActionStepTypeMismatches(allSteps, allNodes, {
         actionId,
         actionName: actionItem?.name,
+        endpoints,
       }).filter((m) => m.stepId === step.id),
-    [allSteps, allNodes, actionId, actionItem?.name, step.id],
+    [allSteps, allNodes, actionId, actionItem?.name, endpoints, step.id],
   );
   const hasStepErrors = stepErrors.length > 0;
 
