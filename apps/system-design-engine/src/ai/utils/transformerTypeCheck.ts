@@ -396,3 +396,235 @@ export async function checkTransformersWithTsc(
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+function mapSimpleFieldTypeToTs(fieldType?: string, isArray?: boolean): string {
+  const raw = (fieldType || "string").trim();
+  const lower = raw.toLowerCase();
+  let base = "string";
+  if (lower === "number" || lower === "int" || lower === "float") base = "number";
+  else if (lower === "boolean" || lower === "bool") base = "boolean";
+  else if (lower === "messages") base = "any[]";
+  else if (lower === "object" || lower === "json" || lower === "record") {
+    base = "Record<string, unknown>";
+  } else if (lower === "array") {
+    base = "unknown[]";
+  } else if (lower === "any" || lower === "unknown") {
+    base = lower;
+  } else if (raw && lower !== "string") {
+    base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw) ? "Record<string, unknown>" : raw;
+  }
+  if (isArray && !base.endsWith("[]")) return `${base}[]`;
+  return base;
+}
+
+function buildReducerTsSource(params: {
+  reducerName: string;
+  reducerCode: string;
+  fieldType?: string;
+  isArray?: boolean;
+}): { fullFileContent: string; headerLineCount: number } {
+  const safeName = toVarName(params.reducerName || "reducer");
+  const prevType = mapSimpleFieldTypeToTs(params.fieldType, params.isArray);
+  const trimmed = (params.reducerCode || "").trim();
+  const usesAction = /\baction\b/.test(trimmed);
+  const updateType = usesAction
+    ? `{ action: string; value?: ${prevType}; index?: number; [key: string]: unknown } | ${prevType}`
+    : prevType;
+  const prefixLines = [
+    `type ReducerPrev = ${prevType};`,
+    `type ReducerUpdate = ${updateType};`,
+  ];
+  const untypedArrowMatch = trimmed.match(
+    /^\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*=>/,
+  );
+  if (untypedArrowMatch) {
+    const [, p1, p2] = untypedArrowMatch;
+    const rest = trimmed.slice(untypedArrowMatch[0].length);
+    const header = `${prefixLines.join("\n")}\nexport const ${safeName} = (${p1}: ReducerPrev, ${p2}: ReducerUpdate): ReducerPrev =>`;
+    return {
+      fullFileContent: `${header}${rest};\n`,
+      headerLineCount: prefixLines.length,
+    };
+  }
+  const header = `${prefixLines.join("\n")}\nexport const ${safeName}: (prev: ReducerPrev, next: ReducerUpdate) => ReducerPrev = `;
+  return {
+    fullFileContent: `${header}${trimmed || "(prev, next) => next"};\n`,
+    headerLineCount: prefixLines.length,
+  };
+}
+
+function buildHookTsSource(params: {
+  hookName: string;
+  code: string;
+  inputParams?: Array<{ name?: string; type?: string; required?: boolean }>;
+}): { fullFileContent: string; headerLineCount: number } {
+  const safeName = toVarName(params.hookName || "useCustomHook");
+  const paramsSig = (params.inputParams || [])
+    .filter((p) => p.name?.trim())
+    .map(
+      (p) =>
+        `${p.name!.trim()}${p.required === false ? "?" : ""}: ${p.type?.trim() || "unknown"}`,
+    )
+    .join(", ");
+  const trimmed = (params.code || "").trim();
+  if (/^(export\s+)?(async\s+)?function\s+/m.test(trimmed)) {
+    return { fullFileContent: `${trimmed}\n`, headerLineCount: 0 };
+  }
+  const prefix = `export function ${safeName}(${paramsSig}) {\n`;
+  const body = trimmed
+    ? trimmed
+        .split("\n")
+        .map((l) => `  ${l}`)
+        .join("\n")
+    : "  return {};";
+  return { fullFileContent: `${prefix}${body}\n}\n`, headerLineCount: 1 };
+}
+
+/**
+ * Type-checks `state_store` reducers, `hook` custom code, and `langgraph` state channel reducers
+ * using `tsc --noEmit` with `strict: true` and `noUncheckedIndexedAccess: true`.
+ */
+export async function checkNodeReducersAndHooksWithTsc(
+  targetNodes: TransformerNodeLike[],
+): Promise<Record<string, TransformerTsDiagnostic[]>> {
+  const snippets: Array<{
+    nodeId: string;
+    fileName: string;
+    fullFileContent: string;
+    headerLineCount: number;
+  }> = [];
+
+  for (const node of targetNodes) {
+    const data = (node.data || {}) as Record<string, unknown>;
+    if (node.type === "state_store" && Array.isArray(data.fields)) {
+      for (const f of data.fields as Array<Record<string, unknown>>) {
+        if (typeof f.customReducerCode === "string" && f.customReducerCode.trim()) {
+          const built = buildReducerTsSource({
+            reducerName: `${String(f.name || "field")}Reducer`,
+            reducerCode: f.customReducerCode,
+            fieldType: typeof f.type === "string" ? f.type : undefined,
+            isArray: Boolean(f.isArray),
+          });
+          snippets.push({
+            nodeId: node.nodeId,
+            fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_f_${String(f.id || f.name || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
+            ...built,
+          });
+        }
+      }
+    } else if (node.type === "hook" && Array.isArray(data.reactHooks)) {
+      for (const h of data.reactHooks as Array<Record<string, unknown>>) {
+        if (h.logicMode === "code" && typeof h.code === "string" && h.code.trim()) {
+          const built = buildHookTsSource({
+            hookName: String(h.name || "useCustomHook"),
+            code: h.code,
+            inputParams: Array.isArray(h.inputParams)
+              ? (h.inputParams as Array<{ name?: string; type?: string; required?: boolean }>)
+              : undefined,
+          });
+          snippets.push({
+            nodeId: node.nodeId,
+            fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_h_${String(h.id || h.name || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
+            ...built,
+          });
+        }
+      }
+    } else if (node.type === "langgraph" && Array.isArray(data.stateChannels)) {
+      for (const ch of data.stateChannels as Array<Record<string, unknown>>) {
+        if (
+          (ch.reducer === "custom" || Boolean(ch.customReducerCode)) &&
+          typeof ch.customReducerCode === "string" &&
+          ch.customReducerCode.trim()
+        ) {
+          const built = buildReducerTsSource({
+            reducerName: `${String(ch.key || "channel")}Reducer`,
+            reducerCode: ch.customReducerCode,
+            fieldType: typeof ch.type === "string" ? ch.type : undefined,
+          });
+          snippets.push({
+            nodeId: node.nodeId,
+            fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_ch_${String(ch.key || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
+            ...built,
+          });
+        }
+      }
+    }
+  }
+
+  if (snippets.length === 0) return {};
+  const tscBin = await resolveTscBin();
+  if (!tscBin) return {};
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sde-rh-tsc-"));
+  const results: Record<string, TransformerTsDiagnostic[]> = {};
+  const fileToMeta = new Map<string, { nodeId: string; headerLineCount: number }>();
+
+  try {
+    for (const s of snippets) {
+      fileToMeta.set(s.fileName, {
+        nodeId: s.nodeId,
+        headerLineCount: s.headerLineCount,
+      });
+      await fs.writeFile(path.join(tmpDir, s.fileName), s.fullFileContent, "utf8");
+    }
+
+    await fs.writeFile(
+      path.join(tmpDir, "tsconfig.json"),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            target: "ES2022",
+            module: "NodeNext",
+            moduleResolution: "NodeNext",
+            strict: true,
+            noUncheckedIndexedAccess: true,
+            esModuleInterop: true,
+            isolatedModules: true,
+            skipLibCheck: true,
+            noEmit: true,
+          },
+          include: ["./*.ts"],
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    let output = "";
+    try {
+      const res = await execFileAsync(
+        process.execPath,
+        [tscBin, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"],
+        { cwd: tmpDir, timeout: 10000 },
+      );
+      output = `${res.stdout || ""}\n${res.stderr || ""}`;
+    } catch (err: unknown) {
+      const execErr = err as { stdout?: string; stderr?: string };
+      output = `${execErr.stdout || ""}\n${execErr.stderr || ""}`;
+    }
+
+    const diagRegex = /^(.+?\.ts)\((\d+),(\d+)\):\s+error\s+TS(\d+):\s+(.+)$/gm;
+    let match: RegExpExecArray | null;
+    while ((match = diagRegex.exec(output)) !== null) {
+      const [, rawFile, lineStr, colStr, codeStr, message] = match;
+      if (!rawFile || !lineStr || !colStr || !codeStr || !message) continue;
+      const meta = fileToMeta.get(path.basename(rawFile));
+      if (!meta) continue;
+      const line = Number(lineStr);
+      const list = results[meta.nodeId] || [];
+      list.push({
+        code: Number(codeStr),
+        message: message.trim(),
+        line,
+        bodyLine: Math.max(1, line - meta.headerLineCount),
+        column: Number(colStr),
+      });
+      results[meta.nodeId] = list;
+    }
+
+    return results;
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}

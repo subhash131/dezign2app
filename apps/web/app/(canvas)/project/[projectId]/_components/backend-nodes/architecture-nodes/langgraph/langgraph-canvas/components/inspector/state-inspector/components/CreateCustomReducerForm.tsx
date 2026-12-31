@@ -3,6 +3,7 @@ import { Code2, X, Check } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { Label } from "@workspace/ui/components/label";
 import { LocalInput, LocalTextarea } from "../../../../../../common";
+import { ReducerTsDiagnosticsBanner } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/components/TsDiagnosticsBanner";
 import { TargetVariableCombobox } from "./TargetVariableCombobox";
 import { REDUCER_CODE_PRESETS } from "../constants";
 import type { LangGraphStateChannel } from "@/types/canvas";
@@ -142,6 +143,12 @@ export function CreateCustomReducerForm({
           value={newReducerCode}
           onChange={(e) => onReducerCodeChange(e.target.value)}
           debounceMs={150}
+        />
+        <ReducerTsDiagnosticsBanner
+          modelKey={`lg-new-reducer-${newReducerName || "draft"}`}
+          reducerName={newReducerName || "customReducer"}
+          code={newReducerCode}
+          fieldType={stateChannels.find((c) => c.key === newTargetField)?.type}
         />
       </div>
 

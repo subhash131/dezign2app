@@ -331,3 +331,108 @@ export function buildTransformerFileContent(params: {
     headerLineCount: prefix.split("\n").length - 1,
   };
 }
+
+function mapSimpleFieldTypeToTs(fieldType?: string, isArray?: boolean): string {
+  const raw = (fieldType || "string").trim();
+  const lower = raw.toLowerCase();
+  let base = "string";
+  if (lower === "number" || lower === "int" || lower === "float") base = "number";
+  else if (lower === "boolean" || lower === "bool") base = "boolean";
+  else if (lower === "messages") base = "any[]";
+  else if (lower === "object" || lower === "json" || lower === "record") {
+    base = "Record<string, unknown>";
+  } else if (lower === "array") {
+    base = "unknown[]";
+  } else if (lower === "any" || lower === "unknown") {
+    base = lower;
+  } else if (raw && lower !== "string") {
+    // Custom type or explicit TS type — keep as Record<string, unknown> fallback if identifier
+    base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw) ? "Record<string, unknown>" : raw;
+  }
+  if (isArray && !base.endsWith("[]")) {
+    return `${base}[]`;
+  }
+  return base;
+}
+
+/**
+ * Assembles a type-checkable TypeScript file for a StateStore or LangGraph reducer expression.
+ */
+export function buildReducerFileContent(params: {
+  reducerName: string;
+  reducerCode: string;
+  fieldType?: string;
+  isArray?: boolean;
+}): { fullFileContent: string; headerLineCount: number } {
+  const { reducerName, reducerCode, fieldType, isArray } = params;
+  const safeName = toVarName(reducerName || "reducer");
+  const prevType = mapSimpleFieldTypeToTs(fieldType, isArray);
+  const trimmed = (reducerCode || "").trim();
+  const usesAction = /\baction\b/.test(trimmed);
+  const updateType = usesAction
+    ? `{ action: string; value?: ${prevType}; index?: number; [key: string]: unknown } | ${prevType}`
+    : prevType;
+
+  const prefixLines = [
+    `type ReducerPrev = ${prevType};`,
+    `type ReducerUpdate = ${updateType};`,
+  ];
+
+  // If the user wrote an untyped arrow function `(prev, next) => ...`, annotate params so TS checks the body cleanly
+  const untypedArrowMatch = trimmed.match(
+    /^\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*=>/,
+  );
+  if (untypedArrowMatch) {
+    const [, p1, p2] = untypedArrowMatch;
+    const rest = trimmed.slice(untypedArrowMatch[0].length);
+    const header = `${prefixLines.join("\n")}\nexport const ${safeName} = (${p1}: ReducerPrev, ${p2}: ReducerUpdate): ReducerPrev =>`;
+    return {
+      fullFileContent: `${header}${rest};\n`,
+      headerLineCount: prefixLines.length,
+    };
+  }
+
+  const header = `${prefixLines.join("\n")}\nexport const ${safeName}: (prev: ReducerPrev, next: ReducerUpdate) => ReducerPrev = `;
+  return {
+    fullFileContent: `${header}${trimmed || "(prev, next) => next"};\n`,
+    headerLineCount: prefixLines.length,
+  };
+}
+
+/**
+ * Assembles a type-checkable TypeScript file for a custom HookNode hook in code mode.
+ */
+export function buildHookFileContent(params: {
+  hookName: string;
+  code: string;
+  inputParams?: Array<{ name: string; type?: string; required?: boolean }>;
+}): { fullFileContent: string; headerLineCount: number } {
+  const { hookName, code, inputParams = [] } = params;
+  const safeName = toVarName(hookName || "useCustomHook");
+  const paramsSig = inputParams
+    .filter((p) => p.name?.trim())
+    .map(
+      (p) =>
+        `${p.name.trim()}${p.required === false ? "?" : ""}: ${p.type?.trim() || "unknown"}`,
+    )
+    .join(", ");
+  const trimmed = (code || "").trim();
+  const hasFullDecl = /^(export\s+)?(async\s+)?function\s+/m.test(trimmed);
+  if (hasFullDecl) {
+    return {
+      fullFileContent: `${trimmed}\n`,
+      headerLineCount: 0,
+    };
+  }
+  const prefix = `export function ${safeName}(${paramsSig}) {\n`;
+  const body = trimmed
+    ? trimmed
+        .split("\n")
+        .map((l) => `  ${l}`)
+        .join("\n")
+    : "  return {};";
+  return {
+    fullFileContent: `${prefix}${body}\n}\n`,
+    headerLineCount: 1,
+  };
+}

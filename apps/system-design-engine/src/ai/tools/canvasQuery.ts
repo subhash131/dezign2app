@@ -1279,8 +1279,9 @@ export const auditCanvasErrorsTool = tool(
         }
       }
 
-      // 1b. Strict TypeScript type-checking for Transformer nodes in code mode
-      const { checkTransformersWithTsc } = await import("../utils/transformerTypeCheck");
+      // 1b. Strict TypeScript type-checking for Transformer, StateStore, Hook, and LangGraph reducer code
+      const { checkTransformersWithTsc, checkNodeReducersAndHooksWithTsc } =
+        await import("../utils/transformerTypeCheck");
       const transformerTargets = hydratedSnapshot.rawNodes.filter(
         (n) => n.type === "transformer" && (!filterByNode || requestedIds.has(n.nodeId)),
       );
@@ -1294,6 +1295,22 @@ export const auditCanvasErrorsTool = tool(
           for (const d of diags) {
             addNodeError(
               trNodeId,
+              `TypeScript TS${d.code} (Line ${d.bodyLine}:${d.column}): ${d.message}`,
+            );
+          }
+        }
+      }
+      const reducerHookTargets = hydratedSnapshot.rawNodes.filter(
+        (n) =>
+          (n.type === "state_store" || n.type === "hook" || n.type === "langgraph") &&
+          (!filterByNode || requestedIds.has(n.nodeId)),
+      );
+      if (reducerHookTargets.length > 0) {
+        const rhDiagnostics = await checkNodeReducersAndHooksWithTsc(reducerHookTargets);
+        for (const [nId, diags] of Object.entries(rhDiagnostics)) {
+          for (const d of diags) {
+            addNodeError(
+              nId,
               `TypeScript TS${d.code} (Line ${d.bodyLine}:${d.column}): ${d.message}`,
             );
           }

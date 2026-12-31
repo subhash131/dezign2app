@@ -92,3 +92,67 @@ export function useTypeScriptDiagnostics({
 
   return { diagnostics, isChecking };
 }
+
+export interface NodeCodeSnippet {
+  key: string;
+  fullFileContent: string;
+  headerLineCount: number;
+  packageImports?: TransformerPackageImport[];
+  importedTransformers?: ImportedTransformerItem[];
+  isDbOp?: boolean;
+}
+
+/**
+ * Validates one or more TypeScript snippets belonging to a single canvas node
+ * and stores the combined diagnostics in `useTransformerDiagnosticsStore` under `nodeId`.
+ */
+export function useNodeCodeDiagnostics(params: {
+  nodeId: string;
+  snippets: NodeCodeSnippet[];
+  debounceMs?: number;
+}): TsDiagnosticItem[] {
+  const { nodeId, snippets, debounceMs = 800 } = params;
+  const serializedKey = snippets
+    .map((s) => `${s.key}:${s.fullFileContent}`)
+    .join("\n---\n");
+
+  useEffect(() => {
+    if (!nodeId || snippets.length === 0) {
+      if (nodeId) {
+        useTransformerDiagnosticsStore.getState().setDiagnostics(nodeId, []);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      Promise.all(
+        snippets.map((s) =>
+          checkTypeScriptDiagnostics({
+            modelKey: `${nodeId}-${s.key}`,
+            fullFileContent: s.fullFileContent,
+            headerLineCount: s.headerLineCount,
+            packageImports: s.packageImports,
+            importedTransformers: s.importedTransformers,
+            isDbOp: s.isDbOp,
+          }).catch(() => [] as TsDiagnosticItem[]),
+        ),
+      ).then((allLists) => {
+        if (cancelled) return;
+        const merged = allLists.flat();
+        useTransformerDiagnosticsStore.getState().setDiagnostics(nodeId, merged);
+      });
+    }, debounceMs);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [nodeId, serializedKey, debounceMs]);
+
+  return useTransformerDiagnosticsStore(
+    (s) => s.diagnosticsByNodeId[nodeId] ?? EMPTY_ITEMS,
+  );
+}
+
+const EMPTY_ITEMS: TsDiagnosticItem[] = [];

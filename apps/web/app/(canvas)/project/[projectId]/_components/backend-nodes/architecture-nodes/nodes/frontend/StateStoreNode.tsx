@@ -40,6 +40,8 @@ import {
   useSimulationNodeState,
   getSimulationNodeBorderClass,
 } from "../../common";
+import { buildReducerFileContent } from "@/lib/utils/tsDiagnosticsService";
+import { useNodeCodeDiagnostics } from "../../../../shared/business-logic-block/hooks/useTypeScriptDiagnostics";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import {
@@ -193,7 +195,31 @@ export const StateStoreNode = ({
     return dupes;
   }, [data.fields]);
 
-  const hasErrors = isDuplicateStoreName || duplicateFieldIds.size > 0;
+  const reducerSnippets = useMemo(
+    () =>
+      (data.fields || [])
+        .filter((f) => typeof f.customReducerCode === "string" && f.customReducerCode.trim().length > 0)
+        .map((f) => {
+          const built = buildReducerFileContent({
+            reducerName: `${f.name || "field"}Reducer`,
+            reducerCode: f.customReducerCode || "",
+            fieldType: f.type,
+            isArray: f.isArray,
+          });
+          return {
+            key: `field-${f.id || f.name}`,
+            ...built,
+          };
+        }),
+    [data.fields],
+  );
+  const reducerDiagnostics = useNodeCodeDiagnostics({
+    nodeId: id,
+    snippets: reducerSnippets,
+  });
+  const hasTypeError = reducerDiagnostics.length > 0;
+
+  const hasErrors = isDuplicateStoreName || duplicateFieldIds.size > 0 || hasTypeError;
 
   useEffect(() => {
     setName(data.label || data.storeName || "");
@@ -847,6 +873,18 @@ export const StateStoreNode = ({
                 title={`Assigned to ${connectedZone.name}`}
               >
                 {connectedZone.name}
+              </span>
+            )}
+            {hasTypeError && (
+              <span
+                className="flex items-center gap-0.5 text-[7px] font-mono px-1 py-0.2 rounded font-bold bg-destructive/15 text-destructive border border-destructive/30 uppercase tracking-wide"
+                title={reducerDiagnostics
+                  .slice(0, 3)
+                  .map((d) => `TS${d.code} (L${d.bodyLine}): ${d.message}`)
+                  .join("\n")}
+              >
+                <AlertTriangle size={8} />
+                TS Error ({reducerDiagnostics.length})
               </span>
             )}
             {isDuplicateStoreName && (
