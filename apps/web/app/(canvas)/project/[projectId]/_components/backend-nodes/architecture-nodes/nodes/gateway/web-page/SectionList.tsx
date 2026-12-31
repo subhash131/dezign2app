@@ -32,6 +32,8 @@ export interface SectionListProps {
   }) => void;
 }
 
+const EMPTY_SCHEMA_NODES: BackendNode[] = [];
+
 export const SectionList = ({
   nodeId,
   sections = [],
@@ -41,7 +43,12 @@ export const SectionList = ({
 }: SectionListProps) => {
   const edges = useBackendCanvasStore((s) => s.edges);
   const nodes = useBackendCanvasStore((s) => s.nodes);
+  const schemaNodes = useBackendCanvasStore((s) => s.schemaNodes || EMPTY_SCHEMA_NODES);
   const endpoints = useBackendCanvasStore((s) => s.endpoints);
+  const validationNodes = React.useMemo(
+    () => (schemaNodes.length > 0 ? [...nodes, ...schemaNodes] : nodes),
+    [nodes, schemaNodes],
+  );
 
   const getLinkedEndpoints = (
     eventId: string,
@@ -312,7 +319,7 @@ export const SectionList = ({
             updateSections={updateSections}
             getLinkedEndpoints={getLinkedEndpoints}
             onTriggerEvent={onTriggerEvent}
-            typeMismatches={getWebPageSectionTypeMismatches(section, nodes)}
+            typeMismatches={getWebPageSectionTypeMismatches(section, validationNodes, { endpoints })}
             isEditingName={editingSectionId === section.id}
             onStartEditName={() => setEditingSectionId(section.id)}
             onFinishEditName={() => {
