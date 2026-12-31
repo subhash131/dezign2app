@@ -752,6 +752,8 @@ export function ChannelReducerConfig({
           reducerName={`${ch.key || "channel"}Reducer`}
           code={customCode}
           fieldType={ch.type}
+          packageImports={ch.packageImports}
+          reducerType={ch.reducer}
         />
 
         {/* ── Auto-Detected Actions Live Validation Box ── */}

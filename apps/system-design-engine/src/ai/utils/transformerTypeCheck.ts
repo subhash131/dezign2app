@@ -108,7 +108,9 @@ function buildAmbientDeclarations(
     }
     for (const named of pkg.namedImports || []) {
       if (named && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(named)) {
-        exportsList.push(`  export const ${named}: (...args: any[]) => any;`);
+        exportsList.push(
+          `  export const ${named}: { new (...args: any[]): any; (...args: any[]): any };`,
+        );
       }
     }
     lines.push(
@@ -434,7 +436,7 @@ function buildReducerTsSource(params: {
   const trimmed = (params.reducerCode || "").trim();
   const usesAction = /\baction\b/.test(trimmed);
   const updateType = usesAction
-    ? `{ action?: string; value?: ${prevType}; index?: number; [key: string]: unknown } | (${prevType} & { action?: undefined; value?: undefined; index?: undefined })`
+    ? `{ action?: string; value?: any; index?: number; [key: string]: any } | (${prevType} & { action?: undefined; value?: any; index?: undefined; [key: string]: any })`
     : prevType;
 
   const packageImports: PackageImportItem[] = [...(params.packageImports || [])];
@@ -517,6 +519,7 @@ export async function checkNodeReducersAndHooksWithTsc(
     fileName: string;
     fullFileContent: string;
     headerLineCount: number;
+    isReducer: boolean;
   }> = [];
   const allPackages: PackageImportItem[] = [];
 
@@ -540,6 +543,7 @@ export async function checkNodeReducersAndHooksWithTsc(
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_f_${String(f.id || f.name || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
             fullFileContent: built.fullFileContent,
             headerLineCount: built.headerLineCount,
+            isReducer: true,
           });
         }
       }
@@ -557,6 +561,7 @@ export async function checkNodeReducersAndHooksWithTsc(
             nodeId: node.nodeId,
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_h_${String(h.id || h.name || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
             ...built,
+            isReducer: false,
           });
         }
       }
@@ -582,6 +587,7 @@ export async function checkNodeReducersAndHooksWithTsc(
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_ch_${String(ch.key || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
             fullFileContent: built.fullFileContent,
             headerLineCount: built.headerLineCount,
+            isReducer: true,
           });
         }
       }
@@ -594,13 +600,17 @@ export async function checkNodeReducersAndHooksWithTsc(
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sde-rh-tsc-"));
   const results: Record<string, TransformerTsDiagnostic[]> = {};
-  const fileToMeta = new Map<string, { nodeId: string; headerLineCount: number }>();
+  const fileToMeta = new Map<
+    string,
+    { nodeId: string; headerLineCount: number; isReducer: boolean }
+  >();
 
   try {
     for (const s of snippets) {
       fileToMeta.set(s.fileName, {
         nodeId: s.nodeId,
         headerLineCount: s.headerLineCount,
+        isReducer: s.isReducer,
       });
       await fs.writeFile(path.join(tmpDir, s.fileName), s.fullFileContent, "utf8");
     }
@@ -653,10 +663,13 @@ export async function checkNodeReducersAndHooksWithTsc(
       if (!rawFile || !lineStr || !colStr || !codeStr || !message) continue;
       const meta = fileToMeta.get(path.basename(rawFile));
       if (!meta) continue;
+      const code = Number(codeStr);
+      // Reducer templates are JS-compatible expressions evaluated with `new Function` in the simulator
+      if (meta.isReducer && code === 7006) continue;
       const line = Number(lineStr);
       const list = results[meta.nodeId] || [];
       list.push({
-        code: Number(codeStr),
+        code,
         message: message.trim(),
         line,
         bodyLine: Math.max(1, line - meta.headerLineCount),

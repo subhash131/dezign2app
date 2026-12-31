@@ -101,7 +101,9 @@ function buildAmbientDeclarations(options: {
     }
     for (const named of pkg.namedImports || []) {
       if (named && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(named)) {
-        exportsList.push(`  export const ${named}: (...args: any[]) => any;`);
+        exportsList.push(
+          `  export const ${named}: { new (...args: any[]): any; (...args: any[]): any };`,
+        );
       }
     }
     lines.push(
@@ -211,9 +213,12 @@ export async function checkTypeScriptDiagnostics(
   const all = [...syntactic, ...semantic];
   const results: TsDiagnosticItem[] = [];
 
+  const isReducerSnippet = /^type ReducerPrev = /m.test(fullFileContent);
   for (const diag of all) {
     // category 1 = Error, 0 = Warning
     if (diag.category !== 1) continue;
+    // Reducer templates are JS-compatible expressions evaluated with `new Function` in the simulator
+    if (isReducerSnippet && diag.code === 7006) continue;
     const { line, column } = offsetToLineCol(
       fullFileContent,
       diag.start ?? 0,
@@ -377,7 +382,7 @@ export function buildReducerFileContent(params: {
   const trimmed = (reducerCode || "").trim();
   const usesAction = /\baction\b/.test(trimmed);
   const updateType = usesAction
-    ? `{ action?: string; value?: ${prevType}; index?: number; [key: string]: unknown } | (${prevType} & { action?: undefined; value?: undefined; index?: undefined })`
+    ? `{ action?: string; value?: any; index?: number; [key: string]: any } | (${prevType} & { action?: undefined; value?: any; index?: undefined; [key: string]: any })`
     : prevType;
 
   const packageImports: TransformerPackageImport[] = [
