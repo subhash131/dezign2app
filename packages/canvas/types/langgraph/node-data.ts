@@ -424,7 +424,7 @@ export interface StateGlobalNodeData extends Record<string, unknown> {
   label: string;
   stateChannels: LangGraphStateChannel[];
   customReducers?: LangGraphCustomReducer[];
-  onOpenStateTab?: () => void;
+  onOpenStateTab?: (channelIndex?: number) => void;
   onAddChannel?: () => void;
   onUpdateChannel?: (
     index: number,

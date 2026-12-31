@@ -4,11 +4,8 @@ import {
   Database,
   Plus,
   Trash2,
-  Pencil,
   Check,
-  MoreVertical,
-  Copy,
-  Settings2,
+  Settings,
   Lock,
   Braces,
   Zap,
@@ -31,13 +28,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@workspace/ui/components/dropdown-menu";
 import {
   getSuggestedReducerCodeForChannelType,
   resolveChannelReducerInfo,
@@ -107,17 +97,6 @@ export const LangGraphCanvasStateNode = ({
     }
     if (idx !== undefined && editingIdx === idx) {
       setEditingIdx(null);
-    }
-  };
-
-  const handleDuplicate = (idx: number) => {
-    if (data.onDuplicateChannel) {
-      data.onDuplicateChannel(idx);
-    } else if (data.onUpdateChannel) {
-      const target = channels[idx];
-      if (target && data.onAddChannel) {
-        data.onAddChannel();
-      }
     }
   };
 
@@ -390,16 +369,12 @@ export const LangGraphCanvasStateNode = ({
                     className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1 cursor-pointer"
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (isBuiltin) {
-                        data.onOpenStateTab?.();
-                      } else {
-                        setEditingIdx(idx);
-                      }
+                      data.onOpenStateTab?.(idx);
                     }}
                     title={
                       isBuiltin
-                        ? "Built-in chat history state (Click to view in inspector)"
-                        : "Click to edit field name and configuration"
+                        ? "Built-in chat history state (Click to configure in inspector)"
+                        : `Click to configure ${ch.key || "state variable"} & reducer in inspector`
                     }
                   >
                     <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
@@ -487,85 +462,35 @@ export const LangGraphCanvasStateNode = ({
                   </div>
 
                   <div className="flex items-center gap-0.5 shrink-0">
-                    {!isBuiltin ? (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-6 w-6 text-muted-foreground hover:text-foreground hover:bg-secondary cursor-pointer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setEditingIdx(idx);
-                          }}
-                          title="Edit state variable"
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
-                          onClick={(e) => handleDelete(e, idx)}
-                          title="Delete state variable"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </Button>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-6 w-6 text-muted-foreground hover:text-foreground cursor-pointer"
-                              onClick={(e) => e.stopPropagation()}
-                              title="More options"
-                            >
-                              <MoreVertical className="w-3 h-3" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent
-                            align="end"
-                            className="w-44 text-xs font-sans"
-                          >
-                            <DropdownMenuItem
-                              onClick={() => setEditingIdx(idx)}
-                              className="gap-2 text-xs cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" /> Edit inline
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => data.onOpenStateTab?.()}
-                              className="gap-2 text-xs cursor-pointer"
-                            >
-                              <Settings2 className="w-3.5 h-3.5" /> Open in Inspector
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => handleDuplicate(idx)}
-                              className="gap-2 text-xs cursor-pointer"
-                            >
-                              <Copy className="w-3.5 h-3.5" /> Duplicate field
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              onClick={(e) => handleDelete(e, idx)}
-                              className="gap-2 text-xs text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" /> Delete field
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </>
-                    ) : (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className={`h-6 w-6 text-muted-foreground cursor-pointer ${
+                        isBuiltin
+                          ? "hover:text-blue-400 hover:bg-blue-500/10"
+                          : "hover:text-foreground hover:bg-secondary"
+                      }`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        data.onOpenStateTab?.(idx);
+                      }}
+                      title={
+                        isBuiltin
+                          ? "Configure built-in state & reducer in inspector"
+                          : `Configure ${ch.key || "state variable"} & reducer in inspector`
+                      }
+                    >
+                      <Settings className="w-3 h-3" />
+                    </Button>
+                    {!isBuiltin && (
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-6 w-6 text-muted-foreground hover:text-blue-300 cursor-pointer"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          data.onOpenStateTab?.();
-                        }}
-                        title="View built-in state in inspector"
+                        className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
+                        onClick={(e) => handleDelete(e, idx)}
+                        title="Delete state variable"
                       >
-                        <Settings2 className="w-3 h-3" />
+                        <Trash2 className="w-3 h-3" />
                       </Button>
                     )}
                   </div>

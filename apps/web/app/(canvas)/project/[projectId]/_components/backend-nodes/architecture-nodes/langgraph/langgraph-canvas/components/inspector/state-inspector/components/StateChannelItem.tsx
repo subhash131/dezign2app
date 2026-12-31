@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { Trash2, Lock, Play, ChevronDown, GitMerge, Code2, Braces } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
@@ -33,6 +33,7 @@ export interface StateChannelItemProps {
   graphNodeId?: string;
   channel: LangGraphStateChannel;
   index: number;
+  focusNonce?: number;
   customReducers: LangGraphCustomReducer[];
   customDependencies?: NodeDependencyItem[];
   onUpdateField: (
@@ -54,6 +55,7 @@ export function StateChannelItem({
   graphNodeId,
   channel: ch,
   index: idx,
+  focusNonce,
   customReducers,
   customDependencies,
   onUpdateField,
@@ -72,6 +74,12 @@ export function StateChannelItem({
 
   // Collapsible state for this variable's Reducers section (defaults to expanded)
   const [isExpanded, setIsExpanded] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (focusNonce !== undefined && focusNonce > 0) {
+      setIsExpanded(true);
+    }
+  }, [focusNonce]);
 
   const { getNodes } = useReactFlow<LangGraphCanvasNode>();
   const allNodes = getNodes();

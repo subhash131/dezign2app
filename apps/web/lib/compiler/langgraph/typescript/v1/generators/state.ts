@@ -336,10 +336,10 @@ export function buildStateFile(ctx: CompileContext): string {
 };`,
   ];
 
-  // Generate per-channel update types for array / object / json channels that use actions or defined input fields
+  // Generate per-channel update types for array / object channels that use actions or defined input fields
   for (const ch of ctx.input.stateChannels) {
     if (
-      (ch.type === "array" || ch.type === "object" || ch.type === "json") &&
+      (ch.type === "array" || ch.type === "object") &&
       (ch.reducer === "custom" || Boolean(ch.customReducerCode)) &&
       hasChannelActionConfig(ch)
     ) {
@@ -503,7 +503,7 @@ export type MessagesChannelUpdate =
         updateType = "NumberChannelUpdate";
       } else if (ch.type === "boolean" && hasChannelActionConfig(ch)) {
         updateType = "BooleanChannelUpdate";
-      } else if ((ch.type === "array" || ch.type === "object" || ch.type === "json") && hasChannelActionConfig(ch)) {
+      } else if ((ch.type === "array" || ch.type === "object") && hasChannelActionConfig(ch)) {
         updateType = `${toPascalCase(ch.key)}ChannelUpdate`;
       }
 

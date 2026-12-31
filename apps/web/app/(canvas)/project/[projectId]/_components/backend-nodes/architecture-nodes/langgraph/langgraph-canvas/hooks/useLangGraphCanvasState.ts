@@ -186,6 +186,8 @@ export function useLangGraphCanvasState({
     }),
   );
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedStateChannelIndex, setSelectedStateChannelIndex] = useState<number | null>(null);
+  const [stateFocusNonce, setStateFocusNonce] = useState<number>(0);
   const [activeSideTab, setActiveSideTab] = useState<
     "inspector" | "inputs" | "state" | "memory" | "testing"
   >("inspector");
@@ -225,6 +227,8 @@ export function useLangGraphCanvasState({
       customReducerCode: getSuggestedReducerCodeForChannelType("string"),
     };
     setStateChannels((prev) => [...prev, newChannel]);
+    setSelectedStateChannelIndex(null);
+    setStateFocusNonce((n) => n + 1);
     setSelectedNodeId(NODE_ID_STATE_GLOBAL);
     setActiveSideTab("state");
   }, [setSelectedNodeId, setActiveSideTab]);
@@ -242,6 +246,12 @@ export function useLangGraphCanvasState({
     setStateChannels((prev) => {
       if (prev[index]?.key === "messages") return prev;
       return prev.filter((_, i) => i !== index);
+    });
+    setSelectedStateChannelIndex((curr) => {
+      if (curr === null) return null;
+      if (curr === index) return null;
+      if (index < curr) return curr - 1;
+      return curr;
     });
   }, []);
 
@@ -485,6 +495,8 @@ export function useLangGraphCanvasState({
     setMemoryConfig,
     setSelectedNodeId,
     setActiveSideTab,
+    setSelectedStateChannelIndex,
+    setStateFocusNonce,
     handleAddChannel,
     handleUpdateChannel,
     handleDeleteChannel,
@@ -773,6 +785,10 @@ export function useLangGraphCanvasState({
     setMemoryConfig,
     selectedNodeId,
     setSelectedNodeId,
+    selectedStateChannelIndex,
+    setSelectedStateChannelIndex,
+    stateFocusNonce,
+    setStateFocusNonce,
     activeSideTab,
     setActiveSideTab,
     selectedStepData,

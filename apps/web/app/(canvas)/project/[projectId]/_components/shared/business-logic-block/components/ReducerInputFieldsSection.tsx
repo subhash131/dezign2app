@@ -71,7 +71,7 @@ export const ReducerInputFieldsSection: React.FC<
         name: f.name,
         type: fBase,
         isArray: fIsArray,
-        required: f.required,
+        required: Boolean(f.required),
       };
     });
 

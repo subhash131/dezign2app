@@ -1014,11 +1014,11 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                   variableType={isArray ? `${field.type || "string"}[]` : field.type || "string"}
                   actions={field.actions || []}
                   onActionsChange={(nextActions) =>
-                    onUpdateField(idx, { actions: nextActions })
+                    onUpdateField(field.id, { actions: nextActions })
                   }
                   fields={field.reducerInputFields || []}
                   onChange={(nextFields) =>
-                    onUpdateField(idx, { reducerInputFields: nextFields })
+                    onUpdateField(field.id, { reducerInputFields: nextFields })
                   }
                 />
 
