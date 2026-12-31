@@ -305,7 +305,7 @@ export async function reconcileExistingStudioDocWithSections(
     const reconciled = reconcileSectionsWithStudioTree(
       existingDoc.studioRoot,
       nextSections,
-      { isLayout, pruneRemovedBindings: true },
+      { isLayout, pruneRemovedBindings: false },
     );
     if (
       reconciled !== existingDoc.studioRoot &&
