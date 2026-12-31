@@ -241,7 +241,7 @@ describe("compileLangGraph Agent Pipeline Steps", () => {
     expect(agentFile!.content).toContain('import { findAllConversations } from "@workspace/db/helpers/conversations";');
     expect(agentFile!.content).toContain("const findAllConversationsResult = await findAllConversations();");
     expect(agentFile!.content).not.toContain("Node without LLM execution logic");
-    expect(agentFile!.content).toContain('count: { action: "increment", value: 1 },');
+    expect(agentFile!.content).toContain('count: { action: "increment", payload: { value: 1 } },');
   });
 
   it("compiles canvas BackendNode with agentDefinitions containing pipelineSteps via reconstructNodes", () => {
@@ -309,6 +309,6 @@ describe("compileLangGraph Agent Pipeline Steps", () => {
     expect(agentFile!.content).toContain('import { findAllConversations } from "@workspace/db/helpers/conversations";');
     expect(agentFile!.content).toContain("const findAllConversationsResult = await findAllConversations();");
     expect(agentFile!.content).not.toContain("Node without LLM execution logic");
-    expect(agentFile!.content).toContain('count: { action: "increment", value: 1 },');
+    expect(agentFile!.content).toContain('count: { action: "increment", payload: { value: 1 } },');
   });
 });

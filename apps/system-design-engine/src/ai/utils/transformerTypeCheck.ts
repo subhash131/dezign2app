@@ -426,6 +426,8 @@ function buildReducerTsSource(params: {
   isArray?: boolean;
   packageImports?: PackageImportItem[];
   reducerType?: string;
+  reducerActions?: string[];
+  reducerInputFields?: Array<{ name?: string; type?: string; required?: boolean }>;
 }): {
   fullFileContent: string;
   headerLineCount: number;
@@ -434,9 +436,49 @@ function buildReducerTsSource(params: {
   const safeName = toVarName(params.reducerName || "reducer");
   const prevType = mapSimpleFieldTypeToTs(params.fieldType, params.isArray);
   const trimmed = (params.reducerCode || "").trim();
-  const usesAction = /\baction\b/.test(trimmed);
+  const validActions = Array.from(
+    new Set(
+      (params.reducerActions || [])
+        .map((a) => a.trim())
+        .filter((a) => /^[A-Za-z0-9_.-]+$/.test(a)),
+    ),
+  );
+  const actionType =
+    validActions.length > 0
+      ? validActions.map((a) => JSON.stringify(a)).join(" | ")
+      : "string";
+  const customInputFields = (params.reducerInputFields || []).filter(
+    (f): f is { name: string; type?: string; required?: boolean } =>
+      Boolean(
+        f.name &&
+          /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(f.name.trim()) &&
+          f.name.trim() !== "action" &&
+          f.name.trim() !== "value",
+      ),
+  );
+  const usesAction =
+    /\baction\b/.test(trimmed) ||
+    customInputFields.length > 0 ||
+    validActions.length > 0;
+  const extraFields =
+    customInputFields.length > 0
+      ? customInputFields
+      : [
+          { name: "index", type: "number", required: false },
+          { name: "separator", type: "string", required: false },
+          { name: "amount", type: "number", required: false },
+        ];
+  const extraObjProps = extraFields
+    .map(
+      (f) =>
+        `${f.name.trim()}${f.required ? "" : "?"}: ${f.type?.trim() || "string"}`,
+    )
+    .join("; ");
+  const extraUndefProps = extraFields
+    .map((f) => `${f.name.trim()}?: undefined`)
+    .join("; ");
   const updateType = usesAction
-    ? `{ action?: string; value?: any; index?: number; [key: string]: any } | (${prevType} & { action?: undefined; value?: any; index?: undefined; [key: string]: any })`
+    ? `{ action?: ${actionType}; value?: ${prevType}; ${extraObjProps} } | (${prevType} & { action?: undefined; value?: undefined; ${extraUndefProps} })`
     : prevType;
 
   const packageImports: PackageImportItem[] = [...(params.packageImports || [])];
@@ -536,6 +578,12 @@ export async function checkNodeReducersAndHooksWithTsc(
             packageImports: Array.isArray(f.packageImports)
               ? (f.packageImports as PackageImportItem[])
               : undefined,
+            reducerInputFields: Array.isArray(f.reducerInputFields)
+              ? (f.reducerInputFields as Array<{ name?: string; type?: string; required?: boolean }>)
+              : undefined,
+            reducerActions: Array.isArray(f.actions)
+              ? (f.actions as string[])
+              : undefined,
           });
           allPackages.push(...built.packageImports);
           snippets.push({
@@ -580,6 +628,12 @@ export async function checkNodeReducersAndHooksWithTsc(
               ? (ch.packageImports as PackageImportItem[])
               : undefined,
             reducerType: typeof ch.reducer === "string" ? ch.reducer : undefined,
+            reducerInputFields: Array.isArray(ch.reducerInputFields)
+              ? (ch.reducerInputFields as Array<{ name?: string; type?: string; required?: boolean }>)
+              : undefined,
+            reducerActions: Array.isArray(ch.reducerActions)
+              ? (ch.reducerActions as string[])
+              : undefined,
           });
           allPackages.push(...built.packageImports);
           snippets.push({
@@ -664,8 +718,6 @@ export async function checkNodeReducersAndHooksWithTsc(
       const meta = fileToMeta.get(path.basename(rawFile));
       if (!meta) continue;
       const code = Number(codeStr);
-      // Reducer templates are JS-compatible expressions evaluated with `new Function` in the simulator
-      if (meta.isReducer && code === 7006) continue;
       const line = Number(lineStr);
       const list = results[meta.nodeId] || [];
       list.push({

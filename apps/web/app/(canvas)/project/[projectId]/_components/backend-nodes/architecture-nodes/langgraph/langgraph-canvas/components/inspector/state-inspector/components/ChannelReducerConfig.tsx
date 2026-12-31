@@ -11,8 +11,9 @@ import {
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import { Label } from "@workspace/ui/components/label";
-import { LocalInput, LocalTextarea } from "../../../../../../common";
-import { ReducerTsDiagnosticsBanner } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/components/TsDiagnosticsBanner";
+import { LocalInput } from "../../../../../../common";
+import { ReducerCodeEditor } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/components/ReducerCodeEditor";
+import { ReducerInputFieldsSection } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/components/ReducerInputFieldsSection";
 import {
   BUILT_IN_REDUCERS,
   REDUCER_CODE_PRESETS,
@@ -136,10 +137,16 @@ export function ChannelReducerConfig({
         : "(prev, next) => addMessages(prev, next)";
     }
     if (activeSchema) {
+      const isLegacyGeneratedTemplate = Boolean(
+        raw &&
+          ((raw.includes("const isObj = (v) =>") && !raw.includes("next.payload")) ||
+            raw.includes("if (m == null) {\n      items.push(m);")),
+      );
       const isSchemaAware = Boolean(
         raw &&
           raw.trim().length > 0 &&
           raw.includes("action") &&
+          !isLegacyGeneratedTemplate &&
           isReducerCodeCompatibleWithType(raw, ch.type) &&
           raw !== REDUCER_CODE_PRESETS.object &&
           (raw.includes("Initial shape guaranteed by type schema") ||
@@ -151,10 +158,16 @@ export function ChannelReducerConfig({
       return getSuggestedReducerCodeForChannelType(ch.type, activeSchema);
     }
 
+    const isLegacyGeneratedTemplate = Boolean(
+      raw &&
+        ((raw.includes("const isObj = (v) =>") && !raw.includes("next.payload")) ||
+          raw.includes("if (m == null) {\n      items.push(m);")),
+    );
     if (
       raw &&
       raw.trim().length > 0 &&
       raw.includes("action") &&
+      !isLegacyGeneratedTemplate &&
       isReducerCodeCompatibleWithType(raw, ch.type)
     ) {
       return raw;
@@ -211,7 +224,12 @@ export function ChannelReducerConfig({
     }
 
     const raw = ch.customReducerCode || matchedCustom?.code;
-    const isLegacyOrEmpty = !raw || !raw.includes("action");
+    const isLegacyGeneratedTemplate = Boolean(
+      raw &&
+        ((raw.includes("const isObj = (v) =>") && !raw.includes("next.payload")) ||
+          raw.includes("if (m == null) {\n      items.push(m);")),
+    );
+    const isLegacyOrEmpty = !raw || !raw.includes("action") || isLegacyGeneratedTemplate;
     const isTypeMismatch = Boolean(
       raw && !isReducerCodeCompatibleWithType(raw, ch.type),
     );
@@ -445,7 +463,12 @@ export function ChannelReducerConfig({
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
   const action = next?.action;
 
-  const rawValue = next !== null && typeof next === "object" && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
+    ? payloadObj.value
+    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
   const numValue = Number(rawValue);
   const isValidNum = !Number.isNaN(numValue) && rawValue !== undefined && rawValue !== null;
 
@@ -479,7 +502,12 @@ export function ChannelReducerConfig({
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
   const action = next?.action;
 
-  const rawValue = next !== null && typeof next === "object" && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
+    ? payloadObj.value
+    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
   const numValue = Number(rawValue);
   const isValidNum = !Number.isNaN(numValue) && rawValue !== undefined && rawValue !== null;
 
@@ -526,9 +554,11 @@ export function ChannelReducerConfig({
                   type="button"
                   onClick={() =>
                     handleApplyPreset(
-                      ch.type === "messages"
-                        ? REDUCER_CODE_PRESETS.chat
-                        : REDUCER_CODE_PRESETS.array,
+                      activeSchema
+                        ? getSuggestedReducerCodeForChannelType(ch.type, activeSchema)
+                        : ch.type === "messages"
+                          ? REDUCER_CODE_PRESETS.chat
+                          : REDUCER_CODE_PRESETS.array,
                     )
                   }
                   className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
@@ -542,16 +572,20 @@ export function ChannelReducerConfig({
                     handleApplyPreset(`(prev, next) => {
   const action = next?.action;
   const prevArr = Array.isArray(prev) ? prev : [];
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const incoming = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
 
   // 1. Default update: append items
   if (!action || action === "" || action === "default") {
-    const incoming = next?.value !== undefined ? next.value : next;
     return [...prevArr, ...(Array.isArray(incoming) ? incoming : (incoming != null ? [incoming] : []))];
   }
 
   // 2. Action: replace
   if (action === "replace") {
-    const incoming = next?.value !== undefined ? next.value : next;
     return Array.isArray(incoming) ? incoming : (incoming != null ? [incoming] : []);
   }
 
@@ -607,14 +641,19 @@ export function ChannelReducerConfig({
                         handleApplyPreset(`(prev, next) => {
   const current = (prev && typeof prev === "object" && !Array.isArray(prev)) ? prev : {};
   const action = next?.action;
+  const payloadObj = (next && typeof next === "object" && next.payload && typeof next.payload === "object")
+    ? next.payload
+    : next;
+  const incoming = (payloadObj && typeof payloadObj === "object" && "value" in payloadObj && typeof payloadObj.value === "object" && payloadObj.value !== null)
+    ? payloadObj.value
+    : (payloadObj && typeof payloadObj === "object" ? payloadObj : {});
 
   if (!action || action === "" || action === "default") {
-    const incoming = (next?.value && typeof next.value === "object") ? next.value : (next && typeof next === "object" ? next : {});
     return { ...current, ...incoming };
   }
 
   if (action === "replace") {
-    return (next?.value && typeof next.value === "object") ? next.value : (next && typeof next === "object" ? next : {});
+    return incoming;
   }
 
   return current;
@@ -646,12 +685,17 @@ export function ChannelReducerConfig({
                     handleApplyPreset(`(prev, next) => {
   const current = typeof prev === "string" ? prev : "";
   const action = next?.action;
-  const rawValue = next !== null && typeof next === "object" && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
+    ? payloadObj.value
+    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
   const incoming = rawValue !== undefined && rawValue !== null ? String(rawValue) : "";
 
   // 1. Default update: concat with separator
   if (!action || action === "" || action === "default") {
-    const sep = next?.separator !== undefined ? String(next.separator) : " ";
+    const sep = payloadObj !== null && typeof payloadObj === "object" && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : " ";
     return current ? \`\${current}\${sep}\${incoming}\` : incoming;
   }
 
@@ -678,7 +722,12 @@ export function ChannelReducerConfig({
                   onClick={() =>
                     handleApplyPreset(`(prev, next) => {
   const action = next?.action;
-  const rawValue = next !== null && typeof next === "object" && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
+    ? payloadObj.value
+    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
   const incoming = rawValue !== undefined && rawValue !== null ? String(rawValue) : "";
 
   // Overwrite current value with incoming
@@ -738,22 +787,32 @@ export function ChannelReducerConfig({
           </div>
         </div>
 
-        {/* ── Code Editor Textarea ── */}
-        <LocalTextarea
-          className="min-h-[280px] h-[340px] text-xs font-mono bg-background leading-relaxed p-2.5 border-purple-500/30 focus-visible:ring-purple-500/40 resize-y"
-          placeholder="(prev, next) => next"
-          value={customCode}
-          onChange={(e) => handleCodeChange(e.target.value)}
-          debounceMs={150}
+        <ReducerInputFieldsSection
+          variableType={ch.type === "messages" ? "BaseMessage[]" : ch.type}
+          actions={ch.reducerActions ?? extractActionsFromReducerCode(customCode)}
+          onActionsChange={(nextActions) =>
+            onUpdateField(idx, { reducerActions: nextActions })
+          }
+          fields={ch.reducerInputFields || []}
+          onChange={(nextFields) =>
+            onUpdateField(idx, { reducerInputFields: nextFields })
+          }
         />
 
-        <ReducerTsDiagnosticsBanner
+        {/* ── Framed Typed Reducer Code Editor (matching TransformerConfig) ── */}
+        <ReducerCodeEditor
           modelKey={`lg-channel-${ch.key}`}
           reducerName={`${ch.key || "channel"}Reducer`}
+          channelKey={ch.key || "channel"}
+          channelType={ch.type || "string"}
+          customTypeName={ch.customTypeName || activeSchema?.name}
           code={customCode}
-          fieldType={ch.type}
+          onChange={handleCodeChange}
           packageImports={ch.packageImports}
           reducerType={ch.reducer}
+          reducerActions={ch.reducerActions}
+          reducerInputFields={ch.reducerInputFields}
+          placeholder="return next;"
         />
 
         {/* ── Auto-Detected Actions Live Validation Box ── */}
@@ -825,7 +884,7 @@ export function ChannelReducerConfig({
             <span>
               <strong className="text-foreground">Action dispatch:</strong> Node returns{" "}
               <code className="text-purple-300 bg-background/60 px-1 py-0.5 rounded">
-                {"{"} {ch.key || "var"}: {"{"} action: &quot;replace&quot;, value: ... {"}"} {"}"}
+                {"{"} {ch.key || "var"}: {"{"} action: &quot;replace&quot;, payload: {"{"} value: ... {"}"} {"}"} {"}"}
               </code>{" "}
               or{" "}
               <code className="text-purple-300 bg-background/60 px-1 py-0.5 rounded">

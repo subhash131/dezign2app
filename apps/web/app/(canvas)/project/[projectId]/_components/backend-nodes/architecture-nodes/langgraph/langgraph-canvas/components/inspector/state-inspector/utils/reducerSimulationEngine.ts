@@ -156,7 +156,7 @@ export function executeReducer(
   try {
     // 1. Check for custom code execution
     if (reducerName === "custom" || customCode) {
-      const code = (customCode || "").trim();
+      const code = (customCode || "").trim().replace(/;+\s*$/, "");
       if (!code) {
         return {
           success: true,

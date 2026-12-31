@@ -1,5 +1,5 @@
 import React from "react";
-import { Plus, Trash, Braces, ListPlus, Text, X, Sparkles, AlertTriangle } from "lucide-react";
+import { Plus, Trash, Braces, ListPlus, Text, X, Sparkles, AlertTriangle, Lock } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { cn } from "@workspace/ui/lib/utils";
 import { Schema, Parameter, BackendNode } from "@/types/canvas";
@@ -21,6 +21,10 @@ interface RequestBodyEditorProps {
   onSchemaChange: (schema: Schema) => void;
   allNodes?: BackendNode[];
   onCreateTypeForField?: (field: Parameter) => void;
+  lockedFieldIds?: string[];
+  hideHeader?: boolean;
+  hideAddButton?: boolean;
+  className?: string;
 }
 
 /**
@@ -42,6 +46,10 @@ export const RequestBodyEditor: React.FC<RequestBodyEditorProps> = ({
   onSchemaChange,
   allNodes,
   onCreateTypeForField,
+  lockedFieldIds = [],
+  hideHeader = false,
+  hideAddButton = false,
+  className,
 }) => {
   const safeSchema: Schema = React.useMemo(() => schema || { id: generateId() }, [schema]);
   const fields: Parameter[] = React.useMemo(() => {
@@ -170,9 +178,15 @@ export const RequestBodyEditor: React.FC<RequestBodyEditorProps> = ({
 
   // ---------------------------------------------------------------------------
   return (
-    <div className="flex flex-col gap-3 rounded-xl border bg-card/50 p-4 shadow-sm backdrop-blur-sm">
+    <div
+      className={cn(
+        "flex flex-col gap-3 rounded-xl border bg-card/50 p-4 shadow-sm backdrop-blur-sm",
+        className,
+      )}
+    >
       {/* Header + mode tabs */}
-      <div className="flex items-center justify-between gap-2">
+      {!hideHeader && (
+        <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -220,6 +234,7 @@ export const RequestBodyEditor: React.FC<RequestBodyEditorProps> = ({
         </div>
         </div>
       </div>
+      )}
 
       {/* ---- Mode 1: Field Builder ---------------------------------------- */}
       {mode === "field_builder" && (
@@ -235,6 +250,7 @@ export const RequestBodyEditor: React.FC<RequestBodyEditorProps> = ({
 
             const cleanName = (f.name || "").trim().toLowerCase();
             const isDuplicateName = cleanName.length > 0 && (duplicateFieldCounts.get(cleanName) || 0) > 1;
+            const isLocked = lockedFieldIds.includes(f.id);
 
             return (
               <div
@@ -247,18 +263,34 @@ export const RequestBodyEditor: React.FC<RequestBodyEditorProps> = ({
                 )}
               >
                 <div className="flex items-center gap-2">
-                  <LocalInput
-                    className={cn(
-                      "h-7 text-xs flex-1 nodrag bg-background font-mono shadow-none focus-visible:ring-1 placeholder:font-sans",
-                      isDuplicateName
-                        ? "border border-destructive text-destructive focus-visible:ring-destructive"
-                        : "border-none",
+                  <div className="relative flex-1 flex items-center">
+                    {isLocked && (
+                      <Lock
+                        size={11}
+                        className="absolute left-2 text-muted-foreground/70 pointer-events-none"
+                      />
                     )}
-                    placeholder="fieldName"
-                    value={f.name || ""}
-                    onChange={(e) => updateField(f.id, { name: e.target.value })}
-                    onBlur={(e) => updateField(f.id, { name: e.target.value })}
-                  />
+                    <LocalInput
+                      className={cn(
+                        "h-7 text-xs flex-1 nodrag bg-background font-mono shadow-none focus-visible:ring-1 placeholder:font-sans",
+                        isLocked && "pl-6 opacity-80 cursor-not-allowed text-muted-foreground",
+                        isDuplicateName
+                          ? "border border-destructive text-destructive focus-visible:ring-destructive"
+                          : "border-none",
+                      )}
+                      placeholder="fieldName"
+                      value={f.name || ""}
+                      disabled={isLocked}
+                      readOnly={isLocked}
+                      title={isLocked ? "Field name is locked" : undefined}
+                      onChange={(e) => {
+                        if (!isLocked) updateField(f.id, { name: e.target.value });
+                      }}
+                      onBlur={(e) => {
+                        if (!isLocked) updateField(f.id, { name: e.target.value });
+                      }}
+                    />
+                  </div>
 
                   {/* Searchable Combobox for Primitives + Custom Types + Package Types */}
                   <TypeCombobox
@@ -316,15 +348,17 @@ export const RequestBodyEditor: React.FC<RequestBodyEditorProps> = ({
                     </Button>
                   )}
 
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    className="h-7 w-7 opacity-0 group-hover/f:opacity-100 text-muted-foreground hover:bg-destructive/10 hover:text-destructive shrink-0 transition-all rounded-full cursor-pointer"
-                    onClick={() => removeField(f.id)}
-                  >
-                    <Trash size={14} />
-                  </Button>
+                  {!isLocked && (
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      className="h-7 w-7 opacity-0 group-hover/f:opacity-100 text-muted-foreground hover:bg-destructive/10 hover:text-destructive shrink-0 transition-all rounded-full cursor-pointer"
+                      onClick={() => removeField(f.id)}
+                    >
+                      <Trash size={14} />
+                    </Button>
+                  )}
                 </div>
 
                 {/* Inline Enum Values Editor if primitive enum is selected */}
@@ -460,15 +494,17 @@ export const RequestBodyEditor: React.FC<RequestBodyEditorProps> = ({
             );
           })}
 
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            className="h-7 text-[10px] gap-1 rounded-full px-3 self-start mt-0.5 cursor-pointer"
-            onClick={addField}
-          >
-            <Plus size={12} /> Add Field
-          </Button>
+          {!hideAddButton && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-7 text-[10px] gap-1 rounded-full px-3 self-start mt-0.5 cursor-pointer"
+              onClick={addField}
+            >
+              <Plus size={12} /> Add Field
+            </Button>
+          )}
         </div>
       )}
 

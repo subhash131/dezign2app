@@ -331,7 +331,7 @@ export function buildAgentNodeFile(
       if (isValueless) {
         returnEntries.push(`    ${key}: { action: "${su.action}" },`);
       } else {
-        returnEntries.push(`    ${key}: { action: "${su.action}", value: ${val} },`);
+        returnEntries.push(`    ${key}: { action: "${su.action}", payload: { value: ${val} } },`);
       }
     } else {
       returnEntries.push(`    ${key}: ${val},`);

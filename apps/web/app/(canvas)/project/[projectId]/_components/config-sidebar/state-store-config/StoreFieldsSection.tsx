@@ -54,6 +54,7 @@ import { TypeCombobox } from "../TypeCombobox";
 import { LocalInput, LocalTextarea } from "../../backend-nodes/architecture-nodes/shared";
 import { cn } from "@workspace/ui/lib/utils";
 import { ReducerTsDiagnosticsBanner } from "../../shared/business-logic-block/components/TsDiagnosticsBanner";
+import { ReducerInputFieldsSection } from "../../shared/business-logic-block/components/ReducerInputFieldsSection";
 import {
   getSuggestedReducerCodeForChannelType,
   extractActionsFromReducerCode,
@@ -72,7 +73,12 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 export const STRING_REDUCER_PRESETS = {
   standard: REDUCER_CODE_PRESETS.string,
   replace: `(prev, next) => {
-  const raw = typeof next === "object" && next !== null && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const raw = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   return raw !== undefined ? String(raw) : (prev ?? "");
 }`,
 };
@@ -93,14 +99,24 @@ export const BOOLEAN_REDUCER_PRESETS = {
   }
 
   // 3. Default: set / replace
-  const raw = typeof next === "object" && next !== null && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const raw = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   if (typeof raw === "boolean") return raw;
   if (raw === "true") return true;
   if (raw === "false") return false;
   return Boolean(raw);
 }`,
   replace: `(prev, next) => {
-  const raw = typeof next === "object" && next !== null && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const raw = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   return Boolean(raw);
 }`,
 };
@@ -110,7 +126,12 @@ export const NUMBER_REDUCER_PRESETS = {
   sum: `(prev, next) => {
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
   const action = next?.action;
-  const raw = next !== null && typeof next === "object" && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const raw = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
+    ? payloadObj.value
+    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
   const num = Number(raw);
   const isValid = !Number.isNaN(num) && raw !== undefined && raw !== null;
 
@@ -126,7 +147,12 @@ export const NUMBER_REDUCER_PRESETS = {
   return current;
 }`,
   replace: `(prev, next) => {
-  const raw = next !== null && typeof next === "object" && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const raw = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
+    ? payloadObj.value
+    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
   const num = Number(raw);
   return !Number.isNaN(num) && raw !== undefined ? num : (prev ?? 0);
 }`,
@@ -136,13 +162,23 @@ export const ARRAY_REDUCER_PRESETS = {
   standard: REDUCER_CODE_PRESETS.array,
   appendOnly: `(prev, next) => {
   const prevArr = Array.isArray(prev) ? prev : [];
-  const incoming = next?.value !== undefined ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const incoming = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   const items = Array.isArray(incoming) ? incoming : (incoming != null ? [incoming] : []);
   return items.length === 0 ? prevArr : [...prevArr, ...items];
 }`,
   replace: `(prev, next) => {
   const prevArr = Array.isArray(prev) ? prev : [];
-  const raw = next?.value !== undefined ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const raw = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   const nextArr = Array.isArray(raw) ? raw : (raw != null ? [raw] : []);
   return nextArr.length === prevArr.length && nextArr.every((it, i) => Object.is(it, prevArr[i])) ? prevArr : nextArr;
 }`,
@@ -974,6 +1010,18 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                   </div>
                 </div>
 
+                <ReducerInputFieldsSection
+                  variableType={isArray ? `${field.type || "string"}[]` : field.type || "string"}
+                  actions={field.actions || []}
+                  onActionsChange={(nextActions) =>
+                    onUpdateField(idx, { actions: nextActions })
+                  }
+                  fields={field.reducerInputFields || []}
+                  onChange={(nextFields) =>
+                    onUpdateField(idx, { reducerInputFields: nextFields })
+                  }
+                />
+
                 <LocalTextarea
                   value={currentCode}
                   onChange={(e) => handleCodeChange(e.target.value)}
@@ -992,6 +1040,8 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                   code={currentCode}
                   fieldType={field.type}
                   isArray={isArray}
+                  reducerActions={field.actions}
+                  reducerInputFields={field.reducerInputFields}
                 />
 
                 <div className="text-[9.5px] font-mono text-muted-foreground/75 flex items-center justify-between px-0.5 pt-0.5">
@@ -1177,6 +1227,8 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       code={currentCode}
                       fieldType={field.type}
                       isArray={isArray}
+                      reducerActions={field.actions}
+                      reducerInputFields={field.reducerInputFields}
                     />
 
                     {/* Dialog Footer Actions Info */}

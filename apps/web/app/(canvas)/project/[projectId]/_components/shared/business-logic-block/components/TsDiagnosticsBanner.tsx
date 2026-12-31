@@ -83,6 +83,8 @@ interface ReducerTsDiagnosticsBannerProps {
   isArray?: boolean;
   packageImports?: TransformerPackageImport[];
   reducerType?: string;
+  reducerActions?: string[];
+  reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
   className?: string;
 }
 
@@ -94,6 +96,8 @@ export const ReducerTsDiagnosticsBanner: React.FC<ReducerTsDiagnosticsBannerProp
   isArray,
   packageImports,
   reducerType,
+  reducerActions,
+  reducerInputFields,
   className,
 }) => {
   const {
@@ -109,8 +113,19 @@ export const ReducerTsDiagnosticsBanner: React.FC<ReducerTsDiagnosticsBannerProp
         isArray,
         packageImports,
         reducerType,
+        reducerActions,
+        reducerInputFields,
       }),
-    [reducerName, code, fieldType, isArray, packageImports, reducerType],
+    [
+      reducerName,
+      code,
+      fieldType,
+      isArray,
+      packageImports,
+      reducerType,
+      reducerActions,
+      reducerInputFields,
+    ],
   );
 
   const { diagnostics } = useTypeScriptDiagnostics({

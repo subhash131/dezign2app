@@ -88,7 +88,7 @@ export function buildServerFile(ctx: CompileContext, routes: RouteEndpoint[]): s
               );
             } else {
               stateFields.push(
-                `      ${camelKey}: { action: "${escapeStr(action)}", value: ${valExpr} }`,
+                `      ${camelKey}: { action: "${escapeStr(action)}", payload: { value: ${valExpr} } }`,
               );
             }
           } else {

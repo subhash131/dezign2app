@@ -98,13 +98,36 @@ describe("State Channel Reducer Configuration", () => {
       expect(fn("", "first line")).toBe("first line");
       expect(fn("first", " second")).toBe("first second");
       expect(fn("first", { value: "second", separator: " " })).toBe("first second");
+      expect(fn("first", { payload: { value: "second", separator: " " } })).toBe("first second");
       // Prepend
       expect(fn("world", { action: "prepend", value: "hello " })).toBe("hello world");
+      expect(fn("world", { action: "prepend", payload: { value: "hello " } })).toBe("hello world");
       // Replace
       expect(fn("old", { action: "replace", value: "new" })).toBe("new");
+      expect(fn("old", { action: "replace", payload: { value: "new" } })).toBe("new");
       // Reset / clear
       expect(fn("old", { action: "clear" })).toBe("");
       expect(fn("old", { action: "reset" })).toBe("");
+    });
+
+    it("evaluates number, array, object, and boolean templates with next.payload shape", () => {
+      const numFn = new Function("return " + REDUCER_CODE_PRESETS.number)();
+      expect(numFn(10, { action: "increment", payload: { amount: 3 } })).toBe(13);
+      expect(numFn(10, { action: "replace", payload: { value: 99 } })).toBe(99);
+      expect(numFn(10, { action: "reset" })).toBe(0);
+
+      const arrFn = new Function("return " + REDUCER_CODE_PRESETS.array)();
+      expect(arrFn(["a"], { action: "append", payload: { value: "b" } })).toEqual(["a", "b"]);
+      expect(arrFn(["a", "b"], { action: "remove", payload: { index: 0 } })).toEqual(["b"]);
+      expect(arrFn(["a"], { action: "replace", payload: { value: ["x"] } })).toEqual(["x"]);
+
+      const objFn = new Function("return " + REDUCER_CODE_PRESETS.object)();
+      expect(objFn({ a: 1 }, { action: "replace", payload: { value: { b: 2 } } })).toEqual({ b: 2 });
+      expect(objFn({ a: 1 }, { action: "update", payload: { value: { b: 2 } } })).toEqual({ a: 1, b: 2 });
+
+      const boolFn = new Function("return " + REDUCER_CODE_PRESETS.boolean)();
+      expect(boolFn(false, { action: "replace", payload: { value: true } })).toBe(true);
+      expect(boolFn(true, { action: "toggle" })).toBe(false);
     });
 
     it("suggests boolean toggle with replace action for boolean channels", () => {
@@ -181,7 +204,7 @@ describe("State Channel Reducer Configuration", () => {
       expect(code).toContain('name: ""');
       expect(code).toContain('action === "reset"');
       expect(code).toContain('action === "replace"');
-      expect(code).toContain('shallowEqual');
+      expect(code).toContain("Object.is(Reflect.get(");
 
       // Evaluate the generated reducer
       const fn = new Function("return " + code)();
@@ -319,12 +342,15 @@ describe("State Channel Reducer Configuration", () => {
       );
       expect(resolved?.actions.some((a) => a.action === "append")).toBe(true);
 
-      const fn = new Function("return " + code)();
-      const nextList = fn([], {
+      const exec = executeReducer("custom", code, [], {
         action: "append",
-        value: { role: "user", content: "hi" },
+        payload: { value: { role: "user", content: "hi" } },
       });
-      expect(nextList).toEqual([{ role: "user", content: "hi" }]);
+      expect(exec.success).toBe(true);
+      const nextList = exec.result as HumanMessage[];
+      expect(nextList).toHaveLength(1);
+      expect(nextList[0]).toBeInstanceOf(HumanMessage);
+      expect(nextList[0]?.content).toBe("hi");
     });
 
     it("coerces user, system, and assistant messages into HumanMessage, SystemMessage, and AIMessage instances via executeReducer", () => {
