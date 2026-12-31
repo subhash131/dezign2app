@@ -22,6 +22,7 @@ async function getConfiguredMonaco(): Promise<Monaco> {
         const tsDefaults = monacoInstance.languages.typescript.typescriptDefaults;
         tsDefaults.setCompilerOptions({
           target: monacoInstance.languages.typescript.ScriptTarget.ES2022,
+          lib: ["es2022", "dom"],
           module: monacoInstance.languages.typescript.ModuleKind.ESNext,
           moduleResolution:
             monacoInstance.languages.typescript.ModuleResolutionKind.NodeJs,
