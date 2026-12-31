@@ -596,6 +596,7 @@ export interface SummarizedStudioNode {
   valueStateName?: string;
   bindings?: StudioNode extends never ? never : Record<string, unknown>;
   eventBindings?: Record<string, unknown>;
+  dataset?: Record<string, string>;
   visibilityRule?: StudioNode["visibilityRule"];
   repeat?: StudioNode["repeat"];
   motionPreset?: StudioNode["motionPreset"];
@@ -664,6 +665,7 @@ export function summarizeStudioTree(
     ...(node.visibilityRule ? { visibilityRule: node.visibilityRule } : {}),
     ...(node.repeat ? { repeat: node.repeat } : {}),
     ...(node.motionPreset ? { motionPreset: node.motionPreset } : {}),
+    ...(hasNonEmptyObj(node.dataset) ? { dataset: node.dataset } : {}),
   };
 
   if (node.nodeType === "frame") {
@@ -672,6 +674,7 @@ export function summarizeStudioTree(
     if (node.sectionId) base.sectionId = node.sectionId;
     if (node.htmlTag) base.htmlTag = node.htmlTag;
     if (node.renderMode) base.renderMode = node.renderMode;
+    if (hasNonEmptyObj(node.eventBindings)) base.eventBindings = node.eventBindings;
     if (depth < maxDepth && node.children.length > 0) {
       base.children = node.children.map((child) =>
         summarizeStudioTree(child, maxDepth, depth + 1),

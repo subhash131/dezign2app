@@ -5,7 +5,7 @@ import {
   StudioNode,
   resolveNodeBinding,
 } from "@workspace/canvas";
-import { toCamelCase, toPascalCase, toSafeCssIdent } from "./utils";
+import { buildDatasetAttrString, toCamelCase, toPascalCase, toSafeCssIdent } from "./utils";
 import { buildExtraPropsAttrString } from "../extraPropsHelper";
 
 export type OverlayKind = "dialog" | "alert-dialog" | "sheet" | "drawer" | "popover";
@@ -27,6 +27,8 @@ export interface ComponentSharedAttrs {
   readOnlyAttr: string;
   hasAction: boolean;
   clickAttr: string;
+  submitNeedsDomEvent: boolean;
+  datasetAttr: string;
   extraAttrs: string;
 }
 
@@ -46,6 +48,7 @@ export interface StudioJsxContext {
   needsSearchParams: boolean;
   activeOverlayKind: OverlayKind | null;
   controlledOverlayIds: Set<string>;
+  domEventKeys: Set<string>;
   renderNodeJsx: (node: StudioNode, depth: number) => string;
   addShadcnImport: (modulePath: string, symbols: string[]) => void;
   resolveBindingExpr: (item: StudioComponentNode, propKey: string) => ResolvedBindingExpr;
@@ -81,6 +84,7 @@ export function createStudioJsxContext(
   customComponents: CustomStudioComponent[],
   renderNodeJsx: (node: StudioNode, depth: number) => string,
   controlledOverlayIds: Set<string> = new Set(),
+  domEventKeys: Set<string> = new Set(),
 ): StudioJsxContext {
   const shadcnImportMap = new Map<string, Set<string>>();
   const nextImports = new Set<string>();
@@ -105,6 +109,7 @@ export function createStudioJsxContext(
     needsSearchParams: false,
     activeOverlayKind: null,
     controlledOverlayIds,
+    domEventKeys,
     renderNodeJsx,
     addShadcnImport(modulePath, symbols) {
       const existing = shadcnImportMap.get(modulePath) || new Set<string>();
@@ -255,10 +260,15 @@ export function buildComponentSharedAttrs(
       item.eventBindings?.click ||
       item.eventBindings?.submit,
   );
+  const clickNeedsDomEvent = ctx.domEventKeys.has(`${item.id}:click`);
+  const submitNeedsDomEvent = ctx.domEventKeys.has(`${item.id}:submit`);
   const clickAttr =
     hasAction && ctx.needsController
-      ? ` onClick={() => void ctrl.actions.on_${safeId}()}`
+      ? clickNeedsDomEvent
+        ? ` onClick={(e) => void ctrl.actions.on_${safeId}_event(e)}`
+        : ` onClick={() => void ctrl.actions.on_${safeId}()}`
       : "";
+  const datasetAttr = buildDatasetAttrString(item.dataset);
 
   const extraProps = item.propMappings?.extraProps || {};
   const studioHandledKeys = new Set(["label", "variant", "size", "buttonSize", "disabled", "loading", "icon", "iconPosition", "className"]);
@@ -274,6 +284,8 @@ export function buildComponentSharedAttrs(
     readOnlyAttr,
     hasAction,
     clickAttr,
+    submitNeedsDomEvent,
+    datasetAttr,
     extraAttrs,
   };
 }

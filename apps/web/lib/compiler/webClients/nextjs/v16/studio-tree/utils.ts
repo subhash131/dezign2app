@@ -1,6 +1,7 @@
-import { MotionPreset, VisibilityRule } from "@workspace/canvas";
+import { MotionPreset, PageSection, StudioComponentNode, StudioFrameNode, VisibilityRule } from "@workspace/canvas";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
 import { EventComponentMeta } from "../eventGenerators";
+import { collectEventTargetRefs } from "../event-generators/transformerStepResolver";
 
 export function toCamelCase(str: string): string {
   const clean = str.trim();
@@ -160,4 +161,65 @@ export function findMatchingEventComponent(
     }
     return false;
   });
+}
+
+export function collectStudioFrameNodes(rootFrame: StudioFrameNode): StudioFrameNode[] {
+  const frames: StudioFrameNode[] = [];
+  const visit = (node: StudioFrameNode) => {
+    frames.push(node);
+    for (const child of node.children) {
+      if (child.nodeType === "frame") {
+        visit(child);
+      } else if (child.nodeType === "component" && child.slots) {
+        for (const slotFrame of Object.values(child.slots)) {
+          visit(slotFrame);
+        }
+      }
+    }
+  };
+  visit(rootFrame);
+  return frames;
+}
+
+export function buildDatasetAttrString(dataset?: Record<string, string>): string {
+  if (!dataset) return "";
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(dataset)) {
+    const sanitized = k.replace(/[^a-zA-Z0-9_-]/g, "");
+    if (sanitized) {
+      parts.push(`data-${sanitized}=${JSON.stringify(v)}`);
+    }
+  }
+  return parts.length > 0 ? ` ${parts.join(" ")}` : "";
+}
+
+export function collectDomEventKeys(
+  nodes: readonly (StudioFrameNode | StudioComponentNode)[],
+  sections: readonly PageSection[],
+  eventComponents: EventComponentMeta[],
+): Set<string> {
+  const keys = new Set<string>();
+  const allActions = sections.flatMap((s) => s.actions || []);
+  const actionNeedsEventTarget = (actionId?: string, actionName?: string): boolean => {
+    const matched = findMatchingEventComponent(eventComponents, actionId, actionName);
+    const act = allActions.find((a) => a.id === actionId || a.name === actionName);
+    const steps = matched?.eventItem?.actionSteps || act?.actionSteps;
+    return collectEventTargetRefs(steps).length > 0;
+  };
+  for (const node of nodes) {
+    if (node.nodeType === "component" && (node.actionId || node.actionName)) {
+      const ev = node.triggerEvent || "click";
+      if (actionNeedsEventTarget(node.actionId, node.actionName)) {
+        keys.add(`${node.id}:${ev}`);
+      }
+    }
+    if (node.eventBindings) {
+      for (const [evName, ev] of Object.entries(node.eventBindings)) {
+        if (ev.targetKind === "action" && actionNeedsEventTarget(ev.actionId, ev.actionName)) {
+          keys.add(`${node.id}:${evName}`);
+        }
+      }
+    }
+  }
+  return keys;
 }
