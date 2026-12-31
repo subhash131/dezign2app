@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { performLangGraphLayout, isStateStoreNode, isMemoryNode } from "../langGraphLayout";
 import type { LayoutNode, LayoutEdge, PositionNodeChange } from "../types";
 
-describe("LangGraph Auto Layout - LangGraphCanvasMemoryNode alignment below StateStoreNode", () => {
+describe("LangGraph Auto Layout - StateStoreNode alignment below LangGraphCanvasMemoryNode (Checkpointer)", () => {
   it("correctly identifies StateStoreNode and MemoryNode types", () => {
     expect(isStateStoreNode({ id: "STATE_GLOBAL", type: "state_global", position: { x: 0, y: 0 }, data: {} })).toBe(true);
     expect(isStateStoreNode({ id: "custom-state", type: "state_store", position: { x: 0, y: 0 }, data: {} })).toBe(true);
@@ -14,7 +14,7 @@ describe("LangGraph Auto Layout - LangGraphCanvasMemoryNode alignment below Stat
     expect(isMemoryNode({ id: "mem_ref_1", type: "langgraph_memory_ref", position: { x: 0, y: 0 }, data: {} })).toBe(false);
   });
 
-  it("always aligns LangGraphCanvasMemoryNode directly below StateStoreNode in column 1", () => {
+  it("always aligns StateStoreNode directly below LangGraphCanvasMemoryNode in the state column", () => {
     const nodes: LayoutNode[] = [
       {
         id: "STATE_GLOBAL",
@@ -74,22 +74,22 @@ describe("LangGraph Auto Layout - LangGraphCanvasMemoryNode alignment below Stat
     expect(statePos).toBeDefined();
     expect(memoryPos).toBeDefined();
 
-    // 1. Both nodes are in the first definition column (x = 60)
+    // 1. Both nodes share the state column (x = 60 when no preceding definition columns exist)
     expect(statePos.x).toBe(60);
     expect(memoryPos.x).toBe(60);
 
-    // 2. Memory node is placed directly below the StateStoreNode
-    expect(memoryPos.y).toBeGreaterThan(statePos.y);
+    // 2. StateStoreNode is placed directly below the MemoryNode (Checkpointer)
+    expect(statePos.y).toBeGreaterThan(memoryPos.y);
 
-    // 3. StateStoreNode is at startY (60)
-    expect(statePos.y).toBe(60);
+    // 3. MemoryNode (Checkpointer) is at startY (60)
+    expect(memoryPos.y).toBe(60);
 
-    // 4. Memory node is placed at startY + stateNodeHeight + nodeVertGap (28)
-    // fallback height of state_global is 200, so memoryPos.y should be 60 + 200 + 28 = 288
-    expect(memoryPos.y).toBe(statePos.y + 200 + 28);
+    // 4. StateStoreNode is placed at startY + memoryNodeHeight + nodeVertGap (28)
+    // fallback height of langgraph_memory is 240, so statePos.y should be 60 + 240 + 28 = 328
+    expect(statePos.y).toBe(memoryPos.y + 240 + 28);
   });
 
-  it("keeps MemoryNode below StateStoreNode even when Tool, LLM, and Middleware nodes are present", () => {
+  it("orders LLM, Tool, Checkpointer/State, and Middleware columns left-to-right and keeps StateStoreNode below MemoryNode", () => {
     const nodes: LayoutNode[] = [
       {
         id: "STATE_GLOBAL",
@@ -160,18 +160,22 @@ describe("LangGraph Auto Layout - LangGraphCanvasMemoryNode alignment below Stat
     const llmPos = posMap.get("llm_openai")!;
     const mwPos = posMap.get("mw_logger")!;
 
-    // State & Memory share column 1 (x = 60)
-    expect(statePos.x).toBe(60);
-    expect(memoryPos.x).toBe(60);
-    expect(memoryPos.y).toBeGreaterThan(statePos.y);
+    // LLM is in column 1 (x = 60)
+    expect(llmPos.x).toBe(60);
 
-    // Tools, LLM, and Middleware are placed in separate columns to the right of State+Memory
-    expect(toolPos.x).toBeGreaterThan(statePos.x);
-    expect(llmPos.x).toBeGreaterThan(toolPos.x);
-    expect(mwPos.x).toBeGreaterThan(llmPos.x);
+    // Tool is to the right of LLM
+    expect(toolPos.x).toBeGreaterThan(llmPos.x);
+
+    // Memory & State share the column to the right of Tool, with State below Memory
+    expect(memoryPos.x).toBeGreaterThan(toolPos.x);
+    expect(statePos.x).toBe(memoryPos.x);
+    expect(statePos.y).toBeGreaterThan(memoryPos.y);
+
+    // Middleware is placed to the right of State+Memory
+    expect(mwPos.x).toBeGreaterThan(statePos.x);
   });
 
-  it("handles multiple memory nodes aligned vertically below StateStoreNode", () => {
+  it("handles multiple memory nodes aligned vertically above StateStoreNode", () => {
     const nodes: LayoutNode[] = [
       {
         id: "STATE_GLOBAL",
@@ -214,13 +218,13 @@ describe("LangGraph Auto Layout - LangGraphCanvasMemoryNode alignment below Stat
     const mem1Pos = posMap.get("CHECKPOINTER")!;
     const mem2Pos = posMap.get("memory_custom")!;
 
-    // All share column 1
+    // All share the state column
     expect(statePos.x).toBe(60);
     expect(mem1Pos.x).toBe(60);
     expect(mem2Pos.x).toBe(60);
 
-    // Both memory nodes are below StateStoreNode
-    expect(mem1Pos.y).toBeGreaterThan(statePos.y);
+    // Both memory nodes are above StateStoreNode
     expect(mem2Pos.y).toBeGreaterThan(mem1Pos.y);
+    expect(statePos.y).toBeGreaterThan(mem2Pos.y);
   });
 });
