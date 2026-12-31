@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { buildTransformerFileContent } from "../tsDiagnosticsService";
+import {
+  buildReducerFileContent,
+  buildTransformerFileContent,
+} from "../tsDiagnosticsService";
 import { useTransformerDiagnosticsStore } from "@/lib/stores/transformerDiagnosticsStore";
 
 describe("buildTransformerFileContent", () => {
@@ -64,5 +67,23 @@ describe("useTransformerDiagnosticsStore", () => {
     expect(
       useTransformerDiagnosticsStore.getState().diagnosticsByNodeId["node-1"],
     ).toBeUndefined();
+  });
+});
+
+describe("buildReducerFileContent", () => {
+  it("allows optional action access on ReducerUpdate union for primitive types", () => {
+    const { fullFileContent } = buildReducerFileContent({
+      reducerName: "value_reducer",
+      fieldType: "string",
+      reducerCode: `(prev, next) => {
+  const current = typeof prev === "string" ? prev : "";
+  const action = next?.action;
+  if (action === "set") return typeof next === "object" && next !== null && "value" in next ? String(next.value ?? "") : String(next ?? "");
+  return current;
+}`,
+    });
+
+    expect(fullFileContent).toContain("action?: undefined");
+    expect(fullFileContent).toContain("export const valueReducer = (prev: ReducerPrev, next: ReducerUpdate): ReducerPrev =>");
   });
 });
