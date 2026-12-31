@@ -1135,6 +1135,7 @@ const TransformerConfigContent: React.FC<
 
       {/* 3. TRANSFORMATION LOGIC SECTION */}
       <LogicSection
+        nodeId={node.id}
         logicMode={logicMode}
         prompt={data.prompt || ""}
         code={data.code || ""}

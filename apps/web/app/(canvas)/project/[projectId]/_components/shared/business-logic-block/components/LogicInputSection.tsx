@@ -6,6 +6,8 @@ import { LocalTextarea } from "../../../backend-nodes/architecture-nodes/shared"
 import { LogicMode, ConnectedDbItem } from "../types";
 import { toPascalCase, toVarName } from "../utils";
 import { formatPackageImportStatement } from "@/lib/utils/packageExportsRegistry";
+import { useTypeScriptDiagnostics } from "../hooks/useTypeScriptDiagnostics";
+import { TsDiagnosticsBanner } from "./TsDiagnosticsBanner";
 
 interface LogicInputSectionProps {
   activeMode: LogicMode;
@@ -16,6 +18,7 @@ interface LogicInputSectionProps {
   onCodeChange?: (val: string) => void;
   codePlaceholder?: string;
   codeLanguageLabel?: string;
+  nodeId?: string;
   functionName?: string;
   inputTypeName?: string;
   outputTypeName?: string;
@@ -51,6 +54,7 @@ export const LogicInputSection = React.memo(function LogicInputSection({
   onCodeChange,
   codePlaceholder = "// Write inner function body statements (editable)\n// e.g.:\nconst usersList = await findAllUsers();\nawait publishKafkaEvent(KAFKA_TOPICS.USER_EVENT, { action: 'post', payload: body });\nreturn res.status(200).json({ success: true, data: usersList });",
   codeLanguageLabel = "TypeScript Function",
+  nodeId,
   functionName,
   inputTypeName,
   outputTypeName,
@@ -196,6 +200,26 @@ export const LogicInputSection = React.memo(function LogicInputSection({
     packageImports,
   ]);
 
+  const headerLineCount = useMemo(() => {
+    if (!fullFileContent || !functionName) return 0;
+    const lines = fullFileContent.split("\n");
+    const fnIdx = lines.findIndex((l) =>
+      /^(export\s+)?(async\s+)?function\s+/.test(l.trim()),
+    );
+    return fnIdx >= 0 ? fnIdx + 1 : 0;
+  }, [fullFileContent, functionName]);
+
+  const { diagnostics } = useTypeScriptDiagnostics({
+    enabled: activeMode === "code" && Boolean(functionName) && Boolean(code?.trim()),
+    modelKey: nodeId || functionName || "logic",
+    fullFileContent,
+    headerLineCount,
+    nodeId,
+    packageImports,
+    importedTransformers,
+    isDbOp,
+  });
+
   const handleCopy = () => {
     if (!fullFileContent) return;
     navigator.clipboard.writeText(fullFileContent);
@@ -306,8 +330,14 @@ export const LogicInputSection = React.memo(function LogicInputSection({
         )}
       </div>
 
+      <TsDiagnosticsBanner
+        diagnostics={diagnostics}
+        useBodyLine={viewMode !== "preview" && !hasFullDecl}
+        headerLineCount={headerLineCount}
+      />
+
       {viewMode === "preview" && functionName ? (
-        <div className="flex flex-col rounded-lg border border-border/60 bg-secondary/15 overflow-hidden shadow-inner">
+        <div className={`flex flex-col rounded-lg border ${diagnostics.length > 0 ? "border-destructive/60" : "border-border/60"} bg-secondary/15 overflow-hidden shadow-inner`}>
           <div className="flex items-center justify-between px-3 py-1.5 bg-muted/40 border-b border-border/40 font-mono text-[10px] text-muted-foreground select-none">
             <span>
               {isDbOp
@@ -320,7 +350,7 @@ export const LogicInputSection = React.memo(function LogicInputSection({
           </pre>
         </div>
       ) : functionName && (!hasFullDecl || isDbOp) ? (
-        <div className="flex flex-col rounded-lg border border-border/60 bg-secondary/15 overflow-hidden shadow-inner">
+        <div className={`flex flex-col rounded-lg border ${diagnostics.length > 0 ? "border-destructive/60" : "border-border/60"} bg-secondary/15 overflow-hidden shadow-inner`}>
           {/* Top Outer Function Signature Bar */}
           <div className="px-3 py-2 bg-muted/40 border-b border-border/40 text-xs font-mono select-none overflow-x-auto">
             <div className="flex items-center gap-1.5 whitespace-nowrap">

@@ -12,6 +12,7 @@ import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import { Label } from "@workspace/ui/components/label";
 import { LocalInput, LocalTextarea } from "../../../../../../common";
+import { ReducerTsDiagnosticsBanner } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/components/TsDiagnosticsBanner";
 import {
   BUILT_IN_REDUCERS,
   REDUCER_CODE_PRESETS,
@@ -744,6 +745,13 @@ export function ChannelReducerConfig({
           value={customCode}
           onChange={(e) => handleCodeChange(e.target.value)}
           debounceMs={150}
+        />
+
+        <ReducerTsDiagnosticsBanner
+          modelKey={`lg-channel-${ch.key}`}
+          reducerName={`${ch.key || "channel"}Reducer`}
+          code={customCode}
+          fieldType={ch.type}
         />
 
         {/* ── Auto-Detected Actions Live Validation Box ── */}
