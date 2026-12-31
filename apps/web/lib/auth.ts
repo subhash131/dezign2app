@@ -5,9 +5,15 @@ import authConfig from "@workspace/backend/auth.config";
 import { Resend } from "resend";
 import { log } from "@/lib/logger";
 
-const resend = process.env.RESEND_API_KEY
-  ? new Resend(process.env.RESEND_API_KEY)
-  : null;
+let _resend: Resend | null | undefined;
+function getResend() {
+  if (_resend === undefined) {
+    _resend = process.env.RESEND_API_KEY
+      ? new Resend(process.env.RESEND_API_KEY)
+      : null;
+  }
+  return _resend;
+}
 
 const appUrl =
   process.env.BETTER_AUTH_URL ||
@@ -27,19 +33,11 @@ const trustedOrigins = [
   "http://localhost:46500",
 ].filter(Boolean) as string[];
 
-// ── auth.ts init debug ──────────────────────────────────────────────────────
-log("[auth.ts] ── Better Auth initialization ──────────────────────────");
-log("[auth.ts]  appUrl (baseURL)     :", appUrl ?? "(unset)");
-log("[auth.ts]  BETTER_AUTH_URL      :", process.env.BETTER_AUTH_URL ?? "(unset)");
-log("[auth.ts]  NEXT_PUBLIC_APP_URL  :", process.env.NEXT_PUBLIC_APP_URL ?? "(unset)");
-log("[auth.ts]  BETTER_AUTH_SECRET   :", process.env.BETTER_AUTH_SECRET ? "SET" : "NOT SET (dev fallback)");
-log("[auth.ts]  trustedOrigins       :", Array.from(new Set(trustedOrigins)));
-log("[auth.ts] ────────────────────────────────────────────────────────");
-
 const isProd = Boolean(appUrl?.includes("dezign2app.com"));
 const cookieDomain = isProd ? ".dezign2app.com" : undefined;
 
-export const auth = betterAuth({
+function createAuth() {
+  return betterAuth({
   appName: "Dezign2App",
   baseURL: appUrl,
   secret: process.env.BETTER_AUTH_SECRET,
@@ -65,6 +63,7 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     async sendResetPassword(data, _request) {
+      const resend = getResend();
       if (resend) {
         try {
           await resend.emails.send({
@@ -114,6 +113,7 @@ export const auth = betterAuth({
       allowUserToCreateOrganization: true,
       async sendInvitationEmail(data, _request) {
         const inviteUrl = `${appUrl}/accept-invitation/${data.id}`;
+        const resend = getResend();
         if (resend) {
           try {
             await resend.emails.send({
@@ -160,4 +160,19 @@ export const auth = betterAuth({
       },
     }),
   ],
+  });
+}
+
+let _auth: ReturnType<typeof createAuth> | undefined;
+export function getAuth() {
+  if (!_auth) {
+    _auth = createAuth();
+  }
+  return _auth;
+}
+
+export const auth = new Proxy({} as ReturnType<typeof createAuth>, {
+  get(_target, prop, receiver) {
+    return Reflect.get(getAuth(), prop, receiver);
+  },
 });

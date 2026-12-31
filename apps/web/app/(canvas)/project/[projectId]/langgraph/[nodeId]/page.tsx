@@ -1,14 +1,25 @@
 "use client";
 
 import React from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { ReactFlowProvider } from "@xyflow/react";
 import { CanvasWorkspaceSkeleton } from "@/components/loading-skeletons";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@workspace/ui/components/button";
 import { useLangGraphStudioSync } from "./_hooks/useLangGraphStudioSync";
-import { LangGraphStudioView } from "../../_components/backend-nodes/architecture-nodes/langgraph/LangGraphStudioView";
+
+const ReactFlowProvider = dynamic(
+  () => import("@xyflow/react").then((m) => m.ReactFlowProvider),
+  { ssr: false },
+);
+const LangGraphStudioView = dynamic(
+  () =>
+    import("../../_components/backend-nodes/architecture-nodes/langgraph/LangGraphStudioView").then(
+      (m) => m.LangGraphStudioView,
+    ),
+  { ssr: false },
+);
 
 export default function LangGraphStudioPage({
   params,

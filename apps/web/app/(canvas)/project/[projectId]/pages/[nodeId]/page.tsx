@@ -13,12 +13,22 @@ import Link from "next/link";
 import { Button } from "@workspace/ui/components/button";
 import { toast } from "sonner";
 
+import dynamic from "next/dynamic";
 import { PageEditorHeader, PageViewMode } from "./_components/PageEditorHeader";
 import { PageFileExplorer } from "./_components/PageFileExplorer";
-import { PageCodeEditor } from "./_components/PageCodeEditor";
 import { PagePreviewViewport } from "./_components/PagePreviewViewport";
-import { PageAiPanel } from "./_components/PageAiPanel";
-import { WebpageStudioWorkspace } from "./_components/studio/WebpageStudioWorkspace";
+const PageCodeEditor = dynamic(
+  () => import("./_components/PageCodeEditor").then((m) => m.PageCodeEditor),
+  { ssr: false },
+);
+const PageAiPanel = dynamic(
+  () => import("./_components/PageAiPanel").then((m) => m.PageAiPanel),
+  { ssr: false },
+);
+const WebpageStudioWorkspace = dynamic(
+  () => import("./_components/studio/WebpageStudioWorkspace").then((m) => m.WebpageStudioWorkspace),
+  { ssr: false },
+);
 
 import { useTerminalWorkspace } from "../../_components/terminal/hooks/useTerminalWorkspace";
 import { useLocalDirectoryFiles } from "./_hooks/useLocalDirectoryFiles";

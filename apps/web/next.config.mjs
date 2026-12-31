@@ -26,6 +26,13 @@ const nextConfig = {
   crossOrigin: "use-credentials",
   experimental: {
     mcpServer: true,
+    optimizePackageImports: [
+      "lucide-react",
+      "@hugeicons/core-free-icons",
+      "@hugeicons/react",
+      "@xyflow/react",
+      "date-fns",
+    ],
   },
 };
 

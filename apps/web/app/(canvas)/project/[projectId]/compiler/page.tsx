@@ -12,10 +12,16 @@ import { GitBranch, XCircle, AlertTriangle, Radio, CheckCircle2, Terminal, Arrow
 import Link from "next/link";
 import { Button } from "@workspace/ui/components/button";
 import { toast } from "sonner";
-import sdk from "@stackblitz/sdk";
+import dynamic from "next/dynamic";
 import { IdeToolbar } from "./_components/IdeToolbar";
-import { AiChatPanel } from "./_components/AiChatPanel";
-import { MonacoEditorPane } from "./_components/MonacoEditorPane";
+const AiChatPanel = dynamic(
+  () => import("./_components/AiChatPanel").then((m) => m.AiChatPanel),
+  { ssr: false },
+);
+const MonacoEditorPane = dynamic(
+  () => import("./_components/MonacoEditorPane").then((m) => m.MonacoEditorPane),
+  { ssr: false },
+);
 import { FileExplorer } from "./_components/FileExplorer";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
 import { buildFileTree, getParentPaths } from "../_components/compiler";
@@ -337,7 +343,7 @@ export default function CompilerPage({
     }
   };
 
-  const handleRunInCloud = () => {
+  const handleRunInCloud = async () => {
     if (!files.length) return;
     if (compilerEnvError) {
       toast.error(compilerEnvError);
@@ -347,6 +353,7 @@ export default function CompilerPage({
     const openFile =
       files.find((f) => f.filename.endsWith("index.ts") || f.filename.endsWith("index.js"))
         ?.filename ?? files[0]?.filename ?? "README.md";
+    const { default: sdk } = await import("@stackblitz/sdk");
     sdk.openProject(
       { title: formattedProjectName, description: "Generated project workspace", template: "node", files: fileMap, settings: { compile: { trigger: "auto", clearConsole: false } } },
       { newWindow: true, openFile },
