@@ -6,6 +6,7 @@ import {
   ComponentElementBinding,
   CustomStudioComponent,
   SectionComponentBinding,
+  StudioBoxLayout,
   StudioComponentNode,
   StudioFrameNode,
   StudioNode,
@@ -54,11 +55,13 @@ export {
 export interface StudioBrickRendererProps {
   binding: SectionComponentBinding;
   studioNode?: StudioComponentNode;
+  effectiveBoxLayout?: StudioBoxLayout;
   customComponents?: CustomStudioComponent[];
   motionReplayKey?: number;
   fillSidebarWidth?: boolean;
   disableSidebarWidthTransition?: boolean;
   styleAppliedByParent?: boolean;
+  customClassHandledByParent?: boolean;
   inlineStyleOverride?: React.CSSProperties;
   readOnly?: boolean;
   devicePreview?: boolean;
@@ -76,11 +79,13 @@ export interface StudioBrickRendererProps {
 export function StudioBrickRenderer({
   binding,
   studioNode,
+  effectiveBoxLayout,
   customComponents = [],
   motionReplayKey = 0,
   fillSidebarWidth,
   disableSidebarWidthTransition = false,
   styleAppliedByParent = false,
+  customClassHandledByParent = false,
   inlineStyleOverride,
   readOnly = false,
   devicePreview = false,
@@ -208,6 +213,7 @@ export function StudioBrickRenderer({
   const ctx: StudioBrickRenderContext = {
     binding,
     studioNode,
+    effectiveBoxLayout,
     source,
     labelText,
     buttonInlineStyle,
@@ -258,7 +264,7 @@ export function StudioBrickRenderer({
         )
       : "";
   const extraClassName = [
-    binding.style?.customClassName,
+    customClassHandledByParent ? "" : binding.style?.customClassName,
     extraProps.className?.mode === "inline" ? extraProps.className.value : "",
     dynamicExtraClass,
   ]
@@ -280,10 +286,17 @@ export function StudioBrickRenderer({
     );
   }
 
+  const useContentsWrapper = !wrapperStyle && !extraClassName;
+
   return (
     <div
       data-studio-brick-root="true"
-      className={cn("w-full h-full min-w-0 min-h-0 overflow-visible", extraClassName)}
+      className={cn(
+        useContentsWrapper
+          ? "contents"
+          : "w-full h-full min-w-0 min-h-0 overflow-visible",
+        extraClassName,
+      )}
       style={wrapperStyle}
     >
       {body}

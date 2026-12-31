@@ -193,13 +193,28 @@ export function renderDisplayComponentJsx(
     }
     case "text": {
       const textBody = ctx.renderTextSlotContent(item, "text", labelText);
-      const cls =
+      const hasExplicitFontSize = Boolean(
+        item.style?.fontSize ||
+          item.responsive?.tablet?.fontSize ||
+          item.responsive?.mobile?.fontSize,
+      );
+      const hasExplicitFontWeight = Boolean(item.style?.fontWeight);
+      const hasExplicitColor = Boolean(item.style?.textColor);
+      const clsParts =
         item.variant === "heading"
-          ? "text-xl font-bold tracking-tight"
+          ? [
+              !hasExplicitFontSize ? "text-xl" : "",
+              !hasExplicitFontWeight ? "font-bold" : "",
+              "tracking-tight",
+            ]
           : item.variant === "muted"
-            ? "text-sm text-muted-foreground"
-            : "text-sm";
-      return `<div className="${cls}">${textBody}</div>`;
+            ? [
+                !hasExplicitFontSize ? "text-sm" : "",
+                !hasExplicitColor ? "text-muted-foreground" : "",
+              ]
+            : [!hasExplicitFontSize ? "text-sm" : ""];
+      const cls = clsParts.filter(Boolean).join(" ");
+      return cls ? `<div className="${cls}">${textBody}</div>` : `<div>${textBody}</div>`;
     }
     case "table": {
       const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
@@ -556,7 +571,7 @@ export function renderDisplayComponentJsx(
       const align = isUser ? "end" : "start";
       const contentSlot = ctx.renderSlotChildrenJsx(item, "content", depth + 1);
       if (contentSlot) {
-        return `<MessageScrollerItem messageId=${JSON.stringify(item.id)}${isUser ? " scrollAnchor" : ""}><Message align="${align}"><MessageContent align="${align}"><Bubble align="${align}" variant="${isUser ? "muted" : "default"}"><BubbleContent>${contentSlot}</BubbleContent></Bubble></MessageContent></Message></MessageScrollerItem>`;
+        return `<MessageScrollerItem messageId=${JSON.stringify(item.id)}${isUser ? " scrollAnchor" : ""}><Message align="${align}"><MessageContent align="${align}"><Bubble align="${align}" variant="${isUser ? "muted" : "default"}"><BubbleContent>\n${contentSlot}\n</BubbleContent></Bubble></MessageContent></Message></MessageScrollerItem>`;
       }
       const bubbleVariant = isUser ? "muted" : "default";
       const showAvatars = item.propMappings?.chatShowAvatars ?? true;

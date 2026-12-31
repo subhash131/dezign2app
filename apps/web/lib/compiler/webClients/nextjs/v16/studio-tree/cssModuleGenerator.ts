@@ -252,14 +252,62 @@ function buildResponsivePatchDeclarations(
   return decls;
 }
 
+function buildButtonStyleDecls(
+  box: Partial<StudioBoxLayout>,
+  style?: DesignStyleConfig,
+): string[] {
+  const decls: string[] = [];
+  if (style?.padding && box.heightMode === "hug") {
+    decls.push(`  height: auto;`);
+  } else if (
+    box.heightMode === "fixed" ||
+    box.heightMode === "fill" ||
+    box.heightMode === "relative" ||
+    box.heightMode === "viewport"
+  ) {
+    decls.push(`  height: 100%;`);
+  } else if (box.heightMode === "hug") {
+    decls.push(`  height: 1.75rem;`);
+  }
+  if (
+    box.widthMode === "fixed" ||
+    box.widthMode === "fill" ||
+    box.widthMode === "relative" ||
+    box.widthMode === "viewport"
+  ) {
+    decls.push(`  width: 100%;`);
+  } else if (box.widthMode === "hug") {
+    decls.push(`  width: auto;`);
+  }
+  const align = style?.textAlign;
+  if (align === "left") {
+    decls.push(`  justify-content: flex-start;`);
+  } else if (align === "center") {
+    decls.push(`  justify-content: center;`);
+  } else if (align === "right") {
+    decls.push(`  justify-content: flex-end;`);
+  }
+  return decls;
+}
+
 export function hasButtonStyleTokens(node: StudioNode): boolean {
   if (node.nodeType !== "component" || node.componentType !== "button") return false;
   if (buildStyleTokenCssDeclarations(node.style).length > 0) return true;
+  if (
+    (node.layout.widthMode && node.layout.widthMode !== "hug") ||
+    (node.layout.heightMode && node.layout.heightMode !== "hug")
+  ) {
+    return true;
+  }
   return Boolean(
     node.responsive?.tablet?.fontSize ||
       node.responsive?.tablet?.textAlign ||
+      node.responsive?.tablet?.widthMode ||
+      node.responsive?.tablet?.heightMode ||
       node.responsive?.mobile?.fontSize ||
-      node.responsive?.mobile?.textAlign,
+      node.responsive?.mobile?.textAlign ||
+      node.responsive?.mobile?.widthMode ||
+      node.responsive?.mobile?.heightMode,
   );
 }
 
@@ -331,6 +379,16 @@ export function generateStudioCssModule(
           ? [`  display: flex;`, `  flex-direction: column;`, `  min-height: 0;`]
           : [];
     const styleDecls = buildStyleTokenCssDeclarations(node.style);
+    if (
+      node.nodeType === "component" &&
+      node.componentType === "text" &&
+      !node.style?.fontSize &&
+      (node.responsive?.tablet?.fontSize || node.responsive?.mobile?.fontSize)
+    ) {
+      styleDecls.push(
+        `  font-size: ${node.variant === "heading" ? "1.25rem" : "0.875rem"};`,
+      );
+    }
     const isButtonNode =
       node.nodeType === "component" && node.componentType === "button";
 
@@ -345,31 +403,35 @@ export function generateStudioCssModule(
       ].join("\n"),
     );
 
-    if (isButtonNode && styleDecls.length > 0) {
-      const btnExtraDecls: string[] = [];
-      if (node.style?.padding && resolvedBoxLayout.heightMode === "hug") {
-        btnExtraDecls.push(`  height: auto;`);
-      } else if (
-        resolvedBoxLayout.heightMode === "fixed" ||
-        resolvedBoxLayout.heightMode === "fill"
-      ) {
-        btnExtraDecls.push(`  height: 100%;`);
+    if (isButtonNode) {
+      const hasNonDefaultBtnBox =
+        (resolvedBoxLayout.widthMode && resolvedBoxLayout.widthMode !== "hug") ||
+        (resolvedBoxLayout.heightMode && resolvedBoxLayout.heightMode !== "hug");
+      if (styleDecls.length > 0 || hasNonDefaultBtnBox) {
+        const btnExtraDecls = buildButtonStyleDecls(
+          {
+            widthMode:
+              resolvedBoxLayout.widthMode && resolvedBoxLayout.widthMode !== "hug"
+                ? resolvedBoxLayout.widthMode
+                : undefined,
+            heightMode:
+              resolvedBoxLayout.heightMode && resolvedBoxLayout.heightMode !== "hug"
+                ? resolvedBoxLayout.heightMode
+                : resolvedBoxLayout.heightMode === "hug" && node.style?.padding
+                  ? "hug"
+                  : undefined,
+          },
+          node.style,
+        );
+        cssBaseRules.push(
+          [
+            `.${className}_btn {`,
+            ...btnExtraDecls,
+            ...styleDecls,
+            `}`,
+          ].join("\n"),
+        );
       }
-      if (
-        resolvedBoxLayout.widthMode === "fixed" ||
-        resolvedBoxLayout.widthMode === "fill" ||
-        resolvedBoxLayout.widthMode === "relative"
-      ) {
-        btnExtraDecls.push(`  width: 100%;`);
-      }
-      cssBaseRules.push(
-        [
-          `.${className}_btn {`,
-          ...btnExtraDecls,
-          ...styleDecls,
-          `}`,
-        ].join("\n"),
-      );
     }
 
     const emitResponsiveRule = (
@@ -389,7 +451,16 @@ export function generateStudioCssModule(
         if (boxDeclsResponsive.length > 0) {
           mediaRules.push(`  .${className} {`, ...boxDeclsResponsive, `  }`);
         }
-        const btnRespDecls: string[] = [];
+        const btnRespDecls: string[] = buildButtonStyleDecls(
+          {
+            widthMode: patch.widthMode,
+            heightMode: patch.heightMode,
+          },
+          {
+            ...(node.style?.padding ? { padding: node.style.padding } : {}),
+            ...(textAlign ? { textAlign } : {}),
+          },
+        ).map((l) => `  ${l}`);
         if (fontSize && FONT_SIZE_MAP[fontSize]) {
           btnRespDecls.push(`    font-size: ${FONT_SIZE_MAP[fontSize]};`);
         }

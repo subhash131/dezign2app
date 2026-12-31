@@ -851,9 +851,11 @@ export function StudioNodeRenderer(props: StudioNodeRendererProps) {
       <StudioBrickRenderer
         binding={toStudioComponentBinding(node)}
         studioNode={node}
+        effectiveBoxLayout={effective.box}
         customComponents={customComponents}
         motionReplayKey={motionReplayKey}
         styleAppliedByParent={!isButtonComponent}
+        customClassHandledByParent
         inlineStyleOverride={isButtonComponent ? tokenStyle : undefined}
         fillSidebarWidth={
           effective.box.widthMode !== "hug" ||
@@ -1055,7 +1057,7 @@ export function StudioNodeRenderer(props: StudioNodeRendererProps) {
       style={combinedStyle}
       className={cn(
         "group relative transition-shadow",
-        node.nodeType === "frame" && node.style?.customClassName,
+        node.style?.customClassName,
         !devicePreview && readOnly && !selectionOnly && node.nodeType === "component" && "opacity-90",
         selectionOnly && !devicePreview && "cursor-pointer",
         devicePreview &&

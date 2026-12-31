@@ -436,7 +436,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
         </div>
       );
     }
-    case "text":
+    case "text": {
       if (ctx.overlayKind === "dropdown-menu") {
         return (
           <div
@@ -447,6 +447,26 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
           </div>
         );
       }
+      const hasExplicitFontSize = Boolean(
+        binding.style?.fontSize ||
+          studioNode?.responsive?.tablet?.fontSize ||
+          studioNode?.responsive?.mobile?.fontSize,
+      );
+      const hasExplicitFontWeight = Boolean(binding.style?.fontWeight);
+      const hasExplicitColor = Boolean(binding.style?.textColor);
+      const variantClasses =
+        binding.variant === "heading"
+          ? [
+              !hasExplicitFontSize ? "text-xl" : "",
+              !hasExplicitFontWeight ? "font-bold" : "",
+              "tracking-tight",
+            ]
+          : binding.variant === "muted"
+            ? [
+                !hasExplicitFontSize ? "text-sm" : "",
+                !hasExplicitColor ? "text-muted-foreground" : "",
+              ]
+            : [!hasExplicitFontSize ? "text-sm" : ""];
       return (
         <div
           onClick={
@@ -455,14 +475,14 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
               : undefined
           }
           className={cn(
-            "w-full h-full flex items-center",
-            binding.style?.fontWeight === "normal" ? "font-normal" : "font-medium px-1",
+            ...variantClasses,
             devicePreview && studioNode?.eventBindings?.click && "cursor-pointer",
           )}
         >
           {resolvePreviewBinding(source, "text", labelText, previewRuntime).text}
         </div>
       );
+    }
     case "alert": {
       const title = resolvePreviewBinding(source, "title", labelText, previewRuntime).text;
       const desc = resolvePreviewBinding(source, "description", "Status notification banner", previewRuntime).text;
@@ -786,7 +806,7 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       const fallback = resolvePreviewBinding(source, "fallback", labelText.slice(0, 2).toUpperCase()).text;
       return (
         <div className="w-full h-full flex items-center justify-center">
-          <Avatar className="h-9 w-9">
+          <Avatar>
             {src && !src.startsWith("{") && <AvatarImage src={src} alt={labelText} />}
             <AvatarFallback>{fallback}</AvatarFallback>
           </Avatar>
@@ -1427,16 +1447,11 @@ export function renderDisplayBrick(ctx: StudioBrickRenderContext): React.ReactNo
       const messageBody = slots?.content?.children.length ? (
         <Message align={isUser ? "end" : "start"}>
           <MessageContent align={isUser ? "end" : "start"}>
-            <div
-              className={cn(
-                "flex items-center gap-2 rounded-2xl px-3 py-2 text-xs",
-                isUser
-                  ? "bg-muted text-foreground flex-row-reverse"
-                  : "bg-card border text-foreground",
-              )}
-            >
-              {renderSlotOrFallback("content", null)}
-            </div>
+            <Bubble align={isUser ? "end" : "start"} variant={isUser ? "muted" : "default"}>
+              <BubbleContent>
+                {renderSlotOrFallback("content", null)}
+              </BubbleContent>
+            </Bubble>
           </MessageContent>
         </Message>
       ) : (
