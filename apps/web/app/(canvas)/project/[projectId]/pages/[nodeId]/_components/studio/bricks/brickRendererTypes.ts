@@ -7,6 +7,7 @@ import {
   DesignStyleConfig,
   MotionPreset,
   SectionComponentBinding,
+  StudioBoxLayout,
   StudioComponentNode,
   StudioFrameNode,
   StudioNode,
@@ -286,6 +287,7 @@ export interface BrickCollectionOption {
 export interface StudioBrickRenderContext {
   binding: SectionComponentBinding;
   studioNode?: StudioComponentNode;
+  effectiveBoxLayout?: StudioBoxLayout;
   source: StudioComponentNode | SectionComponentBinding;
   labelText: string;
   buttonInlineStyle?: React.CSSProperties;

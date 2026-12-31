@@ -1184,8 +1184,19 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
         binding.propMappings?.extraProps?.className?.mode === "inline"
           ? binding.propMappings.extraProps.className.value
           : "";
+      const resolvedBox = ctx.effectiveBoxLayout ?? studioNode?.layout;
+      const btnWidthClass =
+        !resolvedBox || resolvedBox.widthMode !== "hug" ? "w-full" : "";
+      const btnHeightClass =
+        !resolvedBox || resolvedBox.heightMode !== "hug"
+          ? "h-full"
+          : binding.style?.padding
+            ? "h-auto"
+            : "";
       const btnClassName = cn(
-        "w-full h-full gap-1.5",
+        btnWidthClass,
+        btnHeightClass,
+        "gap-1.5",
         !devicePreview && "pointer-events-none",
         isDisabled && "opacity-50",
         buttonJustifyClass,
@@ -1316,7 +1327,7 @@ export function renderFormBrick(ctx: StudioBrickRenderContext): React.ReactNode 
             type={inputType}
             placeholder={placeholder}
             {...runtimeProps}
-            className={cn("h-8 text-xs", !devicePreview && "pointer-events-none")}
+            className={cn("w-full", !devicePreview && "pointer-events-none")}
           />
         </div>
       );
