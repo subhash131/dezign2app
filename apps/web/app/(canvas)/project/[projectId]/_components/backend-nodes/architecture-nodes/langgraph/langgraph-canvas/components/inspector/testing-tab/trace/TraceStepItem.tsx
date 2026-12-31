@@ -169,10 +169,7 @@ const nodeUsage = (outputObj?.usage || outputObj?.tokenUsage || llmReqObj?.usage
       nodeToolsMap.set(rt.id, {
         id: rt.id,
         name: rt.name,
-        source: rt.source,
       });
-    } else if (!existing.source && rt.source) {
-      existing.source = rt.source;
     }
   }
   const nodeTools = Array.from(nodeToolsMap.values());

@@ -93,11 +93,6 @@ export const LANGGRAPH_CANVAS_NODE_TRANSFORMER_REF = "transformer_ref" as const;
 export const LANGGRAPH_CANVAS_NODE_TYPES = "langgraph_types" as const;
 export const LANGGRAPH_CANVAS_NODE_TYPES_REF = "langgraph_types_ref" as const;
 
-// ─── Tool Sources ─────────────────────────────────────────────────────────────
-export const TOOL_SOURCE_INLINE = "inline" as const;
-export const TOOL_SOURCE_MCP_SERVER = "mcp_server" as const;
-export const TOOL_SOURCE_API_ENDPOINT = "api_endpoint" as const;
-
 function extractUniqueRefIds(
   list?: readonly string[],
   legacy?: string,

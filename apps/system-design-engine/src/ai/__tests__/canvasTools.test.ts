@@ -3849,7 +3849,6 @@ describe("system-design-engine modern canvas AI tools", () => {
     const bundle = mockStore.langgraphBundles.get(lgId)!;
     expect(bundle.tools.map((t) => t.name)).toEqual(["lookup_ticket", "ping_health"]);
     const ticketTool = bundle.tools.find((t) => t.name === "lookup_ticket")!;
-    expect(ticketTool.implementationMode).toBe("pipeline");
     expect(ticketTool.inputFields?.[0]).toMatchObject({ name: "ticketId", required: true });
     expect(ticketTool.pipelineSteps).toHaveLength(2);
     const dbStep = ticketTool.pipelineSteps![0]!;

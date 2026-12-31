@@ -1,4 +1,5 @@
 import {
+  Endpoint,
   StoreActionBinding,
   FrontendActionStepDraft,
   NavigationPathParamBinding,
@@ -150,6 +151,7 @@ export function generateInteractiveFormEventTemplate({
   pathParamBindings,
   queryParamBindings,
   hasEndpointLink = false,
+  endpoint,
   eventHandlerConfig,
   secondaryApiCalls,
   hookSetterTypes,
@@ -171,6 +173,7 @@ export function generateInteractiveFormEventTemplate({
   pathParamBindings?: NavigationPathParamBinding[];
   queryParamBindings?: NavigationQueryParamBinding[];
   hasEndpointLink?: boolean;
+  endpoint?: Endpoint;
   eventHandlerConfig?: EventHandlerConfig;
   secondaryApiCalls?: SecondaryApiCallMeta[];
   hookSetterTypes?: HookSetterValueTypeMap;
@@ -385,6 +388,7 @@ export function generateInteractiveFormEventTemplate({
     hasPayload,
     actionSteps,
     stepResponseVarMap: secondaryApiResult.stepResponseVarMap,
+    endpoint,
   });
   const secondaryTypeImports =
     secondaryApiResult.typeImportLines.length > 0

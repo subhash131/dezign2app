@@ -19,26 +19,12 @@ import type {
   SendConfig,
   StateUpdateMode,
   StoreOperation,
-  ToolImplementationMode,
   ToolReturnType,
-  ToolSource,
   ToolTestCase,
 } from "@workspace/canvas";
 import { splitLangGraphNodeData } from "@workspace/canvas";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-
-function normalizeToolSource(value: string): ToolSource {
-  switch (value) {
-    case "mcp_server":
-      return "mcp_server";
-    case "api_endpoint":
-      return "api_endpoint";
-    case "inline":
-    default:
-      return "inline";
-  }
-}
 
 function normalizeToolReturnType(
   value: string | undefined,
@@ -48,31 +34,6 @@ function normalizeToolReturnType(
     case "object":
     case "content_blocks":
     case "command":
-      return value;
-    default:
-      return undefined;
-  }
-}
-
-function normalizeToolImplementationMode(
-  value: string | undefined,
-): ToolImplementationMode | undefined {
-  switch (value) {
-    case "pipeline":
-    case "natural_language":
-    case "code":
-      return value;
-    default:
-      return undefined;
-  }
-}
-
-function normalizeToolExecutionMode(
-  value: string | undefined,
-): "sandboxed_vm" | "disabled" | undefined {
-  switch (value) {
-    case "sandboxed_vm":
-    case "disabled":
       return value;
     default:
       return undefined;
@@ -786,16 +747,8 @@ export function convexToolDocToRecord(
     ...(doc.label !== undefined ? { label: doc.label } : {}),
     name: doc.name,
     description: doc.description,
-    source: normalizeToolSource(doc.source),
     ...(doc.inputSchema !== undefined ? { inputSchema: doc.inputSchema } : {}),
     ...(doc.inputFields !== undefined ? { inputFields: doc.inputFields } : {}),
-    ...(doc.endpointUrl !== undefined ? { endpointUrl: doc.endpointUrl } : {}),
-    ...(doc.mcpConnectionId !== undefined
-      ? { mcpConnectionId: doc.mcpConnectionId }
-      : {}),
-    ...(doc.remoteToolName !== undefined
-      ? { remoteToolName: doc.remoteToolName }
-      : {}),
     ...(doc.returnDirect !== undefined
       ? { returnDirect: doc.returnDirect }
       : {}),
@@ -824,22 +777,8 @@ export function convexToolDocToRecord(
           },
         }
       : {}),
-    ...(doc.functionBody !== undefined
-      ? { functionBody: doc.functionBody }
-      : {}),
-    ...(doc.implementationMode !== undefined
-      ? {
-          implementationMode: normalizeToolImplementationMode(
-            doc.implementationMode,
-          ),
-        }
-      : {}),
-    ...(doc.prompt !== undefined ? { prompt: doc.prompt } : {}),
     ...(doc.pipelineSteps !== undefined
       ? { pipelineSteps: doc.pipelineSteps.map(convertConvexPipelineStep) }
-      : {}),
-    ...(doc.executionMode !== undefined
-      ? { executionMode: normalizeToolExecutionMode(doc.executionMode) }
       : {}),
     ...(doc.headless !== undefined ? { headless: doc.headless } : {}),
     ...(doc.contextAccess !== undefined
@@ -1652,16 +1591,8 @@ export async function insertLangGraphBundleIntoDb(
       ...(t.label !== undefined ? { label: t.label } : {}),
       name: t.name,
       description: t.description,
-      source: t.source,
       ...(t.inputSchema !== undefined ? { inputSchema: t.inputSchema } : {}),
       ...(t.inputFields !== undefined ? { inputFields: t.inputFields } : {}),
-      ...(t.endpointUrl !== undefined ? { endpointUrl: t.endpointUrl } : {}),
-      ...(t.mcpConnectionId !== undefined
-        ? { mcpConnectionId: t.mcpConnectionId }
-        : {}),
-      ...(t.remoteToolName !== undefined
-        ? { remoteToolName: t.remoteToolName }
-        : {}),
       ...(t.returnDirect !== undefined ? { returnDirect: t.returnDirect } : {}),
       ...(t.returnType !== undefined ? { returnType: t.returnType } : {}),
       ...(t.outputSchema !== undefined ? { outputSchema: t.outputSchema } : {}),
@@ -1677,16 +1608,8 @@ export async function insertLangGraphBundleIntoDb(
       ...(t.commandConfig !== undefined
         ? { commandConfig: t.commandConfig }
         : {}),
-      ...(t.functionBody !== undefined ? { functionBody: t.functionBody } : {}),
-      ...(t.implementationMode !== undefined
-        ? { implementationMode: t.implementationMode }
-        : {}),
-      ...(t.prompt !== undefined ? { prompt: t.prompt } : {}),
       ...(t.pipelineSteps !== undefined
         ? { pipelineSteps: t.pipelineSteps.map(toConvexPipelineStep) }
-        : {}),
-      ...(t.executionMode !== undefined
-        ? { executionMode: t.executionMode }
         : {}),
       ...(t.headless !== undefined ? { headless: t.headless } : {}),
       ...(t.contextAccess !== undefined
@@ -1965,16 +1888,8 @@ export function extractBundleFromLegacyLangGraphDoc(
             ...(t.label !== undefined ? { label: t.label } : {}),
             name: t.name,
             description: t.description,
-            source: normalizeToolSource(t.source),
             ...(t.inputSchema !== undefined ? { inputSchema: t.inputSchema } : {}),
             ...(t.inputFields !== undefined ? { inputFields: t.inputFields } : {}),
-            ...(t.endpointUrl !== undefined ? { endpointUrl: t.endpointUrl } : {}),
-            ...(t.mcpConnectionId !== undefined
-              ? { mcpConnectionId: t.mcpConnectionId }
-              : {}),
-            ...(t.remoteToolName !== undefined
-              ? { remoteToolName: t.remoteToolName }
-              : {}),
             ...(t.returnDirect !== undefined
               ? { returnDirect: t.returnDirect }
               : {}),
@@ -2003,24 +1918,10 @@ export function extractBundleFromLegacyLangGraphDoc(
                   },
                 }
               : {}),
-            ...(t.functionBody !== undefined
-              ? { functionBody: t.functionBody }
-              : {}),
-            ...(t.implementationMode !== undefined
-              ? {
-                  implementationMode: normalizeToolImplementationMode(
-                    t.implementationMode,
-                  ),
-                }
-              : {}),
-            ...(t.prompt !== undefined ? { prompt: t.prompt } : {}),
             ...(t.pipelineSteps !== undefined
               ? {
                   pipelineSteps: t.pipelineSteps.map(convertConvexPipelineStep),
                 }
-              : {}),
-            ...(t.executionMode !== undefined
-              ? { executionMode: normalizeToolExecutionMode(t.executionMode) }
               : {}),
             ...(t.headless !== undefined ? { headless: t.headless } : {}),
             ...(t.contextAccess !== undefined

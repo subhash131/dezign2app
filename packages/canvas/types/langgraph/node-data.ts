@@ -9,7 +9,6 @@ import type {
 import type {
   StateUpdateMode,
   LangGraphStateUpdateItem,
-  ToolImplementationMode,
   ToolTestCase,
 } from "./tools";
 import type { Parameter } from "../simulation";
@@ -268,11 +267,6 @@ export interface ToolNodeData extends Record<string, unknown> {
   inputSchema?: string;
   inputFields?: Parameter[];
 
-  source: "inline" | "mcp_server" | "api_endpoint";
-  endpointUrl?: string;
-  mcpConnectionId?: string;
-  remoteToolName?: string;
-
   returnDirect?: boolean;
   returnType?: "string" | "object" | "content_blocks" | "command";
   outputSchema?: string;
@@ -286,11 +280,7 @@ export interface ToolNodeData extends Record<string, unknown> {
     }[];
   };
 
-  functionBody?: string;
-  implementationMode?: ToolImplementationMode;
-  prompt?: string;
   pipelineSteps?: LangGraphNodePipelineStep[];
-  executionMode?: "sandboxed_vm" | "disabled";
   headless?: boolean;
 
   contextAccess?: { enabled?: boolean; fields?: string[] };

@@ -91,15 +91,8 @@ export const langGraphToolInputSchema = z.object({
   label: z.string().optional().default("Tool"),
   name: z.string(),
   description: z.string().optional().default(""),
-  source: z
-    .enum(["inline", "mcp_server", "canvas_edge", "api_endpoint"])
-    .optional()
-    .default("inline"),
   inputSchema: z.string().optional(),
   inputFields: z.array(paramSchemaField).optional(),
-  endpointUrl: z.string().optional(),
-  mcpConnectionId: z.string().optional(),
-  remoteToolName: z.string().optional(),
   returnDirect: z.boolean().optional(),
   returnType: z
     .enum(["string", "object", "content_blocks", "command"])
@@ -118,13 +111,7 @@ export const langGraphToolInputSchema = z.object({
       ),
     })
     .optional(),
-  functionBody: z.string().optional(),
-  implementationMode: z
-    .enum(["pipeline", "natural_language", "code"])
-    .optional(),
-  prompt: z.string().optional(),
   pipelineSteps: z.array(langGraphToolPipelineStepSchema).optional(),
-  executionMode: z.enum(["sandboxed_vm", "disabled"]).optional(),
   headless: z.boolean().optional(),
   contextAccess: z
     .object({
@@ -577,11 +564,6 @@ export function normalizeAndEnrichLangGraphTools(params: {
       }
     }
 
-    const implementationMode =
-      normalized.implementationMode ??
-      existingMatch?.implementationMode ??
-      (effectiveSteps.length > 0 ? "pipeline" : undefined);
-
     const normalizedTestCases = Array.isArray(normalized.testCases)
       ? normalized.testCases
           .filter((tc): tc is Record<string, unknown> => isPlainObject(tc))
@@ -607,10 +589,6 @@ export function normalizeAndEnrichLangGraphTools(params: {
           : typeof existingMatch?.description === "string"
             ? existingMatch.description
             : "",
-      source:
-        normalized.source === "canvas_edge"
-          ? "inline"
-          : (normalized.source ?? existingMatch?.source ?? "inline"),
       ...(normalizedInputFields !== undefined
         ? { inputFields: normalizedInputFields }
         : {}),
@@ -621,7 +599,6 @@ export function normalizeAndEnrichLangGraphTools(params: {
       ...(resolvedReturnBinding !== undefined
         ? { returnBinding: resolvedReturnBinding }
         : {}),
-      ...(implementationMode !== undefined ? { implementationMode } : {}),
       ...(normalizedTestCases !== undefined
         ? { testCases: normalizedTestCases }
         : {}),
@@ -836,10 +813,6 @@ export function toLangGraphSplitInput(
       ? {
           toolDefinitions: toolDefinitions.map((t) => ({
             ...t,
-            source:
-              t.source === "canvas_edge"
-                ? ("inline" as const)
-                : t.source,
             pipelineSteps: t.pipelineSteps?.map((step) => ({
               ...step,
               name: step.name ?? step.label ?? step.id,
@@ -1033,11 +1006,6 @@ export const upsertLangGraphToolPipelineStepsTool = tool(
       description:
         input.description ??
         (typeof matchedTool?.description === "string" ? matchedTool.description : ""),
-      source:
-        matchedTool?.source === "canvas_edge"
-          ? "inline"
-          : (matchedTool?.source ?? "inline"),
-      implementationMode: "pipeline",
       pipelineSteps: combinedRawSteps,
       ...(input.inputFields !== undefined ? { inputFields: input.inputFields } : {}),
       ...(input.inputSchema !== undefined ? { inputSchema: input.inputSchema } : {}),
@@ -1271,7 +1239,6 @@ export const upsertLangGraphToolPipelineStepsTool = tool(
       nodeId: existing.id,
       toolId: resolvedToolId,
       toolName: savedTool?.name || resolvedToolName,
-      implementationMode: savedTool?.implementationMode || "pipeline",
       pipelineStepsCount: savedSteps.length,
       steps: savedSteps.map((s) => ({
         id: s.id,

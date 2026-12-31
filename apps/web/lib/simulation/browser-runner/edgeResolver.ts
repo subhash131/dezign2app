@@ -92,10 +92,9 @@ export function attachConnectedToolsAndMiddleware(params: {
   const { node, nodes, edges, outputDelta, addLog } = params;
 
   const connectedTools = resolveConnectedToolsForNode(node.id, nodes, edges).map(
-    ({ id, name, source }) => ({
+    ({ id, name }) => ({
       id,
       name,
-      ...(source !== undefined ? { source } : {}),
     }),
   );
 

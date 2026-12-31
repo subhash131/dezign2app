@@ -380,6 +380,48 @@ export function collectEndpointPipelineValidationIssues(
   const rootSteps = (endpointOrConsumer.pipelineSteps || []) as PipelineStepDraft[];
   const steps = flattenAllPipelineSteps(rootSteps);
 
+  const hasStreamingLangGraph = steps.some(
+    (s) =>
+      s.enabled !== false &&
+      Boolean((s as { langGraphStreamingEnabled?: boolean }).langGraphStreamingEnabled),
+  );
+  const returnResponseStep = !hasStreamingLangGraph
+    ? steps.find((s) => s.enabled !== false && s.type === "return_response")
+    : undefined;
+  if (
+    returnResponseStep &&
+    Array.isArray(returnResponseStep.inputBindings) &&
+    returnResponseStep.inputBindings.length > 0 &&
+    !isEndpointOutputSchemaMissing(endpointOrConsumer)
+  ) {
+    const returnBindings = returnResponseStep.inputBindings;
+    const isSpread =
+      returnBindings.length === 1 &&
+      returnBindings[0] &&
+      (returnBindings[0].argName === "_spread" || !returnBindings[0].argName?.trim());
+    if (!isSpread) {
+      const returnedKeys = returnBindings
+        .map((b) => b.argName?.trim())
+        .filter((k): k is string => Boolean(k));
+      const returnedKeySet = new Set(returnedKeys);
+      const declaredFields = (
+        asEpRecord(endpointOrConsumer).responseBody?.fields || []
+      )
+        .map((f) => f?.name?.trim())
+        .filter((k): k is string => Boolean(k));
+      if (declaredFields.length > 0 && returnedKeys.length > 0) {
+        const missingDeclared = declaredFields.filter((f) => !returnedKeySet.has(f));
+        if (missingDeclared.length === declaredFields.length) {
+          pushUnique(
+            issues,
+            seen,
+            `Response step "${returnResponseStep.name || "return_response"}" returns { ${returnedKeys.join(", ")} }, which mismatches declared responseBody fields [${declaredFields.join(", ")}] (use "_spread" or bind each declared response field).`,
+          );
+        }
+      }
+    }
+  }
+
   for (const s of steps) {
     if (s.enabled === false) continue;
     const stepIssues = deps.getStepValidationIssues(s, allNodes, endpointOrConsumer);

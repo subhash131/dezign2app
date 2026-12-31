@@ -36,8 +36,6 @@ function makeSquareToolNode(
       label: "square_finder",
       name: "square_finder",
       description: "Find the square of a number n (returns n * n).",
-      source: "inline",
-      implementationMode: "pipeline",
       inputFields: [{ id: "f_n", name: "n", type: "number", required: true }],
       pipelineSteps: [
         {
@@ -76,7 +74,7 @@ describe("executeConnectedToolCall pipeline & transformer return mapping", () =>
     const toolNode = makeSquareToolNode();
     const transformerNode = makeSquareTransformerNode();
     const toolDefs = buildLLMToolDefinitions([
-      { id: toolNode.id, name: "square_finder", source: "inline", node: toolNode },
+      { id: toolNode.id, name: "square_finder", node: toolNode },
     ]);
 
     const record = await executeConnectedToolCall({
@@ -105,7 +103,7 @@ describe("executeConnectedToolCall pipeline & transformer return mapping", () =>
     });
     const transformerNode = makeSquareTransformerNode();
     const toolDefs = buildLLMToolDefinitions([
-      { id: toolNode.id, name: "square_finder", source: "inline", node: toolNode },
+      { id: toolNode.id, name: "square_finder", node: toolNode },
     ]);
 
     const record = await executeConnectedToolCall({
@@ -121,13 +119,11 @@ describe("executeConnectedToolCall pipeline & transformer return mapping", () =>
     expect(record.result).toBe(256);
   });
 
-  it("prefers pipelineSteps over stale functionBody when implementationMode is pipeline", async () => {
-    const toolNode = makeSquareToolNode({
-      functionBody: "return { result: 999 };",
-    });
+  it("executes pipelineSteps directly from tool definition", async () => {
+    const toolNode = makeSquareToolNode();
     const transformerNode = makeSquareTransformerNode();
     const toolDefs = buildLLMToolDefinitions([
-      { id: toolNode.id, name: "square_finder", source: "inline", node: toolNode },
+      { id: toolNode.id, name: "square_finder", node: toolNode },
     ]);
 
     const record = await executeConnectedToolCall({
@@ -146,7 +142,7 @@ describe("executeConnectedToolCall pipeline & transformer return mapping", () =>
   it("returns an error instead of { success: true } when the referenced transformer node is missing", async () => {
     const toolNode = makeSquareToolNode();
     const toolDefs = buildLLMToolDefinitions([
-      { id: toolNode.id, name: "square_finder", source: "inline", node: toolNode },
+      { id: toolNode.id, name: "square_finder", node: toolNode },
     ]);
 
     const record = await executeConnectedToolCall({

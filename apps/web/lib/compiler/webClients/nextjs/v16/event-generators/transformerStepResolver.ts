@@ -1,4 +1,5 @@
 import type {
+  BackendNode,
   FrontendActionStepDraft,
   FrontendFieldSource,
   NavigationPathParamBinding,
@@ -235,6 +236,139 @@ export function filterTransformerSteps(
 ): FrontendActionStepDraft[] {
   if (!Array.isArray(actionSteps)) return [];
   return actionSteps.filter((s) => s.type === "transform");
+}
+
+/**
+ * Enriches `transform` steps in an `actionSteps` list with `inputSchema` and `returnSchema`
+ * from matching `transformer` / `transformer_ref` canvas nodes so codegen knows parameter
+ * requirements and scalar return types even when `step.functionRef` omits them.
+ */
+export function enrichActionStepsWithTransformerSchemas(
+  steps: FrontendActionStepDraft[] | undefined,
+  allNodes: readonly BackendNode[],
+): FrontendActionStepDraft[] | undefined {
+  if (!Array.isArray(steps) || steps.length === 0 || !Array.isArray(allNodes) || allNodes.length === 0) {
+    return steps;
+  }
+
+  const resolveTransformerMaster = (step: FrontendActionStepDraft): BackendNode | undefined => {
+    if (step.transformerNodeId) {
+      const direct = allNodes.find(
+        (n) => n.id === step.transformerNodeId && n.type === "transformer",
+      );
+      if (direct) return direct;
+    }
+    if (step.transformerRefNodeId) {
+      const refNode = allNodes.find(
+        (n) => n.id === step.transformerRefNodeId && n.type === "transformer_ref",
+      );
+      const refTarget = refNode?.data?.transformerRef;
+      if (refTarget) {
+        const master = allNodes.find(
+          (n) =>
+            n.type === "transformer" &&
+            (n.id === refTarget ||
+              n.data?.functionName === refTarget ||
+              n.data?.label === refTarget),
+        );
+        if (master) return master;
+      }
+    }
+    const candidateName = step.functionRef?.name || step.transformerName || step.name;
+    if (candidateName) {
+      return allNodes.find(
+        (n) =>
+          n.type === "transformer" &&
+          (n.data?.functionName === candidateName || n.data?.label === candidateName),
+      );
+    }
+    return undefined;
+  };
+
+  const enrichList = (list?: FrontendActionStepDraft[]): FrontendActionStepDraft[] | undefined => {
+    if (!Array.isArray(list)) return list;
+    return list.map((step) => {
+      let updated: FrontendActionStepDraft = step;
+      if (step.type === "transform") {
+        const master = resolveTransformerMaster(step);
+        if (master?.data) {
+          const masterFnName = String(
+            step.functionRef?.name ||
+              master.data.functionName ||
+              master.data.label ||
+              step.transformerName ||
+              step.name ||
+              "transform",
+          );
+          const masterInputSchema = Array.isArray(step.functionRef?.inputSchema)
+            ? step.functionRef.inputSchema
+            : Array.isArray(master.data.inputSchema)
+              ? master.data.inputSchema
+              : undefined;
+          const masterReturnSchema = Array.isArray(step.functionRef?.returnSchema)
+            ? step.functionRef.returnSchema
+            : Array.isArray(master.data.returnSchema)
+              ? master.data.returnSchema
+              : undefined;
+          const masterImportPath =
+            step.functionRef?.importPath ||
+            (master.data.scope === "local" ? undefined : "@workspace/transformers") ||
+            "@workspace/transformers";
+          updated = {
+            ...step,
+            functionRef: {
+              ...step.functionRef,
+              name: masterFnName,
+              importPath: masterImportPath,
+              ...(master.data.scope !== "local" && step.functionRef?.isGlobal === undefined
+                ? { isGlobal: true }
+                : {}),
+              ...(masterInputSchema ? { inputSchema: masterInputSchema } : {}),
+              ...(masterReturnSchema ? { returnSchema: masterReturnSchema } : {}),
+            },
+          };
+        }
+      }
+      if (
+        updated.thenSteps ||
+        updated.elseSteps ||
+        updated.onExecutingSteps ||
+        updated.onSuccessSteps ||
+        updated.onErrorSteps ||
+        updated.loopSteps ||
+        updated.trySteps ||
+        updated.catchSteps ||
+        updated.parallelBranches
+      ) {
+        updated = {
+          ...updated,
+          ...(updated.thenSteps ? { thenSteps: enrichList(updated.thenSteps) } : {}),
+          ...(updated.elseSteps ? { elseSteps: enrichList(updated.elseSteps) } : {}),
+          ...(updated.onExecutingSteps
+            ? { onExecutingSteps: enrichList(updated.onExecutingSteps) }
+            : {}),
+          ...(updated.onSuccessSteps
+            ? { onSuccessSteps: enrichList(updated.onSuccessSteps) }
+            : {}),
+          ...(updated.onErrorSteps ? { onErrorSteps: enrichList(updated.onErrorSteps) } : {}),
+          ...(updated.loopSteps ? { loopSteps: enrichList(updated.loopSteps) } : {}),
+          ...(updated.trySteps ? { trySteps: enrichList(updated.trySteps) } : {}),
+          ...(updated.catchSteps ? { catchSteps: enrichList(updated.catchSteps) } : {}),
+          ...(updated.parallelBranches
+            ? {
+                parallelBranches: updated.parallelBranches.map((br) => ({
+                  ...br,
+                  steps: enrichList(br.steps) || [],
+                })),
+              }
+            : {}),
+        };
+      }
+      return updated;
+    });
+  };
+
+  return enrichList(steps);
 }
 
 /**
@@ -668,12 +802,37 @@ export function renderTransformerInvocationList(
     const bindings = step.transformBindings || [];
     if (bindings.length > 0) {
       const argProps = bindings.map((b) => {
-        const val = resolveFieldSourceExpression(b.source, {
+        let val = resolveFieldSourceExpression(b.source, {
           stepOutputMap,
           hasTriggerResult: ctx.hasTriggerResult,
           payloadVar: ctx.payloadVar,
           resDataVar: ctx.resDataVar,
         });
+        if (b.source?.kind === "event_target") {
+          const schemaParam = step.functionRef?.inputSchema?.find(
+            (p) => p.name === b.argName,
+          );
+          const paramType = (schemaParam?.type || "").trim().toLowerCase();
+          const isBoolParam =
+            paramType === "boolean" ||
+            paramType === "bool" ||
+            (!paramType &&
+              b.source.targetRef !== "event" &&
+              b.source.propPath === "checked");
+          const isNumParam =
+            paramType === "number" ||
+            paramType === "int" ||
+            paramType === "integer" ||
+            paramType === "float";
+          const isRequired = schemaParam ? schemaParam.required !== false : true;
+          if (isBoolParam) {
+            val = `Boolean(${val})`;
+          } else if (isNumParam) {
+            val = `Number(${val} ?? 0)`;
+          } else if (isRequired) {
+            val = `${val} ?? ""`;
+          }
+        }
         return `${b.argName}: ${val}`;
       });
       lines.push(

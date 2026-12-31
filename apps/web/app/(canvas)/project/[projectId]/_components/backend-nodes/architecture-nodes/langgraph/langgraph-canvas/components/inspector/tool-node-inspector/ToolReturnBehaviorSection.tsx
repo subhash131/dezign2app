@@ -68,9 +68,7 @@ export function ToolReturnBehaviorSection({
     selectedToolData.returnType === "content_blocks";
 
   const showPipelineReturnPicker =
-    (selectedToolData.source || "inline") === "inline" &&
-    !selectedToolData.headless &&
-    !isCommandReturn;
+    !selectedToolData.headless && !isCommandReturn;
 
   const returnAvailableSources = useMemo(
     () =>

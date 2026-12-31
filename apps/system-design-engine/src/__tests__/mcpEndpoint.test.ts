@@ -759,7 +759,6 @@ describe("MCP /mcp HTTP endpoint", () => {
       ok: true,
       toolId: "tool_order",
       toolName: "lookup_order",
-      implementationMode: "pipeline",
       pipelineStepsCount: 2,
     });
 

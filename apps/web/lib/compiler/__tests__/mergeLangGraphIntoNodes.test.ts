@@ -16,8 +16,6 @@ describe("mergeLangGraphIntoNodes + compileMonorepo", () => {
       label: "Fetch Ticket",
       name: "fetchTicket",
       description: "Fetches ticket details",
-      source: "inline",
-      functionBody: "return { id: input.ticketId, status: 'open' };",
       inputFields: [{ id: "param_1", name: "ticketId", type: "string", required: true }],
     };
     const built = buildLangGraphData({

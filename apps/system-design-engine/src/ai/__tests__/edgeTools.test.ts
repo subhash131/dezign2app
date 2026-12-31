@@ -683,4 +683,147 @@ describe("schema-typed extensible edge tools", () => {
         ?.isServiceCall,
     ).toBe(true);
   });
+
+  it("normalizes bare endpoint and action IDs passed as handles in connect_action_flow_edge and connect_service_call_edge", async () => {
+    mockStore.nodes.set("page-1", {
+      nodeId: "page-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "/chat",
+        route: "/chat",
+        sections: [
+          {
+            id: "sec-1",
+            name: "Main",
+            actions: [
+              {
+                id: "act-0ddb9863-56e1-46f2-abcb-60528935ec16",
+                name: "Send",
+                event: "click",
+                actionSteps: [],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    mockStore.nodes.set("svc-1", {
+      nodeId: "svc-1",
+      type: "service",
+      position: { x: 300, y: 0 },
+      data: { label: "Chat API" },
+    });
+    mockStore.endpoints.set("svc-1::ep-3ba03f0e-9f99-4b19-8651-769eebe1a57c", {
+      id: "ep-3ba03f0e-9f99-4b19-8651-769eebe1a57c",
+      nodeId: "svc-1",
+      type: "POST",
+      name: "/messages",
+      pipelineSteps: [],
+    });
+    mockStore.nodes.set("svc-2", {
+      nodeId: "svc-2",
+      type: "service",
+      position: { x: 600, y: 0 },
+      data: { label: "Audit API" },
+    });
+    mockStore.endpoints.set("svc-2::ep-audit", {
+      id: "ep-audit",
+      nodeId: "svc-2",
+      type: "POST",
+      name: "/audit",
+      pipelineSteps: [],
+    });
+
+    // Bare ep-... passed as targetHandle for WebPage action -> Service endpoint
+    const actionRes = parseResult(
+      await connectActionFlowEdgeTool.invoke(
+        {
+          sourceNodeId: "page-1",
+          targetNodeId: "svc-1",
+          sourceHandle: "events-act-0ddb9863-56e1-46f2-abcb-60528935ec16",
+          targetHandle: "ep-3ba03f0e-9f99-4b19-8651-769eebe1a57c",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(actionRes.ok).toBe(true);
+    expect(actionRes.sourceHandle).toBe("events-act-0ddb9863-56e1-46f2-abcb-60528935ec16");
+    expect(actionRes.targetHandle).toBe("endpoint-in-ep-3ba03f0e-9f99-4b19-8651-769eebe1a57c");
+
+    const savedPage = mockStore.nodes.get("page-1")?.data as {
+      sections?: Array<{ actions?: Array<{ actionSteps?: Array<{ type?: string; endpointId?: string }> }> }>;
+    };
+    expect(savedPage.sections?.[0]?.actions?.[0]?.actionSteps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "api_call",
+          endpointId: "ep-3ba03f0e-9f99-4b19-8651-769eebe1a57c",
+        }),
+      ]),
+    );
+
+    // Bare action ID passed as sourceHandle + bare endpoint ID passed as targetHandle
+    mockStore.edges.clear();
+    const bareBothRes = parseResult(
+      await connectActionFlowEdgeTool.invoke(
+        {
+          sourceNodeId: "page-1",
+          targetNodeId: "svc-1",
+          sourceHandle: "act-0ddb9863-56e1-46f2-abcb-60528935ec16",
+          targetHandle: "ep-3ba03f0e-9f99-4b19-8651-769eebe1a57c",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(bareBothRes.ok).toBe(true);
+    expect(bareBothRes.sourceHandle).toBe("events-act-0ddb9863-56e1-46f2-abcb-60528935ec16");
+    expect(bareBothRes.targetHandle).toBe("endpoint-in-ep-3ba03f0e-9f99-4b19-8651-769eebe1a57c");
+
+    // Bare endpoint IDs passed to connect_service_call_edge
+    const svcCallRes = parseResult(
+      await connectServiceCallEdgeTool.invoke(
+        {
+          sourceNodeId: "svc-1",
+          targetNodeId: "svc-2",
+          sourceHandle: "ep-3ba03f0e-9f99-4b19-8651-769eebe1a57c",
+          targetHandle: "ep-audit",
+          isServiceCall: true,
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(svcCallRes.ok).toBe(true);
+    expect(svcCallRes.sourceHandle).toBe("endpoint-out-ep-3ba03f0e-9f99-4b19-8651-769eebe1a57c");
+    expect(svcCallRes.targetHandle).toBe("endpoint-in-ep-audit");
+
+    // Helpful errors when endpoint belongs to a different service or does not exist
+    const wrongOwnerRes = parseResult(
+      await connectActionFlowEdgeTool.invoke(
+        {
+          sourceNodeId: "page-1",
+          targetNodeId: "svc-1",
+          sourceHandle: "events-act-0ddb9863-56e1-46f2-abcb-60528935ec16",
+          targetHandle: "ep-audit",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(wrongOwnerRes.ok).toBe(false);
+    expect(String(wrongOwnerRes.message)).toContain('belongs to node "svc-2"');
+
+    const missingEpRes = parseResult(
+      await connectActionFlowEdgeTool.invoke(
+        {
+          sourceNodeId: "page-1",
+          targetNodeId: "svc-1",
+          sourceHandle: "events-act-0ddb9863-56e1-46f2-abcb-60528935ec16",
+          targetHandle: "ep-nonexistent",
+        },
+        RUN_CONFIG,
+      ),
+    );
+    expect(missingEpRes.ok).toBe(false);
+    expect(String(missingEpRes.message)).toContain("was not found on");
+  });
 });

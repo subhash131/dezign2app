@@ -39,8 +39,6 @@ describe("buildToolsFile", () => {
       toolId: "tool_lookup_order",
       name: "lookup_order",
       description: "Fetch order details from DB and enrich with API status",
-      source: "inline",
-      implementationMode: "pipeline",
       inputSchema: JSON.stringify({
         type: "object",
         properties: {
@@ -121,8 +119,6 @@ describe("buildToolsFile", () => {
       toolId: "tool_update_status",
       name: "update_status",
       description: "Update state via Command",
-      source: "inline",
-      implementationMode: "pipeline",
       returnType: "command",
       commandConfig: {
         stateUpdates: [{ channelKey: "status", mode: "set" }],
@@ -168,85 +164,41 @@ describe("buildToolsFile", () => {
     expect(code).toContain(`status: toolResult,`);
   });
 
-  it("preserves api_endpoint and legacy functionBody compilation paths", () => {
-    const apiTool: ToolNodeData = {
+  it("compiles external_call pipeline step and derives Zod schema from inputFields", () => {
+    const apiStepTool: ToolNodeData = {
       label: "Webhook Tool",
       toolId: "tool_api",
       name: "webhook_tool",
       description: "Calls API",
-      source: "api_endpoint",
-      endpointUrl: "https://api.example.com/run",
-    };
-
-    const codeTool: ToolNodeData = {
-      label: "Legacy Code Tool",
-      toolId: "tool_code",
-      name: "legacy_code",
-      description: "Runs custom function body",
-      source: "inline",
-      implementationMode: "code",
-      functionBody: `return { echoed: input };`,
-    };
-
-    const metaMap = new Map<string, ToolMeta>([
-      ["tool_api", { varName: "webhookTool" }],
-      ["tool_code", { varName: "legacyCodeTool" }],
-    ]);
-
-    const code = buildToolsFile(
-      makeContext([
-        { id: "tool_api", data: apiTool },
-        { id: "tool_code", data: codeTool },
-      ]),
-      metaMap,
-    );
-
-    expect(code).toContain(`fetch("https://api.example.com/run"`);
-    expect(code).toContain(`return { echoed: input };`);
-  });
-
-  it("derives Zod schema from inputFields when inputSchema is omitted", () => {
-    const toolData: ToolNodeData = {
-      label: "Add",
-      toolId: "tool_add",
-      name: "add",
-      description: "Add two numbers",
-      source: "inline",
-      implementationMode: "code",
       inputFields: [
         { id: "1", name: "a", type: "number", required: true, description: "First" },
         { id: "2", name: "b", type: "number", required: false },
       ],
-      functionBody: `return { result: Number(input.a) + Number(input.b) };`,
+      pipelineSteps: [
+        {
+          id: "step_api_1",
+          type: "external_call",
+          label: "callWebhook",
+          name: "callWebhook",
+          outputVariable: "apiRes",
+          declarationKind: "const",
+          inputBindings: [
+            { argName: "url", source: { kind: "inline", value: "https://api.example.com/run" } },
+            { argName: "method", source: { kind: "inline", value: "POST" } },
+            { argName: "body", source: { kind: "req_body", field: "a" } },
+          ],
+        },
+      ],
     };
 
     const code = buildToolsFile(
-      makeContext([{ id: "tool_add", data: toolData }]),
-      new Map([["tool_add", { varName: "add" }]]),
+      makeContext([{ id: "tool_api", data: apiStepTool }]),
+      new Map([["tool_api", { varName: "webhookTool" }]]),
     );
 
+    expect(code).toContain(`https://api.example.com/run`);
     expect(code).toContain(`a: z.number().describe("First"),`);
     expect(code).toContain(`b: z.number().optional(),`);
-  });
-
-  it("infers Zod schema fields from input.* usages when inputSchema and inputFields are empty", () => {
-    const toolData: ToolNodeData = {
-      label: "Multiply",
-      toolId: "tool_mul",
-      name: "multiply",
-      description: "Multiply two numbers",
-      source: "inline",
-      implementationMode: "code",
-      functionBody: `return { result: Number(input.a) * Number(input.b) };`,
-    };
-
-    const code = buildToolsFile(
-      makeContext([{ id: "tool_mul", data: toolData }]),
-      new Map([["tool_mul", { varName: "multiply" }]]),
-    );
-
-    expect(code).toContain(`a: z.number(),`);
-    expect(code).toContain(`b: z.number(),`);
   });
 
   it("compiles a transform pipeline step referencing a Transformer node via functionRef", () => {
@@ -255,8 +207,6 @@ describe("buildToolsFile", () => {
       toolId: "tool_calc_add",
       name: "add",
       description: "Add two numbers",
-      source: "inline",
-      implementationMode: "pipeline",
       inputFields: [
         { id: "f1", name: "a", type: "number", required: true },
         { id: "f2", name: "b", type: "number", required: true },
@@ -305,8 +255,6 @@ describe("buildToolsFile", () => {
       toolId: "tool_hock_waj",
       name: "my_tool",
       description: "Format tool input",
-      source: "inline",
-      implementationMode: "pipeline",
       inputFields: [{ id: "f1", name: "field_1", type: "string", required: true }],
       inputSchema: JSON.stringify({
         type: "object",

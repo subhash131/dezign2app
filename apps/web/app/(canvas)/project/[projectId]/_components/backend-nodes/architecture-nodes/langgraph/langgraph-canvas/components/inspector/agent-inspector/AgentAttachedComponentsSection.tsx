@@ -62,7 +62,6 @@ interface ToolComboboxOption {
   value: string; // masterTool.id
   label: string; // masterTool name
   returnType: string;
-  source: string;
   isAttached: boolean;
 }
 
@@ -139,7 +138,6 @@ export function AgentAttachedComponentsSection({
       masterName: string;
       masterId?: string;
       returnType: string;
-      source: string;
     }> = [];
     const seenMasterIds = new Set<string>();
 
@@ -170,8 +168,6 @@ export function AgentAttachedComponentsSection({
             returnType:
               (masterTool?.data as { returnType?: string })?.returnType ||
               "string",
-            source:
-              (masterTool?.data as { source?: string })?.source || "inline",
           });
         }
       } else if (node.type === "langgraph_tool") {
@@ -187,7 +183,6 @@ export function AgentAttachedComponentsSection({
             masterTool.data?.name || masterTool.data?.label || node.id,
           masterId: node.id,
           returnType: masterTool.data?.returnType || "string",
-          source: masterTool.data?.source || "inline",
         });
       }
     }
@@ -344,7 +339,6 @@ export function AgentAttachedComponentsSection({
         label: name,
         returnType:
           (tool.data as { returnType?: string })?.returnType || "string",
-        source: (tool.data as { source?: string })?.source || "inline",
         isAttached,
       };
     });
