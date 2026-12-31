@@ -114,7 +114,7 @@ export function renderFormComponentJsx(
         item,
         "placeholder",
         "placeholder",
-        item.propMappings?.placeholder || item.placeholder || labelText,
+        item.propMappings?.placeholder || item.placeholder || `Enter ${labelText}...`,
       );
       const typeResolved = ctx.resolveBindingExpr(item, "inputType");
       const inType =
