@@ -18,6 +18,7 @@ export function renderFormComponentJsx(
     disabledAttr,
     readOnlyAttr,
     clickAttr,
+    datasetAttr,
     extraAttrs,
   } = attrs;
 
@@ -85,7 +86,7 @@ export function renderFormComponentJsx(
             : hasBtnStyle
               ? ` className={[${["\"cursor-pointer gap-1.5\"", ...classExprParts].join(", ")}].join(" ")}`
               : ` className=${JSON.stringify(["cursor-pointer gap-1.5", extraClass?.mode === "inline" ? extraClass.value.trim() : ""].filter(Boolean).join(" "))}`;
-      return `<Button${variantAttr} size="${btnSize}"${disabledAttr}${clickAttr}${extraAttrs}${classAttr}>${innerJsx}</Button>`;
+      return `<Button${variantAttr} size="${btnSize}"${disabledAttr}${clickAttr}${datasetAttr}${extraAttrs}${classAttr}>${innerJsx}</Button>`;
     }
     case "button-group": {
       ctx.addShadcnImport("@workspace/ui/components/button-group", ["ButtonGroup"]);

@@ -7,7 +7,7 @@ export function renderContainerComponentJsx(
   attrs: ComponentSharedAttrs,
   ctx: StudioJsxContext,
 ): string | null {
-  const { safeId, labelText, labelJsx, valExpr, setterVar, hasAction, clickAttr } = attrs;
+  const { safeId, labelText, labelJsx, valExpr, setterVar, hasAction, clickAttr, submitNeedsDomEvent } = attrs;
   const itemType = item.componentType;
 
   switch (itemType) {
@@ -40,7 +40,7 @@ export function renderContainerComponentJsx(
       const footerBlock = footerSlot ? `<CardFooter>${footerSlot}</CardFooter>` : "";
       const cardInner = `<Card${cardSizeProp} className="w-full"><CardHeader>${headerInner}</CardHeader><CardContent>${bodyContent}</CardContent>${footerBlock}</Card>`;
       if (itemType === "form" && hasAction && ctx.needsController) {
-        return `<form onSubmit={(e) => { e.preventDefault(); void ctrl.actions.on_${safeId}(); }} className="w-full">${cardInner}</form>`;
+        return `<form onSubmit={(e) => { e.preventDefault(); void ctrl.actions.on_${safeId}${submitNeedsDomEvent ? "_event(e)" : "()"}; }} className="w-full">${cardInner}</form>`;
       }
       return cardInner;
     }

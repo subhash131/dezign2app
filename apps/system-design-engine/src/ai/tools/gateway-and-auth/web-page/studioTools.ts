@@ -98,6 +98,7 @@ const studioDraftNodeFields = {
   motionPreset: motionPresetSchema.optional(),
   visibilityRule: visibilityRuleSchema.optional(),
   repeat: studioRepeatConfigSchema.optional(),
+  dataset: z.record(z.string(), z.string()).optional(),
   renderMode: z.enum(["server", "client"]).optional(),
   htmlTag: studioHtmlTagSchema.optional(),
   sectionId: z.string().optional(),
@@ -177,6 +178,7 @@ interface StudioDraftNodeInput {
   motionPreset?: MotionPreset;
   visibilityRule?: VisibilityRule;
   repeat?: StudioRepeatConfig;
+  dataset?: Record<string, string>;
   renderMode?: "server" | "client";
   htmlTag?: StudioFrameNode["htmlTag"];
   sectionId?: string;
@@ -397,6 +399,21 @@ function resolveParentWebApp(
   return nodes.find((n) => n.type === "webApp");
 }
 
+function resolveStudioEventBindings(
+  eventBindings: Record<string, StudioEventBinding> | undefined,
+  catalog: PageBindingCatalog,
+): Record<string, StudioEventBinding> | undefined {
+  if (!eventBindings) return undefined;
+  return Object.fromEntries(
+    Object.entries(eventBindings).map(([key, ev]) => {
+      if (ev.targetKind === "action") {
+        return [key, { ...ev, ...resolveActionRef(catalog, ev.actionId, ev.actionName) }];
+      }
+      return [key, ev];
+    }),
+  );
+}
+
 function hydrateDraftNode(
   draft: StudioDraftNodeInput,
   catalog: PageBindingCatalog,
@@ -432,6 +449,7 @@ function hydrateDraftNode(
     ...(draft.visibilityRule !== undefined
       ? { visibilityRule: draft.visibilityRule }
       : {}),
+    ...(draft.dataset !== undefined ? { dataset: draft.dataset } : {}),
     layout: {
       ...baseBuilt.layout,
       ...(draft.layout ?? {}),
@@ -455,6 +473,10 @@ function hydrateDraftNode(
     const hydratedChildren = (draft.children ?? []).map((child) =>
       hydrateDraftNode(child, catalog),
     );
+    const resolvedFrameEventBindings = resolveStudioEventBindings(
+      draft.eventBindings,
+      catalog,
+    );
     return {
       ...mergedBase,
       nodeType: "frame",
@@ -466,6 +488,9 @@ function hydrateDraftNode(
       ...(draft.renderMode !== undefined ? { renderMode: draft.renderMode } : {}),
       ...(draft.htmlTag !== undefined ? { htmlTag: draft.htmlTag } : {}),
       ...(draft.sectionId !== undefined ? { sectionId: draft.sectionId } : {}),
+      ...(resolvedFrameEventBindings !== undefined
+        ? { eventBindings: resolvedFrameEventBindings }
+        : {}),
     };
   }
 
@@ -476,17 +501,7 @@ function hydrateDraftNode(
     draft.valueStoreName,
   );
   const resolvedEventBindings: StudioComponentNode["eventBindings"] =
-    draft.eventBindings
-      ? Object.fromEntries(
-          Object.entries(draft.eventBindings).map(([key, ev]) => {
-            if (ev.targetKind === "action") {
-              const ref = resolveActionRef(catalog, ev.actionId, ev.actionName);
-              return [key, { ...ev, ...ref }];
-            }
-            return [key, ev];
-          }),
-        )
-      : baseBuilt.eventBindings;
+    resolveStudioEventBindings(draft.eventBindings, catalog) ?? baseBuilt.eventBindings;
 
   let mergedSlots = baseBuilt.slots;
   const effectiveDraftSlots: Record<string, StudioDraftNodeInput[]> | undefined =
@@ -1122,9 +1137,23 @@ export const mutateStudioNodeTool = tool(
                   },
                 }
               : {}),
+            ...(patch.dataset !== undefined
+              ? {
+                  dataset:
+                    Object.keys(patch.dataset).length === 0
+                      ? undefined
+                      : { ...(cur.dataset || {}), ...patch.dataset },
+                }
+              : {}),
           };
 
           if (updatedBase.nodeType === "frame") {
+            const nextFrameEventBindings = patch.eventBindings
+              ? {
+                  ...(updatedBase.eventBindings || {}),
+                  ...(resolveStudioEventBindings(patch.eventBindings, catalog) || {}),
+                }
+              : updatedBase.eventBindings;
             return {
               ...updatedBase,
               ...(patch.frameLayout !== undefined
@@ -1140,6 +1169,9 @@ export const mutateStudioNodeTool = tool(
                 : {}),
               ...(patch.htmlTag !== undefined ? { htmlTag: patch.htmlTag } : {}),
               ...(patch.sectionId !== undefined ? { sectionId: patch.sectionId } : {}),
+              ...(nextFrameEventBindings !== undefined
+                ? { eventBindings: nextFrameEventBindings }
+                : {}),
             };
           }
 
@@ -1167,14 +1199,7 @@ export const mutateStudioNodeTool = tool(
           const nextEventBindings = patch.eventBindings
             ? {
                 ...(updatedBase.eventBindings || {}),
-                ...Object.fromEntries(
-                  Object.entries(patch.eventBindings).map(([k, ev]) => {
-                    if (ev.targetKind === "action") {
-                      return [k, { ...ev, ...resolveActionRef(catalog, ev.actionId, ev.actionName) }];
-                    }
-                    return [k, ev];
-                  }),
-                ),
+                ...(resolveStudioEventBindings(patch.eventBindings, catalog) || {}),
               }
             : updatedBase.eventBindings;
 

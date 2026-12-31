@@ -10,6 +10,7 @@ import { SectionUnmountOptions } from "./sectionGenerators";
 import { generateStudioController } from "./studio-tree/controllerGenerator";
 import { generateStudioCssModule } from "./studio-tree/cssModuleGenerator";
 import { generateStudioUiTsx } from "./studio-tree/uiTsxGenerator";
+import { collectDomEventKeys, collectStudioFrameNodes } from "./studio-tree/utils";
 
 export { generateCustomStudioComponentFiles } from "./studio-tree/customComponentGenerator";
 
@@ -45,11 +46,14 @@ export function compileStudioTreeToFiles(
 
   const files: CompiledFile[] = [];
   const allComponents = collectStudioComponentNodes(rootFrame);
+  const allFrames = collectStudioFrameNodes(rootFrame);
+  const domEventKeys = collectDomEventKeys([...allComponents, ...allFrames], sections, eventComponents);
 
   // 1. Controller file (for pages/sections or interactive layouts)
   const controllerResult = generateStudioController({
     rootFrame,
     allComponents,
+    allFrames,
     outputDir,
     compName,
     isLayout,
@@ -69,6 +73,8 @@ export function compileStudioTreeToFiles(
     generateStudioUiTsx({
       rootFrame,
       allComponents,
+      allFrames,
+      domEventKeys,
       outputDir,
       compName,
       isLayout,
