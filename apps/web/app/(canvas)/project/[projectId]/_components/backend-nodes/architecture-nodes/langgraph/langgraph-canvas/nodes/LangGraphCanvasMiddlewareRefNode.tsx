@@ -414,7 +414,7 @@ export const LangGraphCanvasMiddlewareRefNode = ({
             className={cn(
               "flex flex-col gap-1",
               selectedMasters.length > 5 &&
-                "max-h-[210px] overflow-y-auto hide-scrollbar nowheel",
+                "max-h-[210px] overflow-y-auto hide-scrollbar",
             )}
           >
             {selectedMasters.map((master) => {

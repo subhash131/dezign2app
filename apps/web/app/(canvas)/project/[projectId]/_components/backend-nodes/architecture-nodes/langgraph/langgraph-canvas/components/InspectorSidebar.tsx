@@ -117,6 +117,9 @@ export interface InspectorSidebarProps {
   setStateChannels?: React.Dispatch<
     React.SetStateAction<LangGraphStateChannel[]>
   >;
+  selectedStateChannelIndex?: number | null;
+  onSelectStateChannelIndex?: (index: number | null) => void;
+  stateFocusNonce?: number;
   customReducers?: LangGraphCustomReducer[];
   customDependencies?: NodeDependencyItem[];
   onUpdateCustomDependencies?: (deps: NodeDependencyItem[]) => void;
@@ -184,6 +187,9 @@ export function InspectorSidebar({
   onSelectNode,
   stateChannels,
   setStateChannels,
+  selectedStateChannelIndex,
+  onSelectStateChannelIndex,
+  stateFocusNonce,
   customReducers,
   customDependencies,
   onUpdateCustomDependencies,
@@ -354,6 +360,9 @@ export function InspectorSidebar({
             graphNodeId={graphNodeId}
             stateChannels={stateChannels}
             setStateChannels={setStateChannels}
+            selectedChannelIndex={selectedStateChannelIndex}
+            onSelectChannelIndex={onSelectStateChannelIndex}
+            focusNonce={stateFocusNonce}
             customReducers={customReducers}
             customDependencies={customDependencies}
             onUpdateCustomDependencies={onUpdateCustomDependencies}

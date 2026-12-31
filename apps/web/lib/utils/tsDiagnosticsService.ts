@@ -91,22 +91,71 @@ function buildAmbientDeclarations(options: {
 
   for (const pkg of options.packageImports || []) {
     if (!pkg?.packageName) continue;
+    if (pkg.packageName === "@langchain/core/messages") {
+      lines.push(`declare module "@langchain/core/messages" {
+  export interface BaseMessageFields {
+    id?: string;
+    name?: string;
+    content?: string;
+    additional_kwargs?: Record<string, string | number | boolean>;
+  }
+  export abstract class BaseMessage {
+    id?: string;
+    name?: string;
+    content: string | Array<Record<string, string>>;
+    additional_kwargs: Record<string, string | number | boolean>;
+    readonly text: string;
+    constructor(fields: string | BaseMessageFields);
+    abstract _getType(): string;
+    getType(): string;
+  }
+  export class HumanMessage extends BaseMessage {
+    readonly type: "human";
+    _getType(): string;
+  }
+  export class AIMessage extends BaseMessage {
+    readonly type: "ai";
+    _getType(): string;
+  }
+  export class SystemMessage extends BaseMessage {
+    readonly type: "system";
+    _getType(): string;
+  }
+  export class ToolMessage extends BaseMessage {
+    readonly type: "tool";
+    _getType(): string;
+  }
+}`);
+      continue;
+    }
+    if (pkg.packageName === "@langchain/langgraph") {
+      lines.push(`declare module "@langchain/langgraph" {
+  import type { BaseMessage } from "@langchain/core/messages";
+  export function addMessages(
+    left: BaseMessage[],
+    right: BaseMessage[] | BaseMessage,
+  ): BaseMessage[];
+}`);
+      continue;
+    }
     const exportsList: string[] = [];
     if (pkg.defaultImport) {
-      exportsList.push(`  const _default: (...args: any[]) => any;`);
+      exportsList.push(`  const _default: (...args: string[]) => Record<string, string>;`);
       exportsList.push(`  export default _default;`);
     }
     if (pkg.namespaceImport) {
-      exportsList.push(`  [key: string]: any;`);
+      exportsList.push(`  [key: string]: string | number | boolean;`);
     }
     for (const named of pkg.namedImports || []) {
       if (named && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(named)) {
-        exportsList.push(`  export const ${named}: (...args: any[]) => any;`);
+        exportsList.push(
+          `  export const ${named}: (...args: string[]) => Record<string, string>;`,
+        );
       }
     }
     lines.push(
       `declare module "${pkg.packageName}" {\n${
-        exportsList.length > 0 ? exportsList.join("\n") : "  const _any: any;\n  export = _any;"
+        exportsList.length > 0 ? exportsList.join("\n") : "  export {};"
       }\n}`,
     );
   }
@@ -339,16 +388,14 @@ function mapSimpleFieldTypeToTs(fieldType?: string, isArray?: boolean): string {
   let base = "string";
   if (lower === "number" || lower === "int" || lower === "float") base = "number";
   else if (lower === "boolean" || lower === "bool") base = "boolean";
-  else if (lower === "messages") base = "any[]";
+  else if (lower === "messages") base = "BaseMessage[]";
   else if (lower === "object" || lower === "json" || lower === "record") {
-    base = "Record<string, unknown>";
+    base = "Record<string, string>";
   } else if (lower === "array") {
-    base = "unknown[]";
-  } else if (lower === "any" || lower === "unknown") {
-    base = lower;
+    base = "string[]";
   } else if (raw && lower !== "string") {
-    // Custom type or explicit TS type — keep as Record<string, unknown> fallback if identifier
-    base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw) ? "Record<string, unknown>" : raw;
+    // Custom type or explicit TS type
+    base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw) ? "Record<string, string>" : raw;
   }
   if (isArray && !base.endsWith("[]")) {
     return `${base}[]`;
@@ -364,17 +411,160 @@ export function buildReducerFileContent(params: {
   reducerCode: string;
   fieldType?: string;
   isArray?: boolean;
-}): { fullFileContent: string; headerLineCount: number } {
-  const { reducerName, reducerCode, fieldType, isArray } = params;
+  packageImports?: TransformerPackageImport[];
+  reducerType?: string;
+  reducerActions?: string[];
+  reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
+}): {
+  fullFileContent: string;
+  headerLineCount: number;
+  packageImports: TransformerPackageImport[];
+} {
+  const {
+    reducerName,
+    reducerCode,
+    fieldType,
+    isArray,
+    reducerType,
+    reducerActions,
+    reducerInputFields,
+  } = params;
   const safeName = toVarName(reducerName || "reducer");
   const prevType = mapSimpleFieldTypeToTs(fieldType, isArray);
   const trimmed = (reducerCode || "").trim();
-  const usesAction = /\baction\b/.test(trimmed);
-  const updateType = usesAction
-    ? `{ action?: string; value?: ${prevType}; index?: number; [key: string]: unknown } | (${prevType} & { action?: undefined; value?: undefined; index?: undefined })`
+  const validActions = Array.from(
+    new Set(
+      (reducerActions || [])
+        .map((a) => a.trim())
+        .filter((a) => /^[A-Za-z0-9_.-]+$/.test(a)),
+    ),
+  );
+  const actionType =
+    validActions.length > 0
+      ? validActions.map((a) => JSON.stringify(a)).join(" | ")
+      : "string";
+  const customInputFields = (reducerInputFields || []).filter(
+    (f) =>
+      f.name &&
+      /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(f.name.trim()) &&
+      f.name.trim() !== "action" &&
+      f.name.trim() !== "value",
+  );
+  const usesAction =
+    /\baction\b/.test(trimmed) ||
+    customInputFields.length > 0 ||
+    validActions.length > 0;
+  const extraFields =
+    customInputFields.length > 0
+      ? customInputFields
+      : [
+          { name: "index", type: "number", required: false },
+          { name: "separator", type: "string", required: false },
+          { name: "amount", type: "number", required: false },
+        ];
+  const mapInputFieldType = (rawType?: string): string => {
+    const t = (rawType || "string").trim();
+    const lower = t.toLowerCase();
+    if (lower === "array") return "string[]";
+    if (lower === "object" || lower === "json") return "Record<string, string>";
+    return t;
+  };
+  const isMessagesField = (fieldType || "").trim().toLowerCase() === "messages";
+  const msgBuiltInNames = new Set([
+    "id",
+    "action",
+    "index",
+    "role",
+    "sender",
+    "content",
+    "text",
+    "delta",
+    "chunk",
+    "done",
+    "streaming",
+    "value",
+    "additional_kwargs",
+    "getType",
+    "_getType",
+  ]);
+  const extraObjProps = extraFields
+    .filter((f) => !isMessagesField || !msgBuiltInNames.has(f.name.trim()))
+    .map(
+      (f) =>
+        `${f.name.trim()}${f.required ? "" : "?"}: ${mapInputFieldType(f.type)}`,
+    )
+    .join("; ");
+  const extraUndefProps = extraFields
+    .map((f) => `${f.name.trim()}?: undefined`)
+    .join("; ");
+  const valuePropType = prevType.endsWith("[]")
+    ? `${prevType} | ${prevType.slice(0, -2)}`
     : prevType;
+  const payloadType = `{ value?: ${valuePropType}; ${extraObjProps} }`;
+  const updateType = isMessagesField
+    ? (reducerType === "add_messages"
+        ? "BaseMessage[] | BaseMessage"
+        : usesAction
+          ? "MessagesChannelUpdate"
+          : "BaseMessage[] | BaseMessage")
+    : usesAction
+      ? `{ action?: ${actionType}; payload?: ${payloadType}; value?: ${valuePropType}; ${extraObjProps} } | (${prevType} & { action?: undefined; payload?: undefined; value?: undefined; ${extraUndefProps} })`
+      : prevType;
+
+  const packageImports: TransformerPackageImport[] = [
+    ...(params.packageImports || []),
+  ];
+  if (
+    isMessagesField &&
+    !packageImports.some(
+      (p) =>
+        p.packageName === "@langchain/core/messages" &&
+        p.namedImports?.includes("BaseMessage"),
+    )
+  ) {
+    const existingMsgPkg = packageImports.find(
+      (p) => p.packageName === "@langchain/core/messages",
+    );
+    if (existingMsgPkg) {
+      existingMsgPkg.namedImports = [
+        ...(existingMsgPkg.namedImports || []),
+        "BaseMessage",
+      ];
+    } else {
+      packageImports.push({
+        id: "imp_langchain_base_message_auto",
+        packageName: "@langchain/core/messages",
+        namedImports: ["BaseMessage"],
+      });
+    }
+  }
+  if (
+    (reducerType === "add_messages" || /\baddMessages\b/.test(trimmed)) &&
+    !packageImports.some((p) => p.namedImports?.includes("addMessages"))
+  ) {
+    packageImports.push({
+      id: "imp_langgraph_add_messages_auto",
+      packageName: "@langchain/langgraph",
+      namedImports: ["addMessages"],
+    });
+  }
+  const importLines = packageImports
+    .map(formatPackageImportStatement)
+    .filter(Boolean);
+
+  const messagesTypeLines =
+    isMessagesField && usesAction && reducerType !== "add_messages"
+      ? [
+          `interface ChatMessagePayload { id?: string | number; index?: number; role?: string; sender?: string; content?: string; text?: string; delta?: string; chunk?: string; done?: boolean; streaming?: boolean; value?: BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string; additional_kwargs?: Record<string, string | number | boolean>; ${extraObjProps} }`,
+          `interface ChatMessageInput { id?: string | number; action?: ${actionType}; payload?: ChatMessagePayload; index?: number; role?: string; sender?: string; content?: string; text?: string; delta?: string; chunk?: string; done?: boolean; streaming?: boolean; value?: BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string; additional_kwargs?: Record<string, string | number | boolean>; getType?: () => string; _getType?: () => string; ${extraObjProps} }`,
+          `type MessagesChannelValue = BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string;`,
+          `type MessagesChannelUpdate = MessagesChannelValue | number;`,
+        ]
+      : [];
 
   const prefixLines = [
+    ...importLines,
+    ...messagesTypeLines,
     `type ReducerPrev = ${prevType};`,
     `type ReducerUpdate = ${updateType};`,
   ];
@@ -390,6 +580,7 @@ export function buildReducerFileContent(params: {
     return {
       fullFileContent: `${header}${rest};\n`,
       headerLineCount: prefixLines.length,
+      packageImports,
     };
   }
 
@@ -397,6 +588,7 @@ export function buildReducerFileContent(params: {
   return {
     fullFileContent: `${header}${trimmed || "(prev, next) => next"};\n`,
     headerLineCount: prefixLines.length,
+    packageImports,
   };
 }
 

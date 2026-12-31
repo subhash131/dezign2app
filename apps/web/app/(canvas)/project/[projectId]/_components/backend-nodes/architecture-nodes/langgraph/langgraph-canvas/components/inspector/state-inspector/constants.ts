@@ -60,18 +60,27 @@ export function getChannelReducerName(key?: string): string {
 }
 
 export const DEFAULT_REDUCER_CODE = `(prev, next) => {
-  // Check action sent by node (e.g. { action: "replace", value: ... })
-  const action = next?.action;
+  // Check action sent by node (e.g. { action: "replace", payload: { value: ... } })
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const incoming =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
 
   // 1. Default update: when action is undefined, "", or "default"
   if (!action || action === "" || action === "default") {
-    return typeof next === "object" && next !== null && "value" in next && next.value !== undefined ? next.value : (next !== undefined ? next : prev);
+    return incoming !== undefined ? incoming : prev;
   }
 
   // 2. Action: replace - explicitly replaces current value with incoming value
-  // e.g. dispatch { my_var: { action: "replace", value: "new_value" } }
+  // e.g. dispatch { my_var: { action: "replace", payload: { value: "new_value" } } }
   if (action === "replace") {
-    return typeof next === "object" && next !== null && "value" in next && next.value !== undefined ? next.value : next;
+    return incoming;
   }
 
   // 3. Action: reset - resets to undefined or initial state
@@ -85,219 +94,232 @@ export const DEFAULT_REDUCER_CODE = `(prev, next) => {
 
 export const REDUCER_CODE_PRESETS = {
   chat: `(prev, next) => {
-  const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   const list = Array.isArray(prev) ? prev : [];
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next) && !(next instanceof BaseMessage);
 
   // Bare array dispatch = replace
-  const action = Array.isArray(next) ? "set" : (isObj(next) ? next.action : undefined);
+  const action = Array.isArray(next) ? "set" : (hasObjNext && "action" in next ? next.action : undefined);
 
-  // Payload with action metadata stripped
-  let payload = next;
-  if (isObj(next)) {
-    if ("value" in next) payload = next.value;
-    else if ("action" in next) {
-      const { action: _a, index: _i, ...rest } = next;
-      payload = rest;
-    }
-  }
-
-  const toMessage = (m) => {
-    if (m == null) return m;
-    if (typeof BaseMessage === "function" && m instanceof BaseMessage) return m;
-    if (typeof m === "string") {
-      return typeof HumanMessage === "function"
-        ? new HumanMessage(m)
-        : { role: "user", content: m };
-    }
-    if (isObj(m)) {
-      if (typeof m.getType === "function" || typeof m._getType === "function") return m;
-      const role = typeof m.role === "string"
-        ? m.role.toLowerCase()
-        : (typeof m.sender === "string" ? m.sender.toLowerCase() : "user");
-      const content = m.content ?? m.text ?? "";
-      const msgInit = m.id !== undefined ? { id: String(m.id), content } : content;
-      if (role === "system") {
-        return typeof SystemMessage === "function"
-          ? new SystemMessage(msgInit)
-          : { ...m, role: "system", content };
-      }
-      if (role === "assistant" || role === "ai" || role === "bot" || role === "model") {
-        return typeof AIMessage === "function"
-          ? new AIMessage(msgInit)
-          : { ...m, role: "assistant", content };
-      }
-      return typeof HumanMessage === "function"
-        ? new HumanMessage(msgInit)
-        : { ...m, role: "user", content };
-    }
-    return m;
-  };
-
-  const toItems = (v) => {
-    const raw =
-      v == null ? [] :
-      Array.isArray(v) ? v :
-      isObj(v) && Object.keys(v).length === 0 ? [] :
-      [v];
-    return raw.map(toMessage);
-  };
-
-  const sameItems = (a, b) =>
-    a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  // Extract payload object ({ action, payload: { value, ... } } with flat fallback)
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const payload = hasObjNext
+    ? (payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+        ? payloadObj.value
+        : (payloadObj && payloadObj !== next
+            ? payloadObj
+            : ("value" in next ? next.value : next)))
+    : next;
 
   // 1. Action: reset / clear - clears conversation history
   if (action === "reset" || action === "clear") {
     return list.length === 0 ? list : [];
   }
 
-  // 2. Action: set / replace - overwrites entire message history
-  if (action === "set" || action === "replace") {
-    const items = toItems(payload);
-    return sameItems(items, list) ? list : items;
-  }
-
-  // 3. Action: append / add - appends messages
-  if (action === "append" || action === "add") {
-    const items = toItems(payload);
-    return items.length ? [...list, ...items] : list;
-  }
-
-  // 4. Action: prepend - adds messages to start
-  if (action === "prepend") {
-    const items = toItems(payload);
-    return items.length ? [...items, ...list] : list;
-  }
-
-  // 5. Action: pop - removes last message
+  // 2. Action: pop - removes last message
   if (action === "pop") {
     return list.length ? list.slice(0, -1) : list;
   }
 
-  // 6. Action: remove / filter - removes message by id or index
+  // 3. Action: remove / filter - removes message by id or index
   if (action === "remove" || action === "filter") {
-    const index = isObj(next) && typeof next.index === "number"
-      ? next.index
-      : typeof payload === "number" ? payload : undefined;
+    const index = payloadObj && "index" in payloadObj && typeof payloadObj.index === "number"
+      ? payloadObj.index
+      : (typeof payload === "number" ? payload : undefined);
 
     if (index !== undefined) {
       return index >= 0 && index < list.length ? list.filter((_, i) => i !== index) : list;
     }
 
-    const target = isObj(next) && "id" in next ? next.id
-      : isObj(payload) && "id" in payload ? payload.id
-      : payload;
-    if (target === undefined) return list;
+    const targetId = payloadObj && "id" in payloadObj
+      ? payloadObj.id
+      : (typeof payload === "object" && payload !== null && "id" in payload
+          ? payload.id
+          : (typeof payload === "string" || typeof payload === "number" ? payload : undefined));
+    if (targetId === undefined) return list;
 
-    const out = list.filter((it) =>
-      !(isObj(it) && "id" in it ? it.id === target : Object.is(it, target))
-    );
+    const out = list.filter((it) => typeof it === "object" && it !== null && "id" in it ? it.id !== String(targetId) : true);
     return out.length === list.length ? list : out;
   }
 
-  // 7. Action: update / upsert - in-place streaming message update by id (keeps other messages stable)
+  // 4. Action: update / upsert - in-place streaming message update by id
   if (action === "update" || action === "upsert") {
-    const patch = payload;
-    if (!isObj(patch) || patch.id === undefined) return list;
-    const i = list.findIndex((m) => isObj(m) && m.id === patch.id);
-    if (i === -1) return [...list, patch];
-    const merged = { ...list[i], ...patch };
-    return Object.keys(merged).every((k) => Object.is(merged[k], list[i][k]))
-      ? list
-      : list.map((m, j) => (j === i ? merged : m));
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload) || !("id" in payload) || payload.id === undefined) {
+      return list;
+    }
+    const patchId = String(payload.id);
+    const i = list.findIndex((m) => typeof m === "object" && m !== null && "id" in m && m.id === patchId);
+    const nextContent = ("content" in payload && payload.content !== undefined)
+      ? payload.content
+      : (("text" in payload && payload.text !== undefined) ? payload.text : undefined);
+    const existing = i !== -1 ? list[i] : undefined;
+    const rawResolvedContent = nextContent !== undefined
+      ? nextContent
+      : (existing && typeof existing.content === "string" ? existing.content : "");
+    const resolvedContent = typeof rawResolvedContent === "string"
+      ? rawResolvedContent
+      : JSON.stringify(rawResolvedContent);
+    const nextRole = "role" in payload && typeof payload.role === "string"
+      ? payload.role.toLowerCase()
+      : ("sender" in payload && typeof payload.sender === "string"
+          ? payload.sender.toLowerCase()
+          : (existing && typeof existing.getType === "function" ? existing.getType() : "assistant"));
+    const msgInit = { id: patchId, content: resolvedContent };
+    const updated =
+      nextRole === "system"
+        ? new SystemMessage(msgInit)
+        : (nextRole === "user" || nextRole === "human")
+          ? new HumanMessage(msgInit)
+          : new AIMessage(msgInit);
+    if (i === -1) {
+      return [...list, updated];
+    }
+    return list.map((m, j) => (j === i ? updated : m));
   }
 
-  // 8. Action: stream / append_stream / chunk - appends a text delta to a streaming message
+  // 5. Action: stream / append_stream / chunk - appends a text delta to a streaming message
   if (action === "stream" || action === "append_stream" || action === "chunk") {
-    const src = isObj(next) ? next : {};
+    const src = payloadObj || {};
     const delta =
-      src.delta ?? src.chunk ?? src.text ??
-      (typeof src.value === "string" ? src.value : "");
-    const role = src.role ?? "assistant";
+      ("delta" in src && typeof src.delta === "string" ? src.delta : undefined) ??
+      ("chunk" in src && typeof src.chunk === "string" ? src.chunk : undefined) ??
+      ("text" in src && typeof src.text === "string" ? src.text : undefined) ??
+      ("value" in src && typeof src.value === "string" ? src.value : "");
+    const role = "role" in src && typeof src.role === "string" ? src.role : "assistant";
+    const srcId = "id" in src && src.id !== undefined ? String(src.id) : undefined;
 
     let i = -1;
-    if (src.id !== undefined) {
-      i = list.findIndex((m) => isObj(m) && m.id === src.id);
+    if (srcId !== undefined) {
+      i = list.findIndex((m) => typeof m === "object" && m !== null && "id" in m && m.id === srcId);
     } else {
       const last = list[list.length - 1];
-      if (isObj(last) && last.role === role && last.streaming === true) i = list.length - 1;
+      if (last && typeof last.getType === "function" && last.getType() === role && last.additional_kwargs?.streaming === true) {
+        i = list.length - 1;
+      }
     }
 
-    if (src.done) {
-      if (i === -1 || list[i].streaming === false) return list;
-      return list.map((m, j) => (j === i ? { ...m, streaming: false } : m));
+    if ("done" in src && src.done) {
+      const doneTarget = i !== -1 ? list[i] : undefined;
+      if (!doneTarget || doneTarget.additional_kwargs?.streaming !== true) return list;
+      const doneContent = typeof doneTarget.content === "string" ? doneTarget.content : "";
+      const finalized = doneTarget instanceof SystemMessage
+        ? new SystemMessage({ id: doneTarget.id, content: doneContent })
+        : doneTarget instanceof HumanMessage
+          ? new HumanMessage({ id: doneTarget.id, content: doneContent })
+          : new AIMessage({ id: doneTarget.id, content: doneContent });
+      return list.map((m, j) => (j === i ? finalized : m));
     }
 
     if (typeof delta !== "string" || delta === "") return list;
 
     if (i === -1) {
-      const msgId = src.id ?? ("msg_" + list.length + "_" + Date.now());
-      const normRole = typeof role === "string" ? role.toLowerCase() : "assistant";
+      const msgId = srcId ?? ("msg_" + list.length + "_" + Date.now());
+      const normRole = role.toLowerCase();
       const msg =
-        normRole === "system" && typeof SystemMessage === "function"
+        normRole === "system"
           ? new SystemMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
-          : (normRole === "user" || normRole === "human") && typeof HumanMessage === "function"
+          : (normRole === "user" || normRole === "human")
             ? new HumanMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
-            : typeof AIMessage === "function"
-              ? new AIMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
-              : { id: msgId, role, content: delta, streaming: true };
+            : new AIMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } });
       return [...list, msg];
     }
 
     const target = list[i];
+    if (!target) return list;
     const prevContent = typeof target.content === "string" ? target.content : "";
-    if (typeof BaseMessage === "function" && target instanceof BaseMessage) {
-      const nextContent = prevContent + delta;
-      const msgId = target.id ?? src.id;
-      const normRole = typeof role === "string" ? role.toLowerCase() : "assistant";
-      const updated =
-        target instanceof SystemMessage || (normRole === "system" && typeof SystemMessage === "function")
-          ? new SystemMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
-          : target instanceof HumanMessage || ((normRole === "user" || normRole === "human") && typeof HumanMessage === "function")
-            ? new HumanMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
-            : typeof AIMessage === "function"
-              ? new AIMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
-              : { ...target, content: nextContent, streaming: true };
-      return list.map((m, j) => (j === i ? updated : m));
-    }
-    return list.map((m, j) =>
-      j === i ? { ...m, content: prevContent + delta, streaming: true } : m
-    );
+    const nextContent = prevContent + delta;
+    const msgId = target.id ?? srcId;
+    const normRole = role.toLowerCase();
+    const updated =
+      target instanceof SystemMessage || normRole === "system"
+        ? new SystemMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
+        : target instanceof HumanMessage || normRole === "user" || normRole === "human"
+          ? new HumanMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
+          : new AIMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } });
+    return list.map((m, j) => (j === i ? updated : m));
   }
 
-  // 7. Default update: appends incoming messages or replaces if bare array is passed
+  const rawArr =
+    payload == null || typeof payload === "number" ? [] :
+    Array.isArray(payload) ? payload :
+    (typeof payload === "object" && !(payload instanceof BaseMessage) && Object.keys(payload).length === 0 ? [] : [payload]);
+
+  const items = [];
+  for (let idx = 0; idx < rawArr.length; idx++) {
+    const m = rawArr[idx];
+    if (m == null || typeof m === "number") continue;
+    if (m instanceof BaseMessage) {
+      items.push(m);
+      continue;
+    }
+    if (typeof m === "string") {
+      items.push(new HumanMessage(m));
+      continue;
+    }
+    if (typeof m === "object" && !Array.isArray(m)) {
+      const rawRole = "role" in m && typeof m.role === "string"
+        ? m.role.toLowerCase()
+        : ("sender" in m && typeof m.sender === "string" ? m.sender.toLowerCase() : "user");
+      const content = ("content" in m && m.content !== undefined)
+        ? m.content
+        : ("text" in m && m.text !== undefined ? m.text : "");
+      const msgInit = "id" in m && m.id !== undefined ? { id: String(m.id), content } : content;
+      if (rawRole === "system") {
+        items.push(new SystemMessage(msgInit));
+      } else if (rawRole === "assistant" || rawRole === "ai" || rawRole === "bot" || rawRole === "model") {
+        items.push(new AIMessage(msgInit));
+      } else {
+        items.push(new HumanMessage(msgInit));
+      }
+    }
+  }
+
+  // 6. Action: set / replace - overwrites entire message history
+  if (action === "set" || action === "replace") {
+    return items.length === list.length && items.every((x, i) => Object.is(x, list[i])) ? list : items;
+  }
+
+  // 7. Action: append / add - appends messages
+  if (action === "append" || action === "add") {
+    return items.length ? [...list, ...items] : list;
+  }
+
+  // 8. Action: prepend - adds messages to start
+  if (action === "prepend") {
+    return items.length ? [...items, ...list] : list;
+  }
+
+  // 9. Default update: appends incoming messages or replaces if bare array is passed
   if (!action || action === "" || action === "default") {
-    const items = toItems(payload);
     return items.length ? [...list, ...items] : list;
   }
 
   return list;
 }`,
   array: `(prev, next) => {
-  const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   const list = Array.isArray(prev) ? prev : [];
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
 
   // Bare array dispatch = replace
-  const action = Array.isArray(next) ? "set" : (isObj(next) ? next.action : undefined);
+  const action = Array.isArray(next) ? "set" : (hasObjNext && "action" in next ? next.action : undefined);
 
-  // Payload with action metadata stripped
-  let payload = next;
-  if (isObj(next)) {
-    if ("value" in next) payload = next.value;
-    else if ("action" in next) {
-      const { action: _a, index: _i, ...rest } = next;
-      payload = rest;
-    }
-  }
+  // Extract payload object ({ action, payload: { value, ... } } with flat fallback)
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const incomingValue = hasObjNext
+    ? (payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+        ? payloadObj.value
+        : ("value" in next && next.value !== undefined ? next.value : undefined))
+    : next;
 
-  // 2. Action: reset / clear - empties array
-  const toItems = (v) =>
-    v == null ? [] :
-    Array.isArray(v) ? v :
-    isObj(v) && Object.keys(v).length === 0 ? [] :
-    [v];
-
-  const sameItems = (a, b) =>
-    a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  const items =
+    incomingValue == null ? [] :
+    Array.isArray(incomingValue) ? incomingValue :
+    [incomingValue];
 
   // 1. Action: reset / clear - empties array
   // e.g. dispatch { items: { action: "reset" } }
@@ -306,23 +328,20 @@ export const REDUCER_CODE_PRESETS = {
   }
 
   // 2. Action: set / replace - overwrites entire array
-  // e.g. dispatch { items: { action: "set", value: [1, 2, 3] } }
+  // e.g. dispatch { items: { action: "set", payload: { value: [1, 2, 3] } } }
   if (action === "set" || action === "replace") {
-    const items = toItems(payload);
-    return sameItems(items, list) ? list : items;
+    return items.length === list.length && items.every((x, i) => Object.is(x, list[i])) ? list : items;
   }
 
   // 3. Action: append / add - appends items
-  // e.g. dispatch { items: { action: "append", value: newItem } }
+  // e.g. dispatch { items: { action: "append", payload: { value: newItem } } }
   if (action === "append" || action === "add") {
-    const items = toItems(payload);
     return items.length ? [...list, ...items] : list;
   }
 
   // 4. Action: prepend - adds items to front
-  // e.g. dispatch { items: { action: "prepend", value: newItem } }
+  // e.g. dispatch { items: { action: "prepend", payload: { value: newItem } } }
   if (action === "prepend") {
-    const items = toItems(payload);
     return items.length ? [...items, ...list] : list;
   }
 
@@ -333,69 +352,77 @@ export const REDUCER_CODE_PRESETS = {
   }
 
   // 6. Action: remove / filter - removes by id or index or value
-  // e.g. dispatch { items: { action: "remove", id: "123" } }
+  // e.g. dispatch { items: { action: "remove", payload: { id: "123" } } }
   if (action === "remove" || action === "filter") {
-    const index = isObj(next) && typeof next.index === "number"
-      ? next.index
-      : typeof payload === "number" ? payload : undefined;
+    const index = payloadObj && "index" in payloadObj && typeof payloadObj.index === "number"
+      ? payloadObj.index
+      : (typeof incomingValue === "number" ? incomingValue : undefined);
 
     if (index !== undefined) {
       return index >= 0 && index < list.length ? list.filter((_, i) => i !== index) : list;
     }
 
-    const target = isObj(next) && "id" in next ? next.id
-      : isObj(payload) && "id" in payload ? payload.id
-      : payload;
+    const target = payloadObj && "id" in payloadObj
+      ? payloadObj.id
+      : (typeof incomingValue === "object" && incomingValue !== null && "id" in incomingValue ? incomingValue.id : incomingValue);
     if (target === undefined) return list;
 
     const out = list.filter((it) =>
-      !(isObj(it) && "id" in it ? it.id === target : Object.is(it, target))
+      !(typeof it === "object" && it !== null && "id" in it ? it.id === target : Object.is(it, target))
     );
     return out.length === list.length ? list : out;
   }
 
   // 7. Action: update / upsert - in-place update by id
-  // e.g. dispatch { items: { action: "update", id: "123", status: "done" } }
+  // e.g. dispatch { items: { action: "update", payload: { value: { id: "123", status: "done" } } } }
   if (action === "update" || action === "upsert") {
-    const patch = payload;
-    if (!isObj(patch) || patch.id === undefined) return list;
-    const i = list.findIndex((m) => isObj(m) && m.id === patch.id);
-    if (i === -1) return [...list, patch];
-    const merged = { ...list[i], ...patch };
-    return Object.keys(merged).every((k) => Object.is(merged[k], list[i][k]))
-      ? list
-      : list.map((m, j) => (j === i ? merged : m));
+    const patchSource =
+      typeof incomingValue === "object" && incomingValue !== null && !Array.isArray(incomingValue)
+        ? incomingValue
+        : (payloadObj && payloadObj !== next ? payloadObj : undefined);
+    if (typeof patchSource !== "object" || patchSource === null || Array.isArray(patchSource) || !("id" in patchSource) || patchSource.id === undefined) {
+      return list;
+    }
+    const patchId = patchSource.id;
+    const i = list.findIndex((m) => typeof m === "object" && m !== null && "id" in m && m.id === patchId);
+    if (i === -1) {
+      return typeof incomingValue === "object" && incomingValue !== null && !Array.isArray(incomingValue)
+        ? [...list, incomingValue]
+        : list;
+    }
+    const existing = list[i];
+    if (typeof existing !== "object" || existing === null) return list;
+    const merged = { ...existing, ...patchSource };
+    const unchanged = Object.keys(merged).every((k) => Object.is(Reflect.get(merged, k), Reflect.get(existing, k)));
+    return unchanged ? list : list.map((m, j) => (j === i ? merged : m));
   }
 
   // 8. Default update: when action is undefined, "", or "default" (appends items or replaces if array)
   // e.g. dispatch { items: [newItem] } or { items: newItem }
   if (!action || action === "" || action === "default") {
-    const items = toItems(payload);
     return items.length ? [...list, ...items] : list;
   }
 
   return list;
 }`,
   primitiveArray: `(prev, next) => {
-  const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   const list = Array.isArray(prev) ? prev : [];
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
 
   // Bare array dispatch = replace
-  const action = Array.isArray(next) ? "set" : (isObj(next) ? next.action : undefined);
+  const action = Array.isArray(next) ? "set" : (hasObjNext && "action" in next ? next.action : undefined);
 
-  let payload = next;
-  if (isObj(next)) {
-    if ("value" in next) payload = next.value;
-    else if ("action" in next) {
-      const { action: _a, index: _i, ...rest } = next;
-      payload = rest;
-    }
-  }
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const payload = hasObjNext
+    ? (payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+        ? payloadObj.value
+        : ("value" in next && next.value !== undefined ? next.value : undefined))
+    : next;
 
-  const toItems = (v) =>
-    v == null ? [] :
-    Array.isArray(v) ? v :
-    [v];
+  const items = payload == null ? [] : (Array.isArray(payload) ? payload : [payload]);
 
   // 1. Action: reset / clear - empties array
   if (action === "reset" || action === "clear") {
@@ -404,19 +431,16 @@ export const REDUCER_CODE_PRESETS = {
 
   // 2. Action: set / replace - overwrites entire array
   if (action === "set" || action === "replace") {
-    const items = toItems(payload);
     return list.length === items.length && list.every((x, i) => Object.is(x, items[i])) ? list : items;
   }
 
   // 3. Action: append / add - appends items
   if (action === "append" || action === "add") {
-    const items = toItems(payload);
     return items.length ? [...list, ...items] : list;
   }
 
   // 4. Action: prepend - adds items to front
   if (action === "prepend") {
-    const items = toItems(payload);
     return items.length ? [...items, ...list] : list;
   }
 
@@ -427,36 +451,55 @@ export const REDUCER_CODE_PRESETS = {
 
   // 6. Action: remove / filter - removes by index or by value
   if (action === "remove" || action === "filter") {
-    const target = isObj(next) && "value" in next ? next.value : payload;
-    const index = isObj(next) && typeof next.index === "number" ? next.index : (typeof payload === "number" ? payload : undefined);
+    const target = payloadObj && "value" in payloadObj ? payloadObj.value : payload;
+    const index = payloadObj && "index" in payloadObj && typeof payloadObj.index === "number"
+      ? payloadObj.index
+      : (typeof payload === "number" ? payload : undefined);
     return list.filter((it, idx) => idx !== index && !Object.is(it, target));
   }
 
   // 7. Default: append or replace if array
   if (!action || action === "" || action === "default") {
-    const items = toItems(payload);
     return items.length ? [...list, ...items] : list;
   }
 
   return list;
 }`,
   object: `(prev, next) => {
-  const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-  if (!isObj(next)) return prev;
+  const hasObjPrev = typeof prev === "object" && prev !== null && !Array.isArray(prev);
+  const current = hasObjPrev ? prev : {};
+  if (typeof next !== "object" || next === null || Array.isArray(next)) return current;
 
-  const current = isObj(prev) ? prev : {};
-  const { action, value, ...rest } = next;
-  const rawPayload = isObj(value) ? value : rest;
-  const { action: _ignored, ...cleanPayload } = rawPayload;
+  const action = "action" in next ? next.action : undefined;
+  const nextPayload = "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+    ? next.payload
+    : undefined;
+  const valueObj = "value" in next && typeof next.value === "object" && next.value !== null && !Array.isArray(next.value)
+    ? next.value
+    : undefined;
+  const nestedValue = nextPayload && "value" in nextPayload && typeof nextPayload.value === "object" && nextPayload.value !== null && !Array.isArray(nextPayload.value)
+    ? nextPayload.value
+    : undefined;
+  const cleanPayload = nestedValue
+    ? nestedValue
+    : valueObj
+      ? valueObj
+      : Object.fromEntries(
+          Object.entries(nextPayload || next).flatMap(([k, v]) =>
+            k !== "action" && k !== "payload" && k !== "value" && typeof v === "string"
+              ? [[k, v]]
+              : [],
+          ),
+        );
 
   // 1. Action: reset / clear - empties object
   // e.g. dispatch { profile: { action: "reset" } }
   if (action === "reset" || action === "clear") {
-    return isObj(prev) && Object.keys(prev).length === 0 ? prev : {};
+    return hasObjPrev && Object.keys(prev).length === 0 ? prev : {};
   }
 
   // 2. Action: replace / set - overwrites entire object
-  // e.g. dispatch { profile: { action: "replace", value: { status: "fresh" } } }
+  // e.g. dispatch { profile: { action: "replace", payload: { value: { status: "fresh" } } } }
   if (action === "replace" || action === "set") {
     return { ...cleanPayload };
   }
@@ -467,7 +510,7 @@ export const REDUCER_CODE_PRESETS = {
     const merged = { ...current, ...cleanPayload };
     const prevKeys = Object.keys(current);
     const mergedKeys = Object.keys(merged);
-    const unchanged = isObj(prev) && prevKeys.length === mergedKeys.length && prevKeys.every((k) => Object.is(current[k], merged[k]));
+    const unchanged = hasObjPrev && prevKeys.length === mergedKeys.length && prevKeys.every((k) => Object.is(Reflect.get(current, k), Reflect.get(merged, k)));
     return unchanged ? prev : merged;
   }
 
@@ -477,36 +520,39 @@ export const REDUCER_CODE_PRESETS = {
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
   const action = next?.action;
 
-  // Extract raw incoming value
-  const rawValue = typeof next === "object" && next !== null && "value" in next
-    ? next.value
+  // Extract payload object ({ action, payload: { value, amount } } with flat fallback)
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
     : next;
+  const rawValue = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   const numValue = Number(rawValue);
   const isValidNum = !Number.isNaN(numValue) && rawValue !== undefined && rawValue !== null;
 
-  // 1. Default update: when action is undefined, "", or "default" (adds delta or sets value)
-  // e.g. dispatch { count: 1 } or { count: { value: 1 } }
+  // 1. Default update: when action is undefined, "", or "default"
+  // e.g. dispatch { count: 1 } or { count: { payload: { value: 1 } } }
   if (!action || action === "" || action === "default") {
     return isValidNum ? numValue : current;
   }
 
   // 2. Action: replace - explicitly replaces current number with new value
-  // e.g. dispatch { count: { action: "replace", value: 42 } }
+  // e.g. dispatch { count: { action: "replace", payload: { value: 42 } } }
   if (action === "replace" || action === "set") {
     return isValidNum ? numValue : current;
   }
 
   // 3. Action: increment - adds amount (default 1)
-  // e.g. dispatch { count: { action: "increment", amount: 1 } }
+  // e.g. dispatch { count: { action: "increment", payload: { amount: 1 } } }
   if (action === "increment" || action === "add") {
-    const step = isValidNum ? numValue : (typeof next === "object" && next !== null && "amount" in next ? Number(next.amount) || 1 : 1);
+    const step = isValidNum ? numValue : (typeof payloadObj === "object" && payloadObj !== null && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
     return current + step;
   }
 
   // 4. Action: decrement - subtracts amount (default 1)
-  // e.g. dispatch { count: { action: "decrement", amount: 1 } }
+  // e.g. dispatch { count: { action: "decrement", payload: { amount: 1 } } }
   if (action === "decrement" || action === "subtract") {
-    const step = isValidNum ? numValue : (typeof next === "object" && next !== null && "amount" in next ? Number(next.amount) || 1 : 1);
+    const step = isValidNum ? numValue : (typeof payloadObj === "object" && payloadObj !== null && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
     return current - step;
   }
 
@@ -522,9 +568,12 @@ export const REDUCER_CODE_PRESETS = {
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
   const action = next?.action;
 
-  const rawValue = typeof next === "object" && next !== null && "value" in next
-    ? next.value
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
     : next;
+  const rawValue = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   const numValue = Number(rawValue);
   const isValidNum = !Number.isNaN(numValue) && rawValue !== undefined && rawValue !== null;
 
@@ -540,13 +589,13 @@ export const REDUCER_CODE_PRESETS = {
 
   // 3. Action: increment
   if (action === "increment" || action === "add") {
-    const step = isValidNum ? numValue : (typeof next === "object" && next !== null && "amount" in next ? Number(next.amount) || 1 : 1);
+    const step = isValidNum ? numValue : (typeof payloadObj === "object" && payloadObj !== null && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
     return current + step;
   }
 
   // 4. Action: decrement
   if (action === "decrement" || action === "subtract") {
-    const step = isValidNum ? numValue : (typeof next === "object" && next !== null && "amount" in next ? Number(next.amount) || 1 : 1);
+    const step = isValidNum ? numValue : (typeof payloadObj === "object" && payloadObj !== null && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
     return current - step;
   }
 
@@ -561,29 +610,32 @@ export const REDUCER_CODE_PRESETS = {
   const current = typeof prev === "string" ? prev : "";
   const action = next?.action;
 
-  // Extract raw incoming string
-  const rawValue = typeof next === "object" && next !== null && "value" in next
-    ? next.value
+  // Extract payload object ({ action, payload: { value, separator } } with flat fallback)
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
     : next;
+  const rawValue = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   const incoming = rawValue !== undefined && rawValue !== null ? String(rawValue) : "";
 
   // 1. Action: replace / set - explicitly replaces current string
-  // e.g. dispatch { notes: { action: "replace", value: "new text" } }
+  // e.g. dispatch { notes: { action: "replace", payload: { value: "new text" } } }
   if (action === "replace" || action === "set") {
     return incoming;
   }
 
   // 2. Action: append / concat - appends incoming text (supports optional separator)
-  // e.g. dispatch { notes: { action: "append", value: "world" } }
+  // e.g. dispatch { notes: { action: "append", payload: { value: "world" } } }
   if (action === "append" || action === "concat") {
-    const sep = typeof next === "object" && next !== null && "separator" in next && next.separator !== undefined ? String(next.separator) : "";
+    const sep = typeof payloadObj === "object" && payloadObj !== null && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : "";
     return current ? \`\${current}\${sep}\${incoming}\` : incoming;
   }
 
   // 3. Action: prepend - adds incoming text before the current string
-  // e.g. dispatch { notes: { action: "prepend", value: "[INFO] " } }
+  // e.g. dispatch { notes: { action: "prepend", payload: { value: "[INFO] " } } }
   if (action === "prepend") {
-    const sep = typeof next === "object" && next !== null && "separator" in next && next.separator !== undefined ? String(next.separator) : "";
+    const sep = typeof payloadObj === "object" && payloadObj !== null && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : "";
     return current ? \`\${incoming}\${sep}\${current}\` : incoming;
   }
 
@@ -596,7 +648,7 @@ export const REDUCER_CODE_PRESETS = {
   // 5. Default update: concats incoming text directly (with optional separator)
   // e.g. dispatch { message: " second" }
   if (!action || action === "" || action === "default") {
-    const sep = typeof next === "object" && next !== null && "separator" in next && next.separator !== undefined ? String(next.separator) : "";
+    const sep = typeof payloadObj === "object" && payloadObj !== null && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : "";
     return current ? \`\${current}\${sep}\${incoming}\` : incoming;
   }
 
@@ -605,18 +657,22 @@ export const REDUCER_CODE_PRESETS = {
   boolean: `(prev, next) => {
   const current = Boolean(prev);
   const action = next?.action;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const val = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
 
   // 1. Default update: when action is undefined, "", or "default"
   // e.g. dispatch { is_active: true }
   if (!action || action === "" || action === "default") {
-    const val = typeof next === "object" && next !== null && "value" in next ? next.value : next;
     return val !== undefined ? Boolean(val) : false;
   }
 
   // 2. Action: replace - explicitly sets boolean value
-  // e.g. dispatch { is_active: { action: "replace", value: false } }
+  // e.g. dispatch { is_active: { action: "replace", payload: { value: false } } }
   if (action === "replace" || action === "set") {
-    const val = typeof next === "object" && next !== null && "value" in next ? next.value : next;
     return val !== undefined ? Boolean(val) : false;
   }
 
@@ -852,42 +908,64 @@ export function generateSchemaAwareReducerCode(
   const initial = {
 ${initialLines}  };
 
-  const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-  if (!isObj(next)) return isObj(prev) ? prev : initial;
+  const hasObjPrev = typeof prev === "object" && prev !== null && !Array.isArray(prev);
+  if (typeof next !== "object" || next === null || Array.isArray(next)) {
+    return hasObjPrev ? prev : initial;
+  }
 
-  const defined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
-  const shallowEqual = (a, b) => {
-    const ka = Object.keys(a);
-    return ka.length === Object.keys(b).length && ka.every((k) => Object.is(a[k], b[k]));
-  };
-
-  const { action, value, ...rest } = next;
-  const rawPayload = isObj(value) ? value : rest;
-  const { action: _ignored, ...cleanPayload } = rawPayload;
-  const payload = defined(cleanPayload);
+  const action = "action" in next ? next.action : undefined;
+  const nextPayload = "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+    ? next.payload
+    : undefined;
+  const valueObj = "value" in next && typeof next.value === "object" && next.value !== null && !Array.isArray(next.value)
+    ? next.value
+    : undefined;
+  const rawPayload = nextPayload
+    ? ("value" in nextPayload && typeof nextPayload.value === "object" && nextPayload.value !== null && !Array.isArray(nextPayload.value)
+        ? nextPayload.value
+        : nextPayload)
+    : (valueObj || next);
+  const payload = Object.fromEntries(
+    Object.entries(rawPayload).filter(([k, v]) => k !== "action" && v !== undefined)
+  );
 
   // 1. Action: reset / clear - restores initial typed shape
   // e.g. dispatch { action: "reset" }
   if (action === "reset" || action === "clear") {
-    return isObj(prev) && shallowEqual(prev, initial) ? prev : initial;
+    const unchanged =
+      hasObjPrev &&
+      Object.keys(prev).length === Object.keys(initial).length &&
+      Object.keys(prev).every((k) => Object.is(Reflect.get(prev, k), Reflect.get(initial, k)));
+    return unchanged ? prev : initial;
   }
 
   // 2. Action: replace / set - overwrites with incoming values (defaults missing fields)
-  // e.g. dispatch { action: "replace", value: { ... } }
+  // e.g. dispatch { action: "replace", payload: { value: { ... } } }
   if (action === "replace" || action === "set") {
     const nextState = { ...initial, ...payload };
-    return isObj(prev) && shallowEqual(nextState, prev) ? prev : nextState;
+    const unchanged =
+      hasObjPrev &&
+      Object.keys(prev).length === Object.keys(nextState).length &&
+      Object.keys(prev).every((k) => Object.is(Reflect.get(prev, k), Reflect.get(nextState, k)));
+    return unchanged ? prev : nextState;
   }
 
   // 3. Default update: shallow merges keys while preserving schema integrity
-  // e.g. dispatch { id: "1" } or { action: "update", value: { name: "Alice" } }
+  // e.g. dispatch { id: "1" } or { action: "update", payload: { value: { name: "Alice" } } }
   if (!action || action === "" || action === "default" || action === "update" || action === "patch") {
-    const base = isObj(prev) ? { ...initial, ...defined(prev) } : initial;
+    const definedPrev = hasObjPrev
+      ? Object.fromEntries(Object.entries(prev).filter(([, v]) => v !== undefined))
+      : {};
+    const base = hasObjPrev ? { ...initial, ...definedPrev } : initial;
     const merged = { ...base, ...payload };
-    return isObj(prev) && shallowEqual(merged, prev) ? prev : merged;
+    const unchanged =
+      hasObjPrev &&
+      Object.keys(prev).length === Object.keys(merged).length &&
+      Object.keys(prev).every((k) => Object.is(Reflect.get(prev, k), Reflect.get(merged, k)));
+    return unchanged ? prev : merged;
   }
 
-  return isObj(prev) ? prev : initial;
+  return hasObjPrev ? prev : initial;
 };`;
 }
 
@@ -927,14 +1005,14 @@ export function generateSchemaAwareArrayReducerCode(
     senderEnumValues.find((v) => /ai|assistant|bot|model/i.test(v)) ||
     senderEnumValues[0] ||
     "AI";
-  let senderReducerExpr = `(isObj(src) && typeof src.role === "string" && src.role.toLowerCase() === "user" ? ${JSON.stringify(userSenderVal)} : ${JSON.stringify(aiSenderVal)})`;
+  let senderReducerExpr = `(typeof src === "object" && src !== null && "role" in src && typeof src.role === "string" && src.role.toLowerCase() === "user" ? ${JSON.stringify(userSenderVal)} : ${JSON.stringify(aiSenderVal)})`;
   if (senderEnumValues.length > 0) {
     const branches = senderEnumValues
-      .map((v) => `(isObj(src) && "sender" in src && src.sender === ${JSON.stringify(v)}) ? ${JSON.stringify(v)} : `)
+      .map((v) => `(typeof src === "object" && src !== null && "sender" in src && src.sender === ${JSON.stringify(v)}) ? ${JSON.stringify(v)} : `)
       .join("");
     senderReducerExpr = `${branches}${senderReducerExpr}`;
   } else {
-    senderReducerExpr = `(isObj(src) && "sender" in src && typeof src.sender === "string") ? src.sender : ${senderReducerExpr}`;
+    senderReducerExpr = `(typeof src === "object" && src !== null && "sender" in src && typeof src.sender === "string") ? src.sender : ${senderReducerExpr}`;
   }
   const senderCode = hasSender ? `          sender: ${senderReducerExpr},\n` : "";
 
@@ -948,11 +1026,11 @@ export function generateSchemaAwareArrayReducerCode(
   let roleReducerExpr = `${JSON.stringify(assistantRoleVal)}`;
   if (roleEnumValues.length > 0) {
     const branches = roleEnumValues
-      .map((v) => `(isObj(src) && "role" in src && src.role === ${JSON.stringify(v)}) ? ${JSON.stringify(v)} : `)
+      .map((v) => `(typeof src === "object" && src !== null && "role" in src && src.role === ${JSON.stringify(v)}) ? ${JSON.stringify(v)} : `)
       .join("");
     roleReducerExpr = `${branches}${roleReducerExpr}`;
   } else {
-    roleReducerExpr = `(isObj(src) && "role" in src && typeof src.role === "string") ? src.role : ${roleReducerExpr}`;
+    roleReducerExpr = `(typeof src === "object" && src !== null && "role" in src && typeof src.role === "string") ? src.role : ${roleReducerExpr}`;
   }
   const roleCode = hasRole ? `          role: ${roleReducerExpr},\n` : "";
   const streamingCode = hasStreaming
@@ -963,38 +1041,109 @@ export function generateSchemaAwareArrayReducerCode(
     : "";
 
   const targetLastCheck = hasRole
-    ? `isObj(last) && last.role === role${hasStreaming ? ` && last.streaming === true` : ""}`
+    ? `typeof last === "object" && last !== null && "role" in last && last.role === role${hasStreaming ? ` && "streaming" in last && last.streaming === true` : ""}`
     : hasSender
-    ? `isObj(last) && last.sender === (isObj(src) && "sender" in src ? src.sender : ${JSON.stringify(aiSenderVal)})${hasStreaming ? ` && last.streaming === true` : ""}`
-    : `${hasStreaming ? `isObj(last) && last.streaming === true` : `isObj(last)`}`;
+    ? `typeof last === "object" && last !== null && "sender" in last && last.sender === ("sender" in src ? src.sender : ${JSON.stringify(aiSenderVal)})${hasStreaming ? ` && "streaming" in last && last.streaming === true` : ""}`
+    : `${hasStreaming ? `typeof last === "object" && last !== null && "streaming" in last && last.streaming === true` : `typeof last === "object" && last !== null`}`;
 
   const streamBlock = isMsg
-    ? `
+    ? isLangChainMsg
+      ? `
 
   // 9. Action: stream / append_stream / chunk - appends a text delta to a streaming message
-  // e.g. dispatch { action: "stream", id: "a1", delta: "Hel" }   // starts or appends to a1
-  //      dispatch { action: "stream", id: "a1", done: true }     // closes a1
-  //      dispatch { action: "stream", delta: "lo" }              // no id => current streaming msg
+  // e.g. dispatch { action: "stream", payload: { id: "a1", delta: "Hel" } }
+  //      dispatch { action: "stream", payload: { id: "a1", done: true } }
+  //      dispatch { action: "stream", payload: { delta: "lo" } }
   if (action === "stream" || action === "append_stream" || action === "chunk") {
-    const src = isObj(next) ? next : {};
+    const src = payloadObj || {};
     const delta =
-      src.delta ?? src.chunk ?? src.text ??
-      (typeof src.value === "string" ? src.value : "");
-    const role = src.role ?? "assistant";
+      ("delta" in src && typeof src.delta === "string" ? src.delta : undefined) ??
+      ("chunk" in src && typeof src.chunk === "string" ? src.chunk : undefined) ??
+      ("text" in src && typeof src.text === "string" ? src.text : undefined) ??
+      ("value" in src && typeof src.value === "string" ? src.value : "");
+    const role = "role" in src && typeof src.role === "string" ? src.role : "assistant";
+    const srcId = "id" in src && src.id !== undefined ? String(src.id) : undefined;
+
+    let i = -1;
+    if (srcId !== undefined) {
+      i = list.findIndex((m) => m instanceof BaseMessage && m.id === srcId);
+    } else {
+      const last = list[list.length - 1];
+      if (last instanceof BaseMessage && last.getType() === role && last.additional_kwargs?.streaming === true) {
+        i = list.length - 1;
+      }
+    }
+
+    if ("done" in src && src.done) {
+      const doneTarget = i !== -1 ? list[i] : undefined;
+      if (!doneTarget || doneTarget.additional_kwargs?.streaming !== true) return list;
+      const doneContent = typeof doneTarget.content === "string" ? doneTarget.content : "";
+      const finalized = doneTarget instanceof SystemMessage
+        ? new SystemMessage({ id: doneTarget.id, content: doneContent })
+        : doneTarget instanceof HumanMessage
+          ? new HumanMessage({ id: doneTarget.id, content: doneContent })
+          : new AIMessage({ id: doneTarget.id, content: doneContent });
+      return list.map((m, j) => (j === i ? finalized : m));
+    }
+
+    if (typeof delta !== "string" || delta === "") return list;
+
+    if (i === -1) {
+      const msgId = srcId ?? ("msg_" + list.length + "_" + Date.now());
+      const normRole = role.toLowerCase();
+      const msg =
+        normRole === "system"
+          ? new SystemMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
+          : (normRole === "user" || normRole === "human")
+            ? new HumanMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } })
+            : new AIMessage({ id: msgId, content: delta, additional_kwargs: { streaming: true } });
+      return [...list, msg];
+    }
+
+    const target = list[i];
+    if (!target) return list;
+    const prevContent = typeof target.content === "string" ? target.content : "";
+    const nextContent = prevContent + delta;
+    const msgId = target.id ?? srcId;
+    const normRole = role.toLowerCase();
+    const updated =
+      target instanceof SystemMessage || normRole === "system"
+        ? new SystemMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
+        : target instanceof HumanMessage || normRole === "user" || normRole === "human"
+          ? new HumanMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } })
+          : new AIMessage({ id: msgId, content: nextContent, additional_kwargs: { streaming: true } });
+    return list.map((m, j) => (j === i ? updated : m));
+  }`
+      : `
+
+  // 9. Action: stream / append_stream / chunk - appends a text delta to a streaming message
+  // e.g. dispatch { action: "stream", payload: { id: "a1", delta: "Hel" } }
+  //      dispatch { action: "stream", payload: { id: "a1", done: true } }
+  //      dispatch { action: "stream", payload: { delta: "lo" } }
+  if (action === "stream" || action === "append_stream" || action === "chunk") {
+    const src = payloadObj || {};
+    const delta =
+      ("delta" in src && typeof src.delta === "string" ? src.delta : undefined) ??
+      ("chunk" in src && typeof src.chunk === "string" ? src.chunk : undefined) ??
+      ("text" in src && typeof src.text === "string" ? src.text : undefined) ??
+      ("value" in src && typeof src.value === "string" ? src.value : "");
+    const role = "role" in src && typeof src.role === "string" ? src.role : "assistant";
+    const srcId = "id" in src && src.id !== undefined ? src.id : undefined;
 
     // Find target: by id if given, otherwise the last message that is actively streaming
     let i = -1;
-    if (src.id !== undefined) {
-      i = list.findIndex((m) => isObj(m) && ("${idField}" in m ? m.${idField} === src.id : m.id === src.id));
+    if (srcId !== undefined) {
+      i = list.findIndex((m) => typeof m === "object" && m !== null && ("${idField}" in m ? m.${idField} === srcId : ("id" in m && m.id === srcId)));
     } else {
       const last = list[list.length - 1];
       if (${targetLastCheck}) i = list.length - 1;
     }
 
     // done => mark the target as finished
-    if (src.done) {
-      if (i === -1${hasStreaming ? ` || list[i].streaming === false` : ""}) return list;
-      return list.map((m, j) => (j === i ? { ...m${hasStreaming ? ", streaming: false" : ""} } : m));
+    if ("done" in src && src.done) {
+      const doneTarget = i !== -1 ? list[i] : undefined;
+      if (typeof doneTarget !== "object" || doneTarget === null${hasStreaming ? ` || ("streaming" in doneTarget && doneTarget.streaming === false)` : ""}) return list;
+      return list.map((m, j) => (j === i && typeof m === "object" && m !== null ? { ...m${hasStreaming ? ", streaming: false" : ""} } : m));
     }
 
     if (typeof delta !== "string" || delta === "") return list;
@@ -1004,7 +1153,7 @@ export function generateSchemaAwareArrayReducerCode(
       return [
         ...list,
         {
-          ${idField}: src.id ?? \`msg_\${list.length}_\${Date.now()}\`,
+          ${idField}: srcId ?? \`msg_\${list.length}_\${Date.now()}\`,
 ${senderCode}${roleCode}          ${contentProp}: delta,
 ${streamingCode}        },
       ];
@@ -1012,78 +1161,70 @@ ${streamingCode}        },
 
     // Target found => append the delta
     const target = list[i];
-    const prevContent = typeof target.${contentProp} === "string" ? target.${contentProp} : "";
+    if (typeof target !== "object" || target === null) return list;
+    const prevContent = "${contentProp}" in target && typeof target.${contentProp} === "string" ? target.${contentProp} : "";
     return list.map((m, j) =>
-      j === i ? { ...m, ${contentProp}: prevContent + delta${updateStreamingCode} } : m
+      j === i && typeof m === "object" && m !== null ? { ...m, ${contentProp}: prevContent + delta${updateStreamingCode} } : m
     );
   }`
     : "";
 
   return `(prev, next) => {
   // Array reducer${typeLabel}
-  const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   const list = Array.isArray(prev) ? prev : [];
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next)${isLangChainMsg ? " && !(next instanceof BaseMessage)" : ""};
 
   // Bare array dispatch = replace
-  const action = Array.isArray(next) ? "set" : (isObj(next) ? next.action : undefined);
+  const action = Array.isArray(next) ? "set" : (hasObjNext && "action" in next ? next.action : undefined);
 
-  // Payload with action metadata stripped
-  let payload = next;
-  if (isObj(next)) {
-    if ("value" in next) payload = next.value;
-    else if ("action" in next) {
-      const { action: _a, index: _i, ...rest } = next;
-      payload = rest;
+  // Extract payload object ({ action, payload: { value, ... } } with flat fallback)
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const payload = hasObjNext
+    ? (payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+        ? payloadObj.value
+        : (payloadObj && payloadObj !== next
+            ? payloadObj
+            : ("value" in next ? next.value : next)))
+    : next;
+
+  const rawList =
+    payload == null${isLangChainMsg ? " || typeof payload === \"number\"" : ""} ? [] :
+    Array.isArray(payload) ? payload :
+    (typeof payload === "object"${isLangChainMsg ? " && !(payload instanceof BaseMessage)" : ""} && Object.keys(payload).length === 0 ? [] : [payload]);
+
+  ${isLangChainMsg ? `const items = [];
+  for (let idx = 0; idx < rawList.length; idx++) {
+    const m = rawList[idx];
+    if (m == null || typeof m === "number") continue;
+    if (m instanceof BaseMessage) {
+      items.push(m);
+      continue;
     }
-  }
-
-  ${isLangChainMsg ? `const toMessage = (m) => {
-    if (m == null) return m;
-    if (typeof BaseMessage === "function" && m instanceof BaseMessage) return m;
     if (typeof m === "string") {
-      return typeof HumanMessage === "function"
-        ? new HumanMessage(m)
-        : { role: "user", content: m };
+      items.push(new HumanMessage(m));
+      continue;
     }
-    if (isObj(m)) {
-      if (typeof m.getType === "function" || typeof m._getType === "function") return m;
-      const role = typeof m.role === "string"
+    if (typeof m === "object" && !Array.isArray(m)) {
+      const role = "role" in m && typeof m.role === "string"
         ? m.role.toLowerCase()
-        : (typeof m.sender === "string" ? m.sender.toLowerCase() : "user");
-      const content = m.content ?? m.text ?? "";
-      const msgInit = m.id !== undefined ? { id: String(m.id), content } : content;
+        : ("sender" in m && typeof m.sender === "string" ? m.sender.toLowerCase() : "user");
+      const rawContent = ("content" in m && m.content !== undefined)
+        ? m.content
+        : ("text" in m && m.text !== undefined ? m.text : "");
+      const content = typeof rawContent === "string" ? rawContent : JSON.stringify(rawContent);
+      const msgInit = "id" in m && m.id !== undefined ? { id: String(m.id), content } : content;
       if (role === "system") {
-        return typeof SystemMessage === "function"
-          ? new SystemMessage(msgInit)
-          : { ...m, role: "system", content };
+        items.push(new SystemMessage(msgInit));
+      } else if (role === "assistant" || role === "ai" || role === "bot" || role === "model") {
+        items.push(new AIMessage(msgInit));
+      } else {
+        items.push(new HumanMessage(msgInit));
       }
-      if (role === "assistant" || role === "ai" || role === "bot" || role === "model") {
-        return typeof AIMessage === "function"
-          ? new AIMessage(msgInit)
-          : { ...m, role: "assistant", content };
-      }
-      return typeof HumanMessage === "function"
-        ? new HumanMessage(msgInit)
-        : { ...m, role: "user", content };
     }
-    return m;
-  };
-
-  const toItems = (v) => {
-    const raw =
-      v == null ? [] :
-      Array.isArray(v) ? v :
-      isObj(v) && Object.keys(v).length === 0 ? [] :
-      [v];
-    return raw.map(toMessage);
-  };` : `const toItems = (v) =>
-    v == null ? [] :
-    Array.isArray(v) ? v :
-    isObj(v) && Object.keys(v).length === 0 ? [] :
-    [v];`}
-
-  const sameItems = (a, b) =>
-    a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  }` : `const items = rawList;`}
 
   // 1. Action: reset / clear - resets array to empty
   // e.g. dispatch { action: "reset" }
@@ -1092,23 +1233,20 @@ ${streamingCode}        },
   }
 
   // 2. Action: set / replace - overwrites entire array
-  // e.g. dispatch { action: "set", value: [...] }
+  // e.g. dispatch { action: "set", payload: { value: [...] } }
   if (action === "set" || action === "replace") {
-    const items = toItems(payload);
-    return sameItems(items, list) ? list : items;
+    return items.length === list.length && items.every((x, i) => Object.is(x, list[i])) ? list : items;
   }
 
   // 3. Action: append / add - appends item(s) to array
-  // e.g. dispatch { action: "append", value: newItem }
+  // e.g. dispatch { action: "append", payload: { value: newItem } }
   if (action === "append" || action === "add") {
-    const items = toItems(payload);
     return items.length ? [...list, ...items] : list;
   }
 
   // 4. Action: prepend - adds item(s) to front of array
-  // e.g. dispatch { action: "prepend", value: newItem }
+  // e.g. dispatch { action: "prepend", payload: { value: newItem } }
   if (action === "prepend") {
-    const items = toItems(payload);
     return items.length ? [...items, ...list] : list;
   }
 
@@ -1119,23 +1257,25 @@ ${streamingCode}        },
   }
 
   // 6. Action: remove / filter - removes item by id or index
-  // e.g. dispatch { action: "remove", id: "123" } or { action: "remove", value: 0 }
+  // e.g. dispatch { action: "remove", payload: { id: "123" } } or { action: "remove", payload: { value: 0 } }
   if (action === "remove" || action === "filter") {
-    const index = isObj(next) && typeof next.index === "number"
-      ? next.index
-      : typeof payload === "number" ? payload : undefined;
+    const index = payloadObj && "index" in payloadObj && typeof payloadObj.index === "number"
+      ? payloadObj.index
+      : (typeof payload === "number" ? payload : undefined);
 
     if (index !== undefined) {
       return index >= 0 && index < list.length ? list.filter((_, i) => i !== index) : list;
     }
 
-    const target = isObj(next) && "id" in next ? next.id
-      : isObj(payload) && "${idField}" in payload ? payload.${idField}
-      : (isObj(payload) && "id" in payload ? payload.id : payload);
+    const target = payloadObj && "id" in payloadObj
+      ? payloadObj.id
+      : (typeof payload === "object" && payload !== null && "${idField}" in payload
+          ? payload.${idField}
+          : (typeof payload === "object" && payload !== null && "id" in payload ? payload.id : payload));
     if (target === undefined) return list;
 
     const out = list.filter((item) => {
-      if (isObj(item) && "${idField}" in item) {
+      if (typeof item === "object" && item !== null && "${idField}" in item) {
         return item.${idField} !== target;
       }
       return !Object.is(item, target);
@@ -1145,21 +1285,53 @@ ${streamingCode}        },
 
   // 7. Action: update / upsert - in-place update by id (keeps other items' references stable)
   if (action === "update" || action === "upsert") {
-    const patch = payload;
-    const targetId = isObj(patch) ? ("${idField}" in patch ? patch.${idField} : patch.id) : undefined;
-    if (!isObj(patch) || targetId === undefined) return list;
-    const i = list.findIndex((m) => isObj(m) && ("${idField}" in m ? m.${idField} === targetId : m.id === targetId));
-    if (i === -1) return [...list, patch];
-    const merged = { ...list[i], ...patch };
-    return Object.keys(merged).every((k) => Object.is(merged[k], list[i][k]))
-      ? list
-      : list.map((m, j) => (j === i ? merged : m));
+    ${isLangChainMsg ? `if (typeof payload !== "object" || payload === null || Array.isArray(payload) || !("id" in payload) || payload.id === undefined) {
+      return list;
+    }
+    const patchId = String(payload.id);
+    const i = list.findIndex((m) => m instanceof BaseMessage && m.id === patchId);
+    const nextContent = ("content" in payload && payload.content !== undefined)
+      ? payload.content
+      : (("text" in payload && payload.text !== undefined) ? payload.text : undefined);
+    const existing = i !== -1 ? list[i] : undefined;
+    const rawResolvedContent = nextContent !== undefined
+      ? nextContent
+      : (existing && typeof existing.content === "string" ? existing.content : "");
+    const resolvedContent = typeof rawResolvedContent === "string"
+      ? rawResolvedContent
+      : JSON.stringify(rawResolvedContent);
+    const nextRole = "role" in payload && typeof payload.role === "string"
+      ? payload.role.toLowerCase()
+      : ("sender" in payload && typeof payload.sender === "string"
+          ? payload.sender.toLowerCase()
+          : (existing ? existing.getType() : "assistant"));
+    const msgInit = { id: patchId, content: resolvedContent };
+    const updated =
+      nextRole === "system"
+        ? new SystemMessage(msgInit)
+        : (nextRole === "user" || nextRole === "human")
+          ? new HumanMessage(msgInit)
+          : new AIMessage(msgInit);
+    if (i === -1) {
+      return [...list, updated];
+    }
+    return list.map((m, j) => (j === i ? updated : m));` : `if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return list;
+    const targetId = "${idField}" in payload
+      ? payload.${idField}
+      : ("id" in payload ? payload.id : undefined);
+    if (targetId === undefined) return list;
+    const i = list.findIndex((m) => typeof m === "object" && m !== null && ("${idField}" in m ? m.${idField} === targetId : ("id" in m && m.id === targetId)));
+    if (i === -1) return [...list, payload];
+    const existing = list[i];
+    if (typeof existing !== "object" || existing === null) return list;
+    const merged = { ...existing, ...payload };
+    const unchanged = Object.keys(merged).every((k) => Object.is(Reflect.get(merged, k), Reflect.get(existing, k)));
+    return unchanged ? list : list.map((m, j) => (j === i ? merged : m));`}
   }
 
   // 8. Default update: appends item(s) or replaces if bare array is passed
   // e.g. dispatch [item1, item2] or dispatch newItem
   if (!action || action === "" || action === "default") {
-    const items = toItems(payload);
     return items.length ? [...list, ...items] : list;
   }${streamBlock}
 

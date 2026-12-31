@@ -224,6 +224,10 @@ export function LangGraphStudioView({
     setMemoryConfig,
     selectedNodeId,
     setSelectedNodeId,
+    selectedStateChannelIndex,
+    setSelectedStateChannelIndex,
+    stateFocusNonce,
+    setStateFocusNonce,
     activeSideTab,
     setActiveSideTab,
     selectedStepData,
@@ -358,6 +362,8 @@ export function LangGraphStudioView({
         setActiveSideTab("inputs");
       } else if (nodeId === "STATE_GLOBAL") {
         setActiveSideTab("state");
+        setSelectedStateChannelIndex(null);
+        setStateFocusNonce((count) => count + 1);
       } else if (nodeId === "CHECKPOINTER" || nodeId === "MEMORY") {
         setActiveSideTab("memory");
       } else {
@@ -385,6 +391,7 @@ export function LangGraphStudioView({
 
   const handleCloseInspector = useCallback(() => {
     setSelectedNodeId(null);
+    setSelectedStateChannelIndex(null);
     setActiveSideTab("inspector");
     setNodes((nds) =>
       nds.some((n) => n.selected)
@@ -1381,6 +1388,9 @@ export function LangGraphStudioView({
           setInputChannels={setInputChannels}
           stateChannels={stateChannels}
           setStateChannels={setStateChannels}
+          selectedStateChannelIndex={selectedStateChannelIndex}
+          onSelectStateChannelIndex={setSelectedStateChannelIndex}
+          stateFocusNonce={stateFocusNonce}
           customReducers={customReducers}
           customDependencies={customDependencies}
           onUpdateCustomDependencies={handleUpdateCustomDependencies}

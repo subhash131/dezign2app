@@ -1,6 +1,12 @@
 import type { CustomTypeItem } from "../custom-types";
 import type { TransformerPackageImport } from "../services";
 
+export interface ReducerInputField {
+  name: string;
+  type: string;
+  required?: boolean;
+}
+
 export type LangGraphStateChannel = {
   key: string;
   type:
@@ -26,6 +32,8 @@ export type LangGraphStateChannel = {
     | string[];
   customReducerCode?: string;
   packageImports?: TransformerPackageImport[];
+  reducerActions?: string[];
+  reducerInputFields?: ReducerInputField[];
   customTypeId?: string;
   customTypeName?: string;
   customTypeSchema?: CustomTypeItem;

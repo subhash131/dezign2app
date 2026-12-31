@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 import type { TsDiagnosticItem } from "@/lib/stores/transformerDiagnosticsStore";
+import type { TransformerPackageImport } from "@workspace/canvas";
 import { buildReducerFileContent, buildAuthHookFileContent } from "@/lib/utils/tsDiagnosticsService";
 import { useTypeScriptDiagnostics } from "../hooks/useTypeScriptDiagnostics";
 
@@ -80,6 +81,10 @@ interface ReducerTsDiagnosticsBannerProps {
   code: string;
   fieldType?: string;
   isArray?: boolean;
+  packageImports?: TransformerPackageImport[];
+  reducerType?: string;
+  reducerActions?: string[];
+  reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
   className?: string;
 }
 
@@ -89,17 +94,38 @@ export const ReducerTsDiagnosticsBanner: React.FC<ReducerTsDiagnosticsBannerProp
   code,
   fieldType,
   isArray,
+  packageImports,
+  reducerType,
+  reducerActions,
+  reducerInputFields,
   className,
 }) => {
-  const { fullFileContent, headerLineCount } = useMemo(
+  const {
+    fullFileContent,
+    headerLineCount,
+    packageImports: resolvedPackageImports,
+  } = useMemo(
     () =>
       buildReducerFileContent({
         reducerName,
         reducerCode: code,
         fieldType,
         isArray,
+        packageImports,
+        reducerType,
+        reducerActions,
+        reducerInputFields,
       }),
-    [reducerName, code, fieldType, isArray],
+    [
+      reducerName,
+      code,
+      fieldType,
+      isArray,
+      packageImports,
+      reducerType,
+      reducerActions,
+      reducerInputFields,
+    ],
   );
 
   const { diagnostics } = useTypeScriptDiagnostics({
@@ -107,6 +133,7 @@ export const ReducerTsDiagnosticsBanner: React.FC<ReducerTsDiagnosticsBannerProp
     modelKey,
     fullFileContent,
     headerLineCount,
+    packageImports: resolvedPackageImports,
   });
 
   return (

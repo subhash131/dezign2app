@@ -23,4 +23,7 @@ export interface StateTabContentProps {
   onClose?: () => void;
   defaultTab?: "channels" | "testing" | "packages";
   initialSelectedReducer?: string;
+  selectedChannelIndex?: number | null;
+  onSelectChannelIndex?: (index: number | null) => void;
+  focusNonce?: number;
 }

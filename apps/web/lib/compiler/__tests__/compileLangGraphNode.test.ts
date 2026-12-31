@@ -810,4 +810,98 @@ describe("compileLangGraph Compiler Fixes", () => {
     expect(pkgJson.dependencies["@langchain/langgraph"]).toBeDefined();
     expect(pkgJson.dependencies["lodash-es"]).toBe("^4.17.21");
   });
+
+  it("compiles defined reducerActions and reducerInputFields into payload types across primitive, array, object, and custom channels", () => {
+    const input: CompileLangGraphInput = {
+      graphLabel: "TypedReducers",
+      stateChannels: [
+        {
+          key: "notes",
+          type: "string",
+          reducer: "custom",
+          reducerActions: ["append", "replace", "clear"],
+          reducerInputFields: [
+            { name: "separator", type: "string", required: false },
+            { name: "xyz", type: "number", required: true },
+          ],
+          customReducerCode: `(prev, next) => typeof prev === "string" ? prev : ""`,
+        },
+        {
+          key: "tags",
+          type: "array",
+          reducer: "custom",
+          reducerActions: ["append", "remove", "reset"],
+          reducerInputFields: [{ name: "priority", type: "number", required: false }],
+          customReducerCode: `(prev, next) => Array.isArray(prev) ? prev : []`,
+        },
+        {
+          key: "profile",
+          type: "object",
+          reducer: "custom",
+          customTypeName: "UserProfile",
+          customTypeSchema: {
+            id: "type_user_profile",
+            name: "UserProfile",
+            kind: "interface",
+            fields: [
+              { id: "f1", name: "name", type: "string", required: true },
+            ],
+          },
+          reducerActions: ["replace", "reset"],
+          reducerInputFields: [{ name: "reason", type: "string", required: false }],
+          customReducerCode: `(prev, next) => prev`,
+        },
+      ],
+      inputChannels: [],
+      nodes: [
+        {
+          id: "node_1",
+          type: LANGGRAPH_CANVAS_NODE_NODE,
+          position: { x: 0, y: 0 },
+          data: { name: "worker", label: "worker" },
+        },
+      ],
+      edges: [
+        {
+          id: "e1",
+          source: NODE_ID_START,
+          target: "node_1",
+        },
+      ],
+      outputMode: "package",
+    };
+
+    const files = compileLangGraph(input);
+    const fileMap = new Map(files.map((f) => [f.filename, f.content]));
+
+    const stateFile = fileMap.get("src/state.ts") || "";
+    expect(stateFile).toContain("export type StringChannelUpdate = string | {");
+    expect(stateFile).toContain('action?: "append" | "replace" | "clear";');
+    expect(stateFile).toContain("payload?: {");
+    expect(stateFile).toContain("value?: string;");
+    expect(stateFile).toContain("xyz: number;");
+
+    expect(stateFile).toContain("export type TagsChannelUpdate = string[] | {");
+    expect(stateFile).toContain('action?: "append" | "remove" | "reset";');
+    expect(stateFile).toContain("value?: string[] | string;");
+    expect(stateFile).toContain("priority?: number;");
+    expect(stateFile).toContain("tags: Annotation<string[], TagsChannelUpdate>({");
+
+    expect(stateFile).toContain("export type UserProfileUpdate = Partial<UserProfile> & {");
+    expect(stateFile).toContain('action?: "replace" | "reset";');
+    expect(stateFile).toContain("value?: Partial<UserProfile>;");
+    expect(stateFile).toContain("reason?: string;");
+
+    const notesReducer = fileMap.get("src/reducers/notesReducer.ts") || "";
+    expect(notesReducer).toContain('import type { StringChannelUpdate } from "../state";');
+    expect(notesReducer).toContain(
+      "export const notesReducer = (prev: string, next: StringChannelUpdate): string =>",
+    );
+
+    const tagsReducer = fileMap.get("src/reducers/tagsReducer.ts") || "";
+    expect(tagsReducer).toContain('import type { TagsChannelUpdate } from "../state";');
+    expect(tagsReducer).toContain(
+      "export const tagsReducer = (prev: string[], next: TagsChannelUpdate): string[] =>",
+    );
+  });
 });

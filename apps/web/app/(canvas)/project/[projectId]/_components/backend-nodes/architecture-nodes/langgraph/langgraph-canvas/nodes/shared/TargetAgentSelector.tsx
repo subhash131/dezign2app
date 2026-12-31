@@ -248,7 +248,7 @@ export const TargetAgentSelector: React.FC<TargetAgentSelectorProps> = ({
           className={cn(
             "flex flex-col gap-1",
             boundAgents.length > 3 &&
-              "max-h-[120px] overflow-y-auto hide-scrollbar nowheel",
+              "max-h-[120px] overflow-y-auto hide-scrollbar",
           )}
         >
           {boundAgents.map((agent) => {
