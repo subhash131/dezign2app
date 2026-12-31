@@ -108,7 +108,9 @@ function buildAmbientDeclarations(
     }
     for (const named of pkg.namedImports || []) {
       if (named && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(named)) {
-        exportsList.push(`  export const ${named}: (...args: any[]) => any;`);
+        exportsList.push(
+          `  export const ${named}: { new (...args: any[]): any; (...args: any[]): any };`,
+        );
       }
     }
     lines.push(
@@ -422,15 +424,80 @@ function buildReducerTsSource(params: {
   reducerCode: string;
   fieldType?: string;
   isArray?: boolean;
-}): { fullFileContent: string; headerLineCount: number } {
+  packageImports?: PackageImportItem[];
+  reducerType?: string;
+  reducerActions?: string[];
+  reducerInputFields?: Array<{ name?: string; type?: string; required?: boolean }>;
+}): {
+  fullFileContent: string;
+  headerLineCount: number;
+  packageImports: PackageImportItem[];
+} {
   const safeName = toVarName(params.reducerName || "reducer");
   const prevType = mapSimpleFieldTypeToTs(params.fieldType, params.isArray);
   const trimmed = (params.reducerCode || "").trim();
-  const usesAction = /\baction\b/.test(trimmed);
+  const validActions = Array.from(
+    new Set(
+      (params.reducerActions || [])
+        .map((a) => a.trim())
+        .filter((a) => /^[A-Za-z0-9_.-]+$/.test(a)),
+    ),
+  );
+  const actionType =
+    validActions.length > 0
+      ? validActions.map((a) => JSON.stringify(a)).join(" | ")
+      : "string";
+  const customInputFields = (params.reducerInputFields || []).filter(
+    (f): f is { name: string; type?: string; required?: boolean } =>
+      Boolean(
+        f.name &&
+          /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(f.name.trim()) &&
+          f.name.trim() !== "action" &&
+          f.name.trim() !== "value",
+      ),
+  );
+  const usesAction =
+    /\baction\b/.test(trimmed) ||
+    customInputFields.length > 0 ||
+    validActions.length > 0;
+  const extraFields =
+    customInputFields.length > 0
+      ? customInputFields
+      : [
+          { name: "index", type: "number", required: false },
+          { name: "separator", type: "string", required: false },
+          { name: "amount", type: "number", required: false },
+        ];
+  const extraObjProps = extraFields
+    .map(
+      (f) =>
+        `${f.name.trim()}${f.required ? "" : "?"}: ${f.type?.trim() || "string"}`,
+    )
+    .join("; ");
+  const extraUndefProps = extraFields
+    .map((f) => `${f.name.trim()}?: undefined`)
+    .join("; ");
   const updateType = usesAction
-    ? `{ action?: string; value?: ${prevType}; index?: number; [key: string]: unknown } | (${prevType} & { action?: undefined; value?: undefined; index?: undefined })`
+    ? `{ action?: ${actionType}; value?: ${prevType}; ${extraObjProps} } | (${prevType} & { action?: undefined; value?: undefined; ${extraUndefProps} })`
     : prevType;
+
+  const packageImports: PackageImportItem[] = [...(params.packageImports || [])];
+  if (
+    (params.reducerType === "add_messages" || /\baddMessages\b/.test(trimmed)) &&
+    !packageImports.some((p) => p.namedImports?.includes("addMessages"))
+  ) {
+    packageImports.push({
+      packageName: "@langchain/langgraph",
+      namedImports: ["addMessages"],
+    });
+  }
+  const importsStr = packageImports
+    .map(formatPackageImport)
+    .filter(Boolean)
+    .join("\n");
+
   const prefixLines = [
+    ...(importsStr ? importsStr.split("\n") : []),
     `type ReducerPrev = ${prevType};`,
     `type ReducerUpdate = ${updateType};`,
   ];
@@ -444,12 +511,14 @@ function buildReducerTsSource(params: {
     return {
       fullFileContent: `${header}${rest};\n`,
       headerLineCount: prefixLines.length,
+      packageImports,
     };
   }
   const header = `${prefixLines.join("\n")}\nexport const ${safeName}: (prev: ReducerPrev, next: ReducerUpdate) => ReducerPrev = `;
   return {
     fullFileContent: `${header}${trimmed || "(prev, next) => next"};\n`,
     headerLineCount: prefixLines.length,
+    packageImports,
   };
 }
 
@@ -492,7 +561,9 @@ export async function checkNodeReducersAndHooksWithTsc(
     fileName: string;
     fullFileContent: string;
     headerLineCount: number;
+    isReducer: boolean;
   }> = [];
+  const allPackages: PackageImportItem[] = [];
 
   for (const node of targetNodes) {
     const data = (node.data || {}) as Record<string, unknown>;
@@ -504,11 +575,23 @@ export async function checkNodeReducersAndHooksWithTsc(
             reducerCode: f.customReducerCode,
             fieldType: typeof f.type === "string" ? f.type : undefined,
             isArray: Boolean(f.isArray),
+            packageImports: Array.isArray(f.packageImports)
+              ? (f.packageImports as PackageImportItem[])
+              : undefined,
+            reducerInputFields: Array.isArray(f.reducerInputFields)
+              ? (f.reducerInputFields as Array<{ name?: string; type?: string; required?: boolean }>)
+              : undefined,
+            reducerActions: Array.isArray(f.actions)
+              ? (f.actions as string[])
+              : undefined,
           });
+          allPackages.push(...built.packageImports);
           snippets.push({
             nodeId: node.nodeId,
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_f_${String(f.id || f.name || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
-            ...built,
+            fullFileContent: built.fullFileContent,
+            headerLineCount: built.headerLineCount,
+            isReducer: true,
           });
         }
       }
@@ -526,6 +609,7 @@ export async function checkNodeReducersAndHooksWithTsc(
             nodeId: node.nodeId,
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_h_${String(h.id || h.name || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
             ...built,
+            isReducer: false,
           });
         }
       }
@@ -540,11 +624,24 @@ export async function checkNodeReducersAndHooksWithTsc(
             reducerName: `${String(ch.key || "channel")}Reducer`,
             reducerCode: ch.customReducerCode,
             fieldType: typeof ch.type === "string" ? ch.type : undefined,
+            packageImports: Array.isArray(ch.packageImports)
+              ? (ch.packageImports as PackageImportItem[])
+              : undefined,
+            reducerType: typeof ch.reducer === "string" ? ch.reducer : undefined,
+            reducerInputFields: Array.isArray(ch.reducerInputFields)
+              ? (ch.reducerInputFields as Array<{ name?: string; type?: string; required?: boolean }>)
+              : undefined,
+            reducerActions: Array.isArray(ch.reducerActions)
+              ? (ch.reducerActions as string[])
+              : undefined,
           });
+          allPackages.push(...built.packageImports);
           snippets.push({
             nodeId: node.nodeId,
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_ch_${String(ch.key || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
-            ...built,
+            fullFileContent: built.fullFileContent,
+            headerLineCount: built.headerLineCount,
+            isReducer: true,
           });
         }
       }
@@ -557,15 +654,24 @@ export async function checkNodeReducersAndHooksWithTsc(
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sde-rh-tsc-"));
   const results: Record<string, TransformerTsDiagnostic[]> = {};
-  const fileToMeta = new Map<string, { nodeId: string; headerLineCount: number }>();
+  const fileToMeta = new Map<
+    string,
+    { nodeId: string; headerLineCount: number; isReducer: boolean }
+  >();
 
   try {
     for (const s of snippets) {
       fileToMeta.set(s.fileName, {
         nodeId: s.nodeId,
         headerLineCount: s.headerLineCount,
+        isReducer: s.isReducer,
       });
       await fs.writeFile(path.join(tmpDir, s.fileName), s.fullFileContent, "utf8");
+    }
+
+    const ambientDts = buildAmbientDeclarations(allPackages, []);
+    if (ambientDts) {
+      await fs.writeFile(path.join(tmpDir, "env.d.ts"), ambientDts, "utf8");
     }
 
     await fs.writeFile(
@@ -583,7 +689,7 @@ export async function checkNodeReducersAndHooksWithTsc(
             skipLibCheck: true,
             noEmit: true,
           },
-          include: ["./*.ts"],
+          include: ["./*.ts", "./*.d.ts"],
         },
         null,
         2,
@@ -611,10 +717,11 @@ export async function checkNodeReducersAndHooksWithTsc(
       if (!rawFile || !lineStr || !colStr || !codeStr || !message) continue;
       const meta = fileToMeta.get(path.basename(rawFile));
       if (!meta) continue;
+      const code = Number(codeStr);
       const line = Number(lineStr);
       const list = results[meta.nodeId] || [];
       list.push({
-        code: Number(codeStr),
+        code,
         message: message.trim(),
         line,
         bodyLine: Math.max(1, line - meta.headerLineCount),

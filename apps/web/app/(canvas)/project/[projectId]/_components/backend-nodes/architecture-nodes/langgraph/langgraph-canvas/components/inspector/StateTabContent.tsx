@@ -1,5 +1,5 @@
-import React, { useState, useCallback } from "react";
-import { Database, FlaskConical, Package, X } from "lucide-react";
+import React, { useState, useCallback, useEffect } from "react";
+import { ArrowLeft, Database, FlaskConical, Package, X } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import {
   Tabs,
@@ -34,11 +34,25 @@ export function StateTabContent({
   onClose,
   defaultTab = "channels",
   initialSelectedReducer: externalInitialReducer,
+  selectedChannelIndex = null,
+  onSelectChannelIndex,
+  focusNonce,
 }: StateTabContentProps) {
   const [activeTab, setActiveTab] = useState<"channels" | "testing" | "packages">(defaultTab);
   const [targetTestReducer, setTargetTestReducer] = useState<string | undefined>(
     externalInitialReducer,
   );
+
+  useEffect(() => {
+    if (focusNonce !== undefined && focusNonce > 0) {
+      setActiveTab("channels");
+    }
+  }, [focusNonce]);
+
+  const focusedChannel =
+    selectedChannelIndex !== null && selectedChannelIndex !== undefined
+      ? stateChannels[selectedChannelIndex]
+      : undefined;
 
   const {
     availableFieldKeys,
@@ -134,17 +148,59 @@ export function StateTabContent({
           value="channels"
           className="flex-1 min-h-0 overflow-y-auto hide-scrollbar m-0 p-4 flex flex-col gap-4"
         >
-          <StateTabHeader
-            channelCount={stateChannels.length}
-            reducerCount={BUILT_IN_REDUCERS.length + customReducers.length}
-            onAddField={handleAddField}
-            onClose={onClose}
-            onOpenTesting={() => setActiveTab("testing")}
-          />
+          {focusedChannel ? (
+            <div className="flex items-center justify-between border-b border-border/50 pb-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1 shrink-0 cursor-pointer"
+                  onClick={() => onSelectChannelIndex?.(null)}
+                  title="Back to all state variables"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>All State</span>
+                </Button>
+                <div className="h-4 w-px bg-border/60 shrink-0" />
+                <div className="flex flex-col min-w-0">
+                  <span className="font-bold text-xs text-foreground font-mono truncate">
+                    {focusedChannel.key || "(unnamed)"}
+                  </span>
+                  <span className="text-[10px] text-muted-foreground">
+                    Individual variable &amp; reducer config
+                  </span>
+                </div>
+              </div>
+
+              {onClose && (
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0"
+                  onClick={onClose}
+                  title="Close Inspector"
+                >
+                  <X className="w-4 h-4" />
+                </Button>
+              )}
+            </div>
+          ) : (
+            <StateTabHeader
+              channelCount={stateChannels.length}
+              reducerCount={BUILT_IN_REDUCERS.length + customReducers.length}
+              onAddField={handleAddField}
+              onClose={onClose}
+              onOpenTesting={() => setActiveTab("testing")}
+            />
+          )}
 
           <StateChannelsSection
             graphNodeId={graphNodeId}
             stateChannels={stateChannels}
+            selectedChannelIndex={selectedChannelIndex}
+            focusNonce={focusNonce}
             customReducers={customReducers}
             customDependencies={customDependencies}
             hasMessagesChannel={hasMessagesChannel}
@@ -160,17 +216,19 @@ export function StateTabContent({
           />
 
           {/* Thread ID Architecture Callout */}
-          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-primary/5 border border-primary/20 text-xs">
-            <span className="text-primary mt-0.5 text-sm">ℹ️</span>
-            <div className="flex flex-col gap-1">
-              <span className="font-semibold text-foreground text-[11px] flex items-center gap-1.5">
-                <span>Looking for <code className="font-mono text-primary font-bold">thread_id</code>?</span>
-              </span>
-              <span className="text-[10px] text-muted-foreground leading-relaxed">
-                In LangGraph, <code className="font-mono text-foreground/80">thread_id</code> is managed as a checkpointer session key in the <strong>Memory</strong> tab and passed dynamically by calling API routes via <code className="font-mono text-primary font-bold">configurable.thread_id</code>. It is intentionally kept separate from State Channels so checkpointer storage can persist and resume conversation context across turns.
-              </span>
+          {!focusedChannel && (
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-primary/5 border border-primary/20 text-xs">
+              <span className="text-primary mt-0.5 text-sm">ℹ️</span>
+              <div className="flex flex-col gap-1">
+                <span className="font-semibold text-foreground text-[11px] flex items-center gap-1.5">
+                  <span>Looking for <code className="font-mono text-primary font-bold">thread_id</code>?</span>
+                </span>
+                <span className="text-[10px] text-muted-foreground leading-relaxed">
+                  In LangGraph, <code className="font-mono text-foreground/80">thread_id</code> is managed as a checkpointer session key in the <strong>Memory</strong> tab and passed dynamically by calling API routes via <code className="font-mono text-primary font-bold">configurable.thread_id</code>. It is intentionally kept separate from State Channels so checkpointer storage can persist and resume conversation context across turns.
+                </span>
+              </div>
             </div>
-          </div>
+          )}
         </TabsContent>
 
         {/* ── Tab 2: Test State & Reducers (Testing & Simulation) ── */}

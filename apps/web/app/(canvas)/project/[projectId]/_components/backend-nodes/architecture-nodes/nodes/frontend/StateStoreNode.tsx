@@ -205,6 +205,8 @@ export const StateStoreNode = ({
             reducerCode: f.customReducerCode || "",
             fieldType: f.type,
             isArray: f.isArray,
+            reducerActions: f.actions,
+            reducerInputFields: f.reducerInputFields,
           });
           return {
             key: `field-${f.id || f.name}`,

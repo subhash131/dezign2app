@@ -30,9 +30,9 @@ const LANGGRAPH_HEAD_HANDLES = new Set([
 
 // ─── Definition node type groups ─────────────────────────────────────────────
 // Each group becomes its own vertical column on the left side.
-// The State column contains StateStoreNode(s) and LangGraphCanvasMemoryNode(s),
-// where LangGraphCanvasMemoryNode is always aligned directly below the StateStoreNode.
-// Subsequent columns are ordered: Tool | LLM | Middleware
+// The State column contains LangGraphCanvasMemoryNode(s) (Checkpointer) and StateStoreNode(s),
+// where StateStoreNode is always aligned directly below Checkpointer.
+// Columns are ordered left → right: LLM | Tool | State | Middleware
 export type DefColumnId = "state" | "tool" | "llm" | "middleware";
 
 export function isStateStoreNode(node: {
@@ -99,7 +99,7 @@ export function isLangGraphDefinitionNode(node: {
 }
 
 // Ordered column list (left → right)
-export const DEF_COLUMN_ORDER: DefColumnId[] = ["state", "tool", "llm", "middleware"];
+export const DEF_COLUMN_ORDER: DefColumnId[] = ["llm", "tool", "state", "middleware"];
 
 export function isStartNode(node: {
   id: string;
@@ -321,14 +321,14 @@ export function performLangGraphLayout<
     const colNodes = columnBuckets[colId];
     if (colNodes.length === 0) return; // skip empty columns
 
-    // For the state column: StateStoreNode(s) must always come first at the top,
-    // and LangGraphCanvasMemoryNode(s) must always be placed directly below them.
+    // For the state column: LangGraphCanvasMemoryNode(s) (Checkpointer) must always come first at the top,
+    // and StateStoreNode(s) must always be placed directly below them.
     if (colId === "state") {
       colNodes.sort((a, b) => {
-        const aIsState = isStateStoreNode(a);
-        const bIsState = isStateStoreNode(b);
-        if (aIsState !== bIsState) {
-          return aIsState ? -1 : 1; // StateStoreNode always comes before MemoryNode
+        const aIsMemory = isMemoryNode(a);
+        const bIsMemory = isMemoryNode(b);
+        if (aIsMemory !== bIsMemory) {
+          return aIsMemory ? -1 : 1; // MemoryNode always comes before StateStoreNode
         }
         return (
           (a.position?.y ?? 0) - (b.position?.y ?? 0) ||

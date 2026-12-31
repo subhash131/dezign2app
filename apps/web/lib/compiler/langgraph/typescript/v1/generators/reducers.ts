@@ -1,6 +1,6 @@
 import type { CompiledFile, TransformerPackageImport } from "@workspace/canvas/types";
 import type { CompileContext } from "../types";
-import { toCamelCase, getChannelReducerName } from "../utils";
+import { toCamelCase, toPascalCase, getChannelReducerName } from "../utils";
 import { formatPackageImportStatement } from "@/lib/utils/packageExportsRegistry";
 
 function buildReducerPackageImportLines(
@@ -106,6 +106,12 @@ function normalizeReducerCode(
     `const action = typeof next === "object" && next !== null && "action" in next ? next.action : undefined;`,
   );
 
+  // Type-safe guard for payload checking without any/as
+  fn = fn.replace(
+    /typeof\s+next\s*===\s*"object"\s*&&\s*next\s*!==\s*null\s*&&\s*typeof\s+next\.payload\s*===\s*"object"/g,
+    `typeof next === "object" && next !== null && "payload" in next && typeof next.payload === "object"`,
+  );
+
   // Type-safe guard for separator without any/as
   fn = fn.replace(
     /next\?\.separator\s*!==\s*undefined\s*\?\s*String\(next\.separator\)\s*:\s*""/g,
@@ -128,7 +134,40 @@ function normalizeReducerCode(
     // Ensure incoming messages extraction from action envelope never falls back to the action container object
     fn = fn.replace(
       /const\s+incoming\s*=\s*typeof\s+next\s*===[^;]+;/g,
-      `const incoming = typeof next === "object" && next !== null && "action" in next ? (next.value !== undefined ? next.value : []) : (typeof next === "object" && next !== null && "value" in next && next.value !== undefined ? next.value : next);`,
+      `const incoming = typeof next === "object" && next !== null && "action" in next ? ("payload" in next && typeof next.payload === "object" && next.payload !== null && "value" in next.payload && next.payload.value !== undefined ? next.payload.value : ("value" in next && next.value !== undefined ? next.value : [])) : (typeof next === "object" && next !== null && "payload" in next && typeof next.payload === "object" && next.payload !== null && "value" in next.payload && next.payload.value !== undefined ? next.payload.value : (typeof next === "object" && next !== null && "value" in next && next.value !== undefined ? next.value : next));`,
+    );
+    // Annotate chat reducer helpers strictly without any, unknown, or as
+    fn = fn.replace(
+      /const\s+isObj\s*=\s*\(\s*v\s*\)\s*=>/g,
+      `const isObj = (v: MessagesChannelUpdate | BaseMessage | null | undefined): v is ChatMessageInput =>`,
+    );
+    fn = fn.replace(
+      /let\s+payload\s*=\s*next;/g,
+      `let payload: MessagesChannelUpdate | undefined = next;`,
+    );
+    fn = fn.replace(
+      /const\s+toMessage\s*=\s*\(\s*m\s*\)\s*=>/g,
+      `const toMessage = (m: MessagesChannelUpdate | null | undefined): BaseMessage | null =>`,
+    );
+    fn = fn.replace(
+      /const\s+toItems\s*=\s*\(\s*v\s*\)\s*=>/g,
+      `const toItems = (v: MessagesChannelUpdate | null | undefined): BaseMessage[] =>`,
+    );
+    fn = fn.replace(
+      /\.filter\(\s*\(\s*msg\s*\)\s*=>\s*msg\s+instanceof\s+BaseMessage\s*\)/g,
+      `.filter((msg): msg is BaseMessage => msg instanceof BaseMessage)`,
+    );
+    fn = fn.replace(
+      /const\s+sameItems\s*=\s*\(\s*a\s*,\s*b\s*\)\s*=>/g,
+      `const sameItems = (a: BaseMessage[], b: BaseMessage[]): boolean =>`,
+    );
+    fn = fn.replace(
+      /a\.every\(\s*\(\s*x\s*,\s*i\s*\)\s*=>/g,
+      `a.every((x: BaseMessage, i: number) =>`,
+    );
+    fn = fn.replace(
+      /const\s+src\s*=\s*isObj\(next\)\s*\?\s*next\s*:\s*\{\};/g,
+      `const src: ChatMessageInput = isObj(next) ? next : {};`,
     );
   }
 
@@ -140,7 +179,7 @@ function normalizeReducerCode(
     );
     fn = fn.replace(
       /const\s+rawPayload\s*=[\s\S]*?const\s*\{\s*action:\s*_action\s*,\s*\.\.\.payload\s*\}\s*=\s*rawPayload;/g,
-      `const payload: Partial<${typeName}> = typeof next === "object" && next !== null && "value" in next && typeof next.value === "object" && next.value !== null ? next.value : (typeof next === "object" && next !== null ? next : {});`,
+      `const payload: Partial<${typeName}> = typeof next === "object" && next !== null && "payload" in next && typeof next.payload === "object" && next.payload !== null ? ("value" in next.payload && typeof next.payload.value === "object" && next.payload.value !== null ? next.payload.value : next.payload) : (typeof next === "object" && next !== null && "value" in next && typeof next.value === "object" && next.value !== null ? next.value : (typeof next === "object" && next !== null ? next : {}));`,
     );
     fn = fn.replace(
       /const\s+initial\s*=\s*\{/g,
@@ -168,6 +207,9 @@ export function buildReducerFiles(ctx: CompileContext): CompiledFile[] {
       code.includes(".action") ||
       code.includes('"action"') ||
       code.includes("'action'") ||
+      code.includes(".payload") ||
+      code.includes('"payload"') ||
+      code.includes("'payload'") ||
       code.includes(".amount") ||
       code.includes('"amount"') ||
       code.includes("'amount'") ||
@@ -194,9 +236,14 @@ export function buildReducerFiles(ctx: CompileContext): CompiledFile[] {
     // 1. Messages channel
     if (ch.key === "messages" || ch.type === "messages" || ch.reducer === "add_messages") {
       if (ch.reducer === "custom" && ch.customReducerCode) {
-        const updateType = codeUsesActionUpdates(ch.customReducerCode)
-          ? "MessagesChannelUpdate"
-          : "BaseMessage[] | BaseMessage";
+        const hasExtraInputs = Boolean(
+          (ch.reducerInputFields && ch.reducerInputFields.length > 0) ||
+            (ch.reducerActions && ch.reducerActions.length > 0),
+        );
+        const updateType =
+          codeUsesActionUpdates(ch.customReducerCode) || hasExtraInputs
+            ? "MessagesChannelUpdate"
+            : "BaseMessage[] | BaseMessage";
         const customFn = normalizeReducerCode(
           ch.customReducerCode,
           "BaseMessage[]",
@@ -204,7 +251,9 @@ export function buildReducerFiles(ctx: CompileContext): CompiledFile[] {
         );
         const stateImport =
           updateType === "MessagesChannelUpdate"
-            ? `import type { MessagesChannelUpdate } from "../state";`
+            ? customFn.includes("ChatMessageInput")
+              ? `import type { MessagesChannelUpdate, ChatMessageInput } from "../state";`
+              : `import type { MessagesChannelUpdate } from "../state";`
             : "";
         const msgImports = buildLangChainMessageImports(
           customFn,
@@ -242,30 +291,50 @@ export const ${reducerName} = addMessages;
       let prevType = "string";
       let updateType = "string";
 
-      if (isCustomType && customTypeMatch) {
+      const hasExtraInputs = Boolean(
+        (ch.reducerInputFields && ch.reducerInputFields.length > 0) ||
+          (ch.reducerActions && ch.reducerActions.length > 0),
+      );
+      const isCustomArray = Boolean(isCustomType && customTypeMatch && ch.type === "array");
+      if (isCustomArray && customTypeMatch) {
+        prevType = customTypeMatch.endsWith("[]") ? customTypeMatch : `${customTypeMatch}[]`;
+        updateType =
+          codeUsesActionUpdates(ch.customReducerCode) || hasExtraInputs
+            ? `${toPascalCase(ch.key)}ChannelUpdate`
+            : prevType;
+      } else if (isCustomType && customTypeMatch) {
         prevType = customTypeMatch;
         updateType = `${customTypeMatch}Update`;
       } else if (ch.type === "string") {
         prevType = "string";
-        updateType = codeUsesActionUpdates(ch.customReducerCode)
-          ? "StringChannelUpdate"
-          : "string";
+        updateType =
+          codeUsesActionUpdates(ch.customReducerCode) || hasExtraInputs
+            ? "StringChannelUpdate"
+            : "string";
       } else if (ch.type === "number") {
         prevType = "number";
-        updateType = codeUsesActionUpdates(ch.customReducerCode)
-          ? "NumberChannelUpdate"
-          : "number";
+        updateType =
+          codeUsesActionUpdates(ch.customReducerCode) || hasExtraInputs
+            ? "NumberChannelUpdate"
+            : "number";
       } else if (ch.type === "boolean") {
         prevType = "boolean";
-        updateType = codeUsesActionUpdates(ch.customReducerCode)
-          ? "BooleanChannelUpdate"
-          : "boolean";
+        updateType =
+          codeUsesActionUpdates(ch.customReducerCode) || hasExtraInputs
+            ? "BooleanChannelUpdate"
+            : "boolean";
       } else if (ch.type === "array") {
         prevType = "string[]";
-        updateType = "string[]";
+        updateType =
+          codeUsesActionUpdates(ch.customReducerCode) || hasExtraInputs
+            ? `${toPascalCase(ch.key)}ChannelUpdate`
+            : "string[]";
       } else if (ch.type === "object" || ch.type === "json") {
         prevType = "Record<string, string>";
-        updateType = "Record<string, string>";
+        updateType =
+          codeUsesActionUpdates(ch.customReducerCode) || hasExtraInputs
+            ? `${toPascalCase(ch.key)}ChannelUpdate`
+            : "Record<string, string>";
       }
 
       const customFn = normalizeReducerCode(
@@ -276,11 +345,15 @@ export const ${reducerName} = addMessages;
       );
 
       const imports: string[] = [];
-      if (updateType.endsWith("ChannelUpdate")) {
-        imports.push(`import type { ${updateType} } from "../state";`);
-      }
       if (isCustomType && customTypeMatch) {
-        imports.push(`import type { ${customTypeMatch}, ${updateType} } from "../state";`);
+        if (isCustomArray) {
+          const typeDeps = updateType !== prevType ? `${customTypeMatch}, ${updateType}` : customTypeMatch;
+          imports.push(`import type { ${typeDeps} } from "../state";`);
+        } else {
+          imports.push(`import type { ${customTypeMatch}, ${updateType} } from "../state";`);
+        }
+      } else if (updateType.endsWith("ChannelUpdate")) {
+        imports.push(`import type { ${updateType} } from "../state";`);
       }
       const msgImports = buildLangChainMessageImports(
         customFn,
@@ -312,7 +385,10 @@ export function ${reducerName}(
 ): ${customTypeMatch} {
   const initial = { ...prev };
   if (typeof next === "object" && next !== null) {
-    const payload = "value" in next && typeof next.value === "object" && next.value !== null ? next.value : next;
+    const payload =
+      "payload" in next && typeof next.payload === "object" && next.payload !== null
+        ? ("value" in next.payload && typeof next.payload.value === "object" && next.payload.value !== null ? next.payload.value : next.payload)
+        : ("value" in next && typeof next.value === "object" && next.value !== null ? next.value : next);
     return { ...initial, ...payload };
   }
   return initial;

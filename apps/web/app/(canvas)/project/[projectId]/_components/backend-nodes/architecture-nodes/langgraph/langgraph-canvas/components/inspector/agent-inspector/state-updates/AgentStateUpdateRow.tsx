@@ -502,9 +502,9 @@ export function AgentStateUpdateRow({
               <>
                 Dispatches:{" "}
                 <span className="text-amber-300 font-bold">
-                  &#123; action: &quot;{su.action}&quot;, value:{" "}
+                  &#123; action: &quot;{su.action}&quot;, payload: &#123; value:{" "}
                   <span className="text-purple-300">{valueDisplay}</span>{" "}
-                  &#125;
+                  &#125; &#125;
                 </span>{" "}
                 ➔{" "}
                 <span className="text-sky-300 font-bold">

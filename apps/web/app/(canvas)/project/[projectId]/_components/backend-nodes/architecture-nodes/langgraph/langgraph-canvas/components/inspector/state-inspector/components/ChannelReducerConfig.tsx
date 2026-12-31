@@ -11,8 +11,9 @@ import {
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import { Label } from "@workspace/ui/components/label";
-import { LocalInput, LocalTextarea } from "../../../../../../common";
-import { ReducerTsDiagnosticsBanner } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/components/TsDiagnosticsBanner";
+import { LocalInput } from "../../../../../../common";
+import { ReducerCodeEditor } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/components/ReducerCodeEditor";
+import { ReducerInputFieldsSection } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/components/ReducerInputFieldsSection";
 import {
   BUILT_IN_REDUCERS,
   REDUCER_CODE_PRESETS,
@@ -136,10 +137,16 @@ export function ChannelReducerConfig({
         : "(prev, next) => addMessages(prev, next)";
     }
     if (activeSchema) {
+      const isLegacyGeneratedTemplate = Boolean(
+        raw &&
+          ((raw.includes("const isObj = (v) =>") && !raw.includes("next.payload")) ||
+            raw.includes("if (m == null) {\n      items.push(m);")),
+      );
       const isSchemaAware = Boolean(
         raw &&
           raw.trim().length > 0 &&
           raw.includes("action") &&
+          !isLegacyGeneratedTemplate &&
           isReducerCodeCompatibleWithType(raw, ch.type) &&
           raw !== REDUCER_CODE_PRESETS.object &&
           (raw.includes("Initial shape guaranteed by type schema") ||
@@ -151,10 +158,16 @@ export function ChannelReducerConfig({
       return getSuggestedReducerCodeForChannelType(ch.type, activeSchema);
     }
 
+    const isLegacyGeneratedTemplate = Boolean(
+      raw &&
+        ((raw.includes("const isObj = (v) =>") && !raw.includes("next.payload")) ||
+          raw.includes("if (m == null) {\n      items.push(m);")),
+    );
     if (
       raw &&
       raw.trim().length > 0 &&
       raw.includes("action") &&
+      !isLegacyGeneratedTemplate &&
       isReducerCodeCompatibleWithType(raw, ch.type)
     ) {
       return raw;
@@ -211,7 +224,12 @@ export function ChannelReducerConfig({
     }
 
     const raw = ch.customReducerCode || matchedCustom?.code;
-    const isLegacyOrEmpty = !raw || !raw.includes("action");
+    const isLegacyGeneratedTemplate = Boolean(
+      raw &&
+        ((raw.includes("const isObj = (v) =>") && !raw.includes("next.payload")) ||
+          raw.includes("if (m == null) {\n      items.push(m);")),
+    );
+    const isLegacyOrEmpty = !raw || !raw.includes("action") || isLegacyGeneratedTemplate;
     const isTypeMismatch = Boolean(
       raw && !isReducerCodeCompatibleWithType(raw, ch.type),
     );
@@ -395,11 +413,11 @@ export function ChannelReducerConfig({
       )}
 
       {/* ── Reducer Function Name (Derived automatically as <statevar>Reducer) ── */}
-      <div className="flex items-center justify-between py-1 px-2.5 rounded-lg bg-purple-500/10 border border-purple-500/20 text-xs">
+      <div className="flex items-center justify-between py-1 px-2.5 rounded-lg bg-secondary/20 border border-border/60 text-xs">
         <span className="text-[10px] text-muted-foreground font-mono">Reducer:</span>
         <Badge
           variant="secondary"
-          className="text-[10px] h-5 px-2 font-mono font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30"
+          className="text-[10px] h-5 px-2 font-mono font-semibold bg-secondary/60 text-foreground border border-border/60"
         >
           {reducerName}
         </Badge>
@@ -424,7 +442,7 @@ export function ChannelReducerConfig({
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between flex-wrap gap-1">
           <Label className="text-[9px] text-muted-foreground font-mono flex items-center gap-1">
-            <Wand2 className="w-2.5 h-2.5 text-purple-400" />
+            <Wand2 className="w-2.5 h-2.5 text-muted-foreground" />
             Action Templates for {ch.customTypeName || activeSchema?.name || ch.type || "variable"}
           </Label>
           <div className="flex items-center gap-1 flex-wrap">
@@ -433,7 +451,7 @@ export function ChannelReducerConfig({
                 <button
                   type="button"
                   onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.number)}
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                   title="Supports next.action: replace, increment, decrement, reset, default"
                 >
                   ⚡ Actions (inc/dec/reset/replace)
@@ -445,7 +463,12 @@ export function ChannelReducerConfig({
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
   const action = next?.action;
 
-  const rawValue = next !== null && typeof next === "object" && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
+    ? payloadObj.value
+    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
   const numValue = Number(rawValue);
   const isValidNum = !Number.isNaN(numValue) && rawValue !== undefined && rawValue !== null;
 
@@ -467,7 +490,7 @@ export function ChannelReducerConfig({
   return current;
 }`)
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                   title="Sum incoming numbers with action === replace support"
                 >
                   ⚡ Sum (prev + next)
@@ -479,7 +502,12 @@ export function ChannelReducerConfig({
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
   const action = next?.action;
 
-  const rawValue = next !== null && typeof next === "object" && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
+    ? payloadObj.value
+    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
   const numValue = Number(rawValue);
   const isValidNum = !Number.isNaN(numValue) && rawValue !== undefined && rawValue !== null;
 
@@ -493,7 +521,7 @@ export function ChannelReducerConfig({
   return current;
 }`)
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                   title="Last value overwrites previous"
                 >
                   ⚡ Replace Only
@@ -526,12 +554,14 @@ export function ChannelReducerConfig({
                   type="button"
                   onClick={() =>
                     handleApplyPreset(
-                      ch.type === "messages"
-                        ? REDUCER_CODE_PRESETS.chat
-                        : REDUCER_CODE_PRESETS.array,
+                      activeSchema
+                        ? getSuggestedReducerCodeForChannelType(ch.type, activeSchema)
+                        : ch.type === "messages"
+                          ? REDUCER_CODE_PRESETS.chat
+                          : REDUCER_CODE_PRESETS.array,
                     )
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                   title="Supports next.action: replace, clear/reset, default append"
                 >
                   ⚡ Actions (append/replace/clear)
@@ -542,23 +572,27 @@ export function ChannelReducerConfig({
                     handleApplyPreset(`(prev, next) => {
   const action = next?.action;
   const prevArr = Array.isArray(prev) ? prev : [];
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const incoming = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
+    ? payloadObj.value
+    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
 
   // 1. Default update: append items
   if (!action || action === "" || action === "default") {
-    const incoming = next?.value !== undefined ? next.value : next;
     return [...prevArr, ...(Array.isArray(incoming) ? incoming : (incoming != null ? [incoming] : []))];
   }
 
   // 2. Action: replace
   if (action === "replace") {
-    const incoming = next?.value !== undefined ? next.value : next;
     return Array.isArray(incoming) ? incoming : (incoming != null ? [incoming] : []);
   }
 
   return prevArr;
 }`)
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                   title="Append items with action === replace support"
                 >
                   ⚡ Append Only
@@ -585,7 +619,7 @@ export function ChannelReducerConfig({
                     <button
                       type="button"
                       onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.object)}
-                      className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                      className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                       title="Untyped generic dictionary merge fallback"
                     >
                       ⚡ Generic Object
@@ -596,7 +630,7 @@ export function ChannelReducerConfig({
                     <button
                       type="button"
                       onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.object)}
-                      className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
+                      className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                       title="Supports next.action: replace, reset/clear, default merge"
                     >
                       ⚡ Actions (merge/replace/reset)
@@ -607,20 +641,25 @@ export function ChannelReducerConfig({
                         handleApplyPreset(`(prev, next) => {
   const current = (prev && typeof prev === "object" && !Array.isArray(prev)) ? prev : {};
   const action = next?.action;
+  const payloadObj = (next && typeof next === "object" && next.payload && typeof next.payload === "object")
+    ? next.payload
+    : next;
+  const incoming = (payloadObj && typeof payloadObj === "object" && "value" in payloadObj && typeof payloadObj.value === "object" && payloadObj.value !== null)
+    ? payloadObj.value
+    : (payloadObj && typeof payloadObj === "object" ? payloadObj : {});
 
   if (!action || action === "" || action === "default") {
-    const incoming = (next?.value && typeof next.value === "object") ? next.value : (next && typeof next === "object" ? next : {});
     return { ...current, ...incoming };
   }
 
   if (action === "replace") {
-    return (next?.value && typeof next.value === "object") ? next.value : (next && typeof next === "object" ? next : {});
+    return incoming;
   }
 
   return current;
 }`)
                       }
-                      className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                      className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                       title="Shallow merge dictionary keys"
                     >
                       ⚡ Shallow Merge
@@ -635,7 +674,7 @@ export function ChannelReducerConfig({
                 <button
                   type="button"
                   onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.string)}
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                   title="Supports next.action: concat/append (default), prepend, replace/set, reset/clear"
                 >
                   ⚡ Actions (concat/prepend/replace/clear)
@@ -646,12 +685,17 @@ export function ChannelReducerConfig({
                     handleApplyPreset(`(prev, next) => {
   const current = typeof prev === "string" ? prev : "";
   const action = next?.action;
-  const rawValue = next !== null && typeof next === "object" && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
+    ? payloadObj.value
+    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
   const incoming = rawValue !== undefined && rawValue !== null ? String(rawValue) : "";
 
   // 1. Default update: concat with separator
   if (!action || action === "" || action === "default") {
-    const sep = next?.separator !== undefined ? String(next.separator) : " ";
+    const sep = payloadObj !== null && typeof payloadObj === "object" && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : " ";
     return current ? \`\${current}\${sep}\${incoming}\` : incoming;
   }
 
@@ -668,7 +712,7 @@ export function ChannelReducerConfig({
   return current;
 }`)
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                   title="Concatenate strings with custom separator (defaults to space)"
                 >
                   ⚡ Concat (with separator)
@@ -678,7 +722,12 @@ export function ChannelReducerConfig({
                   onClick={() =>
                     handleApplyPreset(`(prev, next) => {
   const action = next?.action;
-  const rawValue = next !== null && typeof next === "object" && "value" in next ? next.value : next;
+  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
+    ? next.payload
+    : next;
+  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
+    ? payloadObj.value
+    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
   const incoming = rawValue !== undefined && rawValue !== null ? String(rawValue) : "";
 
   // Overwrite current value with incoming
@@ -691,7 +740,7 @@ export function ChannelReducerConfig({
   return typeof prev === "string" ? prev : "";
 }`)
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                   title="Last value overwrites previous string (no concatenation)"
                 >
                   ⚡ Replace Only
@@ -703,7 +752,7 @@ export function ChannelReducerConfig({
               <button
                 type="button"
                 onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.boolean)}
-                className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
+                className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                 title="Supports next.action: replace, toggle, reset, default"
               >
                 ⚡ Actions (toggle/replace/reset)
@@ -738,27 +787,39 @@ export function ChannelReducerConfig({
           </div>
         </div>
 
-        {/* ── Code Editor Textarea ── */}
-        <LocalTextarea
-          className="min-h-[280px] h-[340px] text-xs font-mono bg-background leading-relaxed p-2.5 border-purple-500/30 focus-visible:ring-purple-500/40 resize-y"
-          placeholder="(prev, next) => next"
-          value={customCode}
-          onChange={(e) => handleCodeChange(e.target.value)}
-          debounceMs={150}
+        <ReducerInputFieldsSection
+          variableType={ch.type === "messages" ? "BaseMessage[]" : ch.type}
+          actions={ch.reducerActions ?? extractActionsFromReducerCode(customCode)}
+          onActionsChange={(nextActions) =>
+            onUpdateField(idx, { reducerActions: nextActions })
+          }
+          fields={ch.reducerInputFields || []}
+          onChange={(nextFields) =>
+            onUpdateField(idx, { reducerInputFields: nextFields })
+          }
         />
 
-        <ReducerTsDiagnosticsBanner
+        {/* ── Framed Typed Reducer Code Editor (matching TransformerConfig) ── */}
+        <ReducerCodeEditor
           modelKey={`lg-channel-${ch.key}`}
           reducerName={`${ch.key || "channel"}Reducer`}
+          channelKey={ch.key || "channel"}
+          channelType={ch.type || "string"}
+          customTypeName={ch.customTypeName || activeSchema?.name}
           code={customCode}
-          fieldType={ch.type}
+          onChange={handleCodeChange}
+          packageImports={ch.packageImports}
+          reducerType={ch.reducer}
+          reducerActions={ch.reducerActions}
+          reducerInputFields={ch.reducerInputFields}
+          placeholder="return next;"
         />
 
         {/* ── Auto-Detected Actions Live Validation Box ── */}
-        <div className="flex flex-col gap-1.5 p-2.5 rounded-lg bg-purple-500/[0.07] border border-purple-500/25 text-xs">
+        <div className="flex flex-col gap-1.5 p-2.5 rounded-lg bg-secondary/15 border border-border/60 text-xs">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-purple-300 font-mono text-[10px] font-semibold">
-              <Sparkles className="w-3 h-3 text-purple-400 shrink-0" />
+            <div className="flex items-center gap-1.5 text-foreground font-mono text-[10px] font-semibold">
+              <Sparkles className="w-3 h-3 text-muted-foreground shrink-0" />
               <span>Auto-Detected Actions ({detectedActions.length})</span>
             </div>
             <span className="text-[9px] text-muted-foreground font-mono">
@@ -770,7 +831,7 @@ export function ChannelReducerConfig({
             {/* Always display default / direct update badge first */}
             <Badge
               variant="outline"
-              className="text-[9px] font-mono px-2 py-0.5 border border-purple-500/40 bg-purple-500/10 text-purple-200"
+              className="text-[9px] font-mono px-2 py-0.5 border border-border/60 bg-secondary/40 text-foreground"
               title="Default update: passes value directly when action is empty or default"
             >
               <span className="font-semibold">default</span>
@@ -802,31 +863,31 @@ export function ChannelReducerConfig({
       </div>
 
       {/* ── Explanation Banner: How Nodes Dispatch ── */}
-      <div className="flex flex-col gap-1 p-2 rounded-lg bg-purple-500/[0.05] border border-purple-500/20 text-xs">
-        <div className="flex items-center gap-1.5 text-purple-300 font-mono text-[10px] font-semibold">
-          <Info className="w-3 h-3 text-purple-400 shrink-0" />
+      <div className="flex flex-col gap-1 p-2 rounded-lg bg-secondary/15 border border-border/60 text-xs">
+        <div className="flex items-center gap-1.5 text-foreground font-mono text-[10px] font-semibold">
+          <Info className="w-3 h-3 text-muted-foreground shrink-0" />
           <span>How graph nodes update this state variable:</span>
         </div>
         <div className="grid grid-cols-1 gap-1 text-[9px] font-mono text-muted-foreground pt-0.5">
           <div className="flex items-start gap-1">
-            <span className="text-purple-400 shrink-0">•</span>
+            <span className="text-muted-foreground shrink-0">•</span>
             <span>
               <strong className="text-foreground">Default update:</strong> Node returns{" "}
-              <code className="text-purple-300 bg-background/60 px-1 py-0.5 rounded">
+              <code className="text-foreground bg-background/60 border border-border/40 px-1 py-0.5 rounded">
                 {"{"} {ch.key || "var"}: {ch.type === "number" ? 1 : ch.type === "messages" ? "[newMsg]" : "value"} {"}"}
               </code>{" "}
-              (executes <code className="text-purple-300">!action || action === &quot;default&quot;</code>)
+              (executes <code className="text-foreground">!action || action === &quot;default&quot;</code>)
             </span>
           </div>
           <div className="flex items-start gap-1">
-            <span className="text-purple-400 shrink-0">•</span>
+            <span className="text-muted-foreground shrink-0">•</span>
             <span>
               <strong className="text-foreground">Action dispatch:</strong> Node returns{" "}
-              <code className="text-purple-300 bg-background/60 px-1 py-0.5 rounded">
-                {"{"} {ch.key || "var"}: {"{"} action: &quot;replace&quot;, value: ... {"}"} {"}"}
+              <code className="text-foreground bg-background/60 border border-border/40 px-1 py-0.5 rounded">
+                {"{"} {ch.key || "var"}: {"{"} action: &quot;replace&quot;, payload: {"{"} value: ... {"}"} {"}"} {"}"}
               </code>{" "}
               or{" "}
-              <code className="text-purple-300 bg-background/60 px-1 py-0.5 rounded">
+              <code className="text-foreground bg-background/60 border border-border/40 px-1 py-0.5 rounded">
                 {"{"} {ch.key || "var"}: {"{"} action: &quot;{ch.type === "number" ? "increment" : ch.type === "messages" ? "clear" : "reset"}&quot;{"}"} {"}"}
               </code>
             </span>

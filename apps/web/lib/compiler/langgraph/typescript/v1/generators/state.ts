@@ -24,6 +24,12 @@ function normalizeReducerCode(code: string, updateType?: string, typeName?: stri
     `const action = typeof next === "object" && next !== null && "action" in next ? next.action : undefined;`,
   );
 
+  // Type-safe guard for payload checking without any/as
+  fn = fn.replace(
+    /typeof\s+next\s*===\s*"object"\s*&&\s*next\s*!==\s*null\s*&&\s*typeof\s+next\.payload\s*===\s*"object"/g,
+    `typeof next === "object" && next !== null && "payload" in next && typeof next.payload === "object"`,
+  );
+
   // Type-safe guard for separator without any/as
   fn = fn.replace(
     /next\?\.separator\s*!==\s*undefined\s*\?\s*String\(next\.separator\)\s*:\s*""/g,
@@ -50,7 +56,7 @@ function normalizeReducerCode(code: string, updateType?: string, typeName?: stri
     );
     fn = fn.replace(
       /const\s+rawPayload\s*=[\s\S]*?const\s*\{\s*action:\s*_action\s*,\s*\.\.\.payload\s*\}\s*=\s*rawPayload;/g,
-      `const payload: Partial<${typeName}> = typeof next === "object" && next !== null && "value" in next && typeof next.value === "object" && next.value !== null ? next.value : (typeof next === "object" && next !== null ? next : {});`,
+      `const payload: Partial<${typeName}> = typeof next === "object" && next !== null && "payload" in next && typeof next.payload === "object" && next.payload !== null ? ("value" in next.payload && typeof next.payload.value === "object" && next.payload.value !== null ? next.payload.value : next.payload) : (typeof next === "object" && next !== null && "value" in next && typeof next.value === "object" && next.value !== null ? next.value : (typeof next === "object" && next !== null ? next : {}));`,
     );
     fn = fn.replace(
       /const\s+initial\s*=\s*\{/g,
@@ -118,6 +124,53 @@ export function buildStateFile(ctx: CompileContext): string {
     });
   }
 
+  const mapInputFieldTsType = (rawType?: string): string => {
+    const t = (rawType || "string").trim();
+    const lower = t.toLowerCase();
+    if (lower === "array") return "string[]";
+    if (lower === "object" || lower === "json") return "Record<string, string>";
+    return t;
+  };
+
+  const collectExtraFieldsForMatchingChannels = (
+    predicate: (ch: CompileContext["input"]["stateChannels"][number]) => boolean,
+    builtInNames: Set<string>,
+    indent: string = "    ",
+  ): string => {
+    const seen = new Set<string>(builtInNames);
+    const lines: string[] = [];
+    for (const ch of ctx.input.stateChannels) {
+      if (!predicate(ch) || !Array.isArray(ch.reducerInputFields)) continue;
+      for (const f of ch.reducerInputFields) {
+        const name = f.name?.trim();
+        if (!name || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) || seen.has(name)) continue;
+        seen.add(name);
+        lines.push(`${indent}${name}${f.required ? "" : "?"}: ${mapInputFieldTsType(f.type)};`);
+      }
+    }
+    return lines.length > 0 ? `\n${lines.join("\n")}` : "";
+  };
+
+  const collectActionEnumForMatchingChannels = (
+    predicate: (ch: CompileContext["input"]["stateChannels"][number]) => boolean,
+  ): string => {
+    const actions = new Set<string>();
+    for (const ch of ctx.input.stateChannels) {
+      if (!predicate(ch) || !Array.isArray(ch.reducerActions)) continue;
+      for (const a of ch.reducerActions) {
+        const clean = a.trim();
+        if (clean && /^[A-Za-z0-9_.-]+$/.test(clean)) {
+          actions.add(clean);
+        }
+      }
+    }
+    return actions.size > 0
+      ? Array.from(actions)
+          .map((a) => JSON.stringify(a))
+          .join(" | ")
+      : "string";
+  };
+
   // Generate interface / type definitions for all defined custom types
   const customTypeDefs: string[] = [];
   for (const ct of customTypes) {
@@ -126,6 +179,22 @@ export function buildStateFile(ctx: CompileContext): string {
       continue;
     }
     const typeName = ct.name.trim();
+    const matchesCt = (ch: CompileContext["input"]["stateChannels"][number]) =>
+      ch.customTypeName === typeName ||
+      (Boolean(ct.id) && ch.customTypeId === ct.id) ||
+      ch.customTypeSchema?.name === typeName;
+    const ctActionType = collectActionEnumForMatchingChannels(matchesCt);
+    const ctExtraPayloadFields = collectExtraFieldsForMatchingChannels(
+      matchesCt,
+      new Set(["action", "value"]),
+      "    ",
+    );
+    const ctExtraTopFields = collectExtraFieldsForMatchingChannels(
+      matchesCt,
+      new Set(["action", "value"]),
+      "  ",
+    );
+
     if (ct.kind === "enum") {
       const vals = ct.enumValues || [];
       const enumLines = vals.map((v) => `  ${v} = "${v}",`).join("\n");
@@ -145,7 +214,7 @@ export function buildStateFile(ctx: CompileContext): string {
           .join("\n");
         customTypeDefs.push(`export type ${typeName} = {\n${fieldLines}\n};`);
       }
-      customTypeDefs.push(`export type ${typeName}Update = Partial<${typeName}> & {\n  action?: string;\n  value?: Partial<${typeName}>;\n};`);
+      customTypeDefs.push(`export type ${typeName}Update = Partial<${typeName}> & {\n  action?: ${ctActionType};\n  payload?: {\n    value?: Partial<${typeName}>;${ctExtraPayloadFields}\n  };\n  value?: Partial<${typeName}>;${ctExtraTopFields}\n};`);
     } else {
       const fields = ct.fields || [];
       const fieldLines = fields
@@ -157,7 +226,7 @@ export function buildStateFile(ctx: CompileContext): string {
         })
         .join("\n");
       customTypeDefs.push(`export interface ${typeName} {\n${fieldLines}\n}`);
-      customTypeDefs.push(`export type ${typeName}Update = Partial<${typeName}> & {\n  action?: string;\n  value?: Partial<${typeName}>;\n};`);
+      customTypeDefs.push(`export type ${typeName}Update = Partial<${typeName}> & {\n  action?: ${ctActionType};\n  payload?: {\n    value?: Partial<${typeName}>;${ctExtraPayloadFields}\n  };\n  value?: Partial<${typeName}>;${ctExtraTopFields}\n};`);
     }
   }
 
@@ -168,6 +237,9 @@ export function buildStateFile(ctx: CompileContext): string {
       code.includes(".action") ||
       code.includes('"action"') ||
       code.includes("'action'") ||
+      code.includes(".payload") ||
+      code.includes('"payload"') ||
+      code.includes("'payload'") ||
       code.includes(".amount") ||
       code.includes('"amount"') ||
       code.includes("'amount'") ||
@@ -177,48 +249,179 @@ export function buildStateFile(ctx: CompileContext): string {
     );
   };
 
-  const needsStringUpdate = ctx.input.stateChannels.some(
-    (c) => c.type === "string" && codeUsesActionUpdates(c.customReducerCode),
-  );
-  const needsNumberUpdate = ctx.input.stateChannels.some(
-    (c) => c.type === "number" && codeUsesActionUpdates(c.customReducerCode),
-  );
-  const needsBooleanUpdate = ctx.input.stateChannels.some(
-    (c) => c.type === "boolean" && codeUsesActionUpdates(c.customReducerCode),
-  );
+  const hasChannelActionConfig = (
+    c: CompileContext["input"]["stateChannels"][number],
+  ): boolean =>
+    codeUsesActionUpdates(c.customReducerCode) ||
+    Boolean(c.reducerInputFields && c.reducerInputFields.length > 0) ||
+    Boolean(c.reducerActions && c.reducerActions.length > 0);
+
+  const collectExtraFields = (
+    channelType: string,
+    builtInNames: Set<string>,
+    indent: string = "    ",
+  ): string =>
+    collectExtraFieldsForMatchingChannels(
+      (ch) => ch.type === channelType,
+      builtInNames,
+      indent,
+    );
+
+  const collectActionEnumType = (channelType: string): string =>
+    collectActionEnumForMatchingChannels((ch) => ch.type === channelType);
+
+  const stringActionType = collectActionEnumType("string");
+  const numberActionType = collectActionEnumType("number");
+  const booleanActionType = collectActionEnumType("boolean");
+  const messageActionType = collectActionEnumType("messages");
+
+  const extraStringPayloadFields = collectExtraFields("string", new Set(["action", "value", "separator"]), "    ");
+  const extraStringTopFields = collectExtraFields("string", new Set(["action", "value", "separator"]), "  ");
+  const extraNumberPayloadFields = collectExtraFields("number", new Set(["action", "value", "amount"]), "    ");
+  const extraNumberTopFields = collectExtraFields("number", new Set(["action", "value", "amount"]), "  ");
+  const extraBooleanPayloadFields = collectExtraFields("boolean", new Set(["action", "value"]), "    ");
+  const extraBooleanTopFields = collectExtraFields("boolean", new Set(["action", "value"]), "  ");
+  const msgBuiltInSet = new Set([
+    "id",
+    "action",
+    "index",
+    "role",
+    "sender",
+    "content",
+    "text",
+    "delta",
+    "chunk",
+    "done",
+    "streaming",
+    "value",
+    "additional_kwargs",
+    "getType",
+    "_getType",
+  ]);
+  const extraMessagePayloadFields = collectExtraFields("messages", msgBuiltInSet, "  ");
+  const extraMessageTopFields = collectExtraFields("messages", msgBuiltInSet, "  ");
 
   const needsMessagesUpdate = ctx.input.stateChannels.some(
     (c) =>
       (c.key === "messages" || c.type === "messages" || c.reducer === "add_messages") &&
       c.reducer === "custom" &&
-      codeUsesActionUpdates(c.customReducerCode),
+      hasChannelActionConfig(c),
   );
 
   const primitiveUpdateDefs: string[] = [
     `export type StringChannelUpdate = string | {
-  action?: string;
+  action?: ${stringActionType};
+  payload?: {
+    value?: string;
+    separator?: string;${extraStringPayloadFields}
+  };
   value?: string;
-  separator?: string;
+  separator?: string;${extraStringTopFields}
 };`,
     `export type NumberChannelUpdate = number | {
-  action?: string;
+  action?: ${numberActionType};
+  payload?: {
+    value?: number;
+    amount?: number;${extraNumberPayloadFields}
+  };
   value?: number;
-  amount?: number;
+  amount?: number;${extraNumberTopFields}
 };`,
     `export type BooleanChannelUpdate = boolean | {
-  action?: string;
-  value?: boolean;
+  action?: ${booleanActionType};
+  payload?: {
+    value?: boolean;${extraBooleanPayloadFields}
+  };
+  value?: boolean;${extraBooleanTopFields}
 };`,
   ];
 
+  // Generate per-channel update types for array / object channels that use actions or defined input fields
+  for (const ch of ctx.input.stateChannels) {
+    if (
+      (ch.type === "array" || ch.type === "object") &&
+      (ch.reducer === "custom" || Boolean(ch.customReducerCode)) &&
+      hasChannelActionConfig(ch)
+    ) {
+      const pascalKey = toPascalCase(ch.key);
+      const customTypeMatch =
+        ch.customTypeName ||
+        (ch.customTypeId && customTypes.find((t) => t.id === ch.customTypeId)?.name) ||
+        ch.customTypeSchema?.name;
+      const baseTsType =
+        ch.type === "array"
+          ? customTypeMatch
+            ? customTypeMatch.endsWith("[]")
+              ? customTypeMatch
+              : `${customTypeMatch}[]`
+            : "string[]"
+          : customTypeMatch || "Record<string, string>";
+      const itemTsType = baseTsType.endsWith("[]") ? baseTsType.slice(0, -2) : undefined;
+      const valueType = itemTsType ? `${baseTsType} | ${itemTsType}` : `Partial<${baseTsType}>`;
+      const chActionType = collectActionEnumForMatchingChannels((c) => c.key === ch.key);
+      const chBuiltIns = new Set(ch.type === "array" ? ["action", "value", "index", "id"] : ["action", "value"]);
+      const chExtraPayload = collectExtraFieldsForMatchingChannels((c) => c.key === ch.key, chBuiltIns, "    ");
+      const chExtraTop = collectExtraFieldsForMatchingChannels((c) => c.key === ch.key, chBuiltIns, "  ");
+      const arrayMetaPayload = ch.type === "array" ? "\n    index?: number;\n    id?: string | number;" : "";
+      const arrayMetaTop = ch.type === "array" ? "\n  index?: number;\n  id?: string | number;" : "";
+      primitiveUpdateDefs.push(
+        `export type ${pascalKey}ChannelUpdate = ${baseTsType} | {
+  action?: ${chActionType};
+  payload?: {
+    value?: ${valueType};${arrayMetaPayload}${chExtraPayload}
+  };
+  value?: ${valueType};${arrayMetaTop}${chExtraTop}
+};`,
+      );
+    }
+  }
+
   if (needsMessagesUpdate) {
-    primitiveUpdateDefs.push(`export type MessagesChannelUpdate =
+    primitiveUpdateDefs.push(`export interface ChatMessagePayload {
+  id?: string | number;
+  index?: number;
+  role?: string;
+  sender?: string;
+  content?: string;
+  text?: string;
+  delta?: string;
+  chunk?: string;
+  done?: boolean;
+  streaming?: boolean;
+  value?: BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string;
+  additional_kwargs?: Record<string, string | number | boolean>;${extraMessagePayloadFields}
+}
+
+export interface ChatMessageInput {
+  id?: string | number;
+  action?: ${messageActionType};
+  payload?: ChatMessagePayload;
+  index?: number;
+  role?: string;
+  sender?: string;
+  content?: string;
+  text?: string;
+  delta?: string;
+  chunk?: string;
+  done?: boolean;
+  streaming?: boolean;
+  value?: BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string;
+  additional_kwargs?: Record<string, string | number | boolean>;
+  getType?: () => string;
+  _getType?: () => string;${extraMessageTopFields}
+}
+
+export type MessagesChannelValue =
   | BaseMessage[]
   | BaseMessage
-  | {
-      action?: string;
-      value?: BaseMessage[] | BaseMessage;
-    };`);
+  | ChatMessageInput[]
+  | ChatMessageInput
+  | string[]
+  | string;
+
+export type MessagesChannelUpdate =
+  | MessagesChannelValue
+  | number;`);
   }
 
   const channelLines: string[] = [];
@@ -253,13 +456,19 @@ export function buildStateFile(ctx: CompileContext): string {
       json: customTypeMatch || "Record<string, string>",
       messages: "BaseMessage[]",
     };
-    const tsType = customTypeMatch || typeMap[ch.type] || "string";
+    const isCustomArray = Boolean(isCustomType && customTypeMatch && ch.type === "array");
+    const tsType = isCustomArray
+      ? customTypeMatch!.endsWith("[]")
+        ? customTypeMatch!
+        : `${customTypeMatch}[]`
+      : customTypeMatch || typeMap[ch.type] || "string";
 
     if (ch.key === "messages" || ch.type === "messages" || ch.reducer === "add_messages") {
       const isCustomMessages = ch.reducer === "custom" && Boolean(ch.customReducerCode);
-      const updateType = isCustomMessages && codeUsesActionUpdates(ch.customReducerCode)
-        ? "MessagesChannelUpdate"
-        : "BaseMessage[] | BaseMessage";
+      const updateType =
+        isCustomMessages && hasChannelActionConfig(ch)
+          ? "MessagesChannelUpdate"
+          : "BaseMessage[] | BaseMessage";
       channelLines.push(
         `  ${field}: Annotation<BaseMessage[], ${updateType}>({
     reducer: ${reducerName},
@@ -269,7 +478,7 @@ export function buildStateFile(ctx: CompileContext): string {
       continue;
     }
 
-    if (isCustomType && customTypeMatch) {
+    if (isCustomType && customTypeMatch && !isCustomArray) {
       const updateType = `${customTypeMatch}Update`;
       const defaultVal =
         ch.defaultValue !== undefined && ch.defaultValue !== ""
@@ -286,14 +495,16 @@ export function buildStateFile(ctx: CompileContext): string {
 
     if (ch.reducer === "custom" || ch.customReducerCode) {
       let updateType: string | undefined;
-      if (isCustomType && customTypeMatch) {
+      if (isCustomType && customTypeMatch && !isCustomArray) {
         updateType = `${customTypeMatch}Update`;
-      } else if (ch.type === "string" && codeUsesActionUpdates(ch.customReducerCode)) {
+      } else if (ch.type === "string" && hasChannelActionConfig(ch)) {
         updateType = "StringChannelUpdate";
-      } else if (ch.type === "number" && codeUsesActionUpdates(ch.customReducerCode)) {
+      } else if (ch.type === "number" && hasChannelActionConfig(ch)) {
         updateType = "NumberChannelUpdate";
-      } else if (ch.type === "boolean" && codeUsesActionUpdates(ch.customReducerCode)) {
+      } else if (ch.type === "boolean" && hasChannelActionConfig(ch)) {
         updateType = "BooleanChannelUpdate";
+      } else if ((ch.type === "array" || ch.type === "object") && hasChannelActionConfig(ch)) {
+        updateType = `${toPascalCase(ch.key)}ChannelUpdate`;
       }
 
       const defaultVal =

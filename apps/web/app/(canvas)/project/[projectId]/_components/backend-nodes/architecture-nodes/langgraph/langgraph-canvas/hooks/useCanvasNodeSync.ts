@@ -55,6 +55,10 @@ interface UseCanvasNodeSyncProps {
   setActiveSideTab: React.Dispatch<
     React.SetStateAction<"inspector" | "inputs" | "state" | "memory" | "testing">
   >;
+  setSelectedStateChannelIndex?: React.Dispatch<
+    React.SetStateAction<number | null>
+  >;
+  setStateFocusNonce?: React.Dispatch<React.SetStateAction<number>>;
   handleAddChannel: () => void;
   handleUpdateChannel?: (
     index: number,
@@ -114,6 +118,8 @@ export function useCanvasNodeSync({
   setMemoryConfig,
   setSelectedNodeId,
   setActiveSideTab,
+  setSelectedStateChannelIndex,
+  setStateFocusNonce,
   handleAddChannel,
   handleUpdateChannel,
   handleDeleteChannel,
@@ -200,9 +206,13 @@ export function useCanvasNodeSync({
                 setSelectedNodeId(NODE_ID_START);
                 setActiveSideTab("inputs");
               },
-              onOpenStateTab: () => {
+              onOpenStateTab: (channelIndex?: number) => {
                 setSelectedNodeId(NODE_ID_STATE_GLOBAL);
                 setActiveSideTab("state");
+                setSelectedStateChannelIndex?.(
+                  typeof channelIndex === "number" ? channelIndex : null,
+                );
+                setStateFocusNonce?.((count) => count + 1);
               },
               onOpenTestingTab: () => {
                 setSelectedNodeId(NODE_ID_START);
@@ -221,9 +231,13 @@ export function useCanvasNodeSync({
               ...n.data,
               stateChannels,
               customReducers,
-              onOpenStateTab: () => {
+              onOpenStateTab: (channelIndex?: number) => {
                 setSelectedNodeId(NODE_ID_STATE_GLOBAL);
                 setActiveSideTab("state");
+                setSelectedStateChannelIndex?.(
+                  typeof channelIndex === "number" ? channelIndex : null,
+                );
+                setStateFocusNonce?.((count) => count + 1);
               },
               onAddChannel: handleAddChannel,
               onUpdateChannel: handleUpdateChannel,
@@ -505,9 +519,13 @@ export function useCanvasNodeSync({
             label: "Global Graph State",
             stateChannels,
             customReducers,
-            onOpenStateTab: () => {
+            onOpenStateTab: (channelIndex?: number) => {
               setSelectedNodeId(NODE_ID_STATE_GLOBAL);
               setActiveSideTab("state");
+              setSelectedStateChannelIndex?.(
+                typeof channelIndex === "number" ? channelIndex : null,
+              );
+              setStateFocusNonce?.((count) => count + 1);
             },
             onAddChannel: handleAddChannel,
             onUpdateChannel: handleUpdateChannel,
@@ -613,5 +631,7 @@ export function useCanvasNodeSync({
     setEdges,
     setSelectedNodeId,
     setActiveSideTab,
+    setSelectedStateChannelIndex,
+    setStateFocusNonce,
   ]);
 }
