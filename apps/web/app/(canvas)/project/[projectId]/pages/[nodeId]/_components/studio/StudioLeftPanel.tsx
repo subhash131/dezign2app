@@ -7,6 +7,7 @@ import {
   LEGO_COMPONENT_REGISTRY,
   LEGO_PALETTE_CATEGORIES,
   LegoComponentSpec,
+  SectionTypeMismatch,
   StudioFrameNode,
   StudioNode,
   findStudioNodeById,
@@ -19,6 +20,7 @@ import { Input } from "@workspace/ui/components/input";
 import { Badge } from "@workspace/ui/components/badge";
 import { ScrollArea } from "@workspace/ui/components/scroll-area";
 import {
+  AlertCircle,
   Blocks,
   Box,
   ChevronDown,
@@ -53,6 +55,7 @@ interface StudioLeftPanelProps {
   appRouterEntries: AppRouterTreeEntry[];
   customComponents: CustomStudioComponent[];
   layoutNodeLabel?: string | null;
+  typeMismatches?: SectionTypeMismatch[];
   activeDrag?: ActiveStudioDrag | null;
   onActiveDragChange?: (drag: ActiveStudioDrag | null) => void;
   onSelectTargetNode: (nodeId: string) => void;
@@ -86,6 +89,7 @@ export function StudioLeftPanel({
   appRouterEntries,
   customComponents,
   layoutNodeLabel,
+  typeMismatches = [],
   activeDrag,
   onActiveDragChange,
   onSelectTargetNode,
@@ -239,6 +243,15 @@ export function StudioLeftPanel({
       : selectedNodeId === node.id;
     const isCollapsed = collapsedFrames.has(node.id);
     const isHidden = Boolean(node.hidden || node.visibilityRule?.studioHidden);
+    const nodeErrors = typeMismatches.filter(
+      (m) =>
+        m.studioNodeId === node.id ||
+        m.itemId === node.id ||
+        (!m.itemId &&
+          node.nodeType === "component" &&
+          m.itemName === (node.name || node.componentType)),
+    );
+    const hasError = nodeErrors.length > 0;
     const isOverlay =
       node.nodeType === "component" && node.interactionKind === "overlay";
     const dropPos =
@@ -373,9 +386,11 @@ export function StudioLeftPanel({
               "group pr-1.5 py-1 rounded-md text-[11px] flex items-center justify-between gap-1 cursor-pointer transition-colors border",
               isSelected
                 ? "bg-violet-600 border-violet-500 text-white"
-                : isChildrenSlot
-                  ? "bg-indigo-500/10 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/20"
-                  : "border-transparent hover:bg-accent/50 text-foreground/90",
+                : hasError
+                  ? "bg-destructive/10 border-destructive/35 text-foreground hover:bg-destructive/15"
+                  : isChildrenSlot
+                    ? "bg-indigo-500/10 text-indigo-300 border-indigo-500/30 hover:bg-indigo-500/20"
+                    : "border-transparent hover:bg-accent/50 text-foreground/90",
               isHidden && "opacity-55",
               dropPos === "inside" && "ring-1 ring-emerald-500 bg-emerald-500/15",
               dropPos === "before" && "border-t-2 border-t-violet-500 rounded-t-none",
@@ -421,6 +436,17 @@ export function StudioLeftPanel({
               <span className="truncate font-medium">
                 {node.label || node.name}
               </span>
+              {hasError && (
+                <span
+                  title={nodeErrors.map((e) => e.message).join("\n")}
+                  className={cn(
+                    "shrink-0 flex items-center",
+                    isSelected ? "text-red-200" : "text-destructive",
+                  )}
+                >
+                  <AlertCircle className="w-3 h-3" />
+                </span>
+              )}
               {isRoot && (
                 <span
                   className={cn(

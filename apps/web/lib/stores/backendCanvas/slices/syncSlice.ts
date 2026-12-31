@@ -1,4 +1,5 @@
 import { BackendNode, BackendEdge, BackendCanvasView } from "@/types/canvas";
+import type { StudioFrameNode } from "@workspace/canvas";
 import {
   BackendCanvasState,
   ActiveConfigItem,
@@ -13,11 +14,13 @@ import {
 export interface SyncSlice {
   projectId: string | null;
   schemaNodes: BackendNode[];
+  studioRootsByPageId: Record<string, StudioFrameNode>;
   canvasView: BackendCanvasView;
   activeConfigItem: ActiveConfigItem | null;
   isPreviewMode: boolean;
   setPreviewMode: (isPreviewMode: boolean) => void;
   setActiveConfigItem: (item: ActiveConfigItem | null) => void;
+  setStudioRootsByPageId: (roots: Record<string, StudioFrameNode>) => void;
   setSchemaNodes: (schemaNodes: BackendNode[]) => void;
   setNodesAndEdges: (
     nodes: BackendNode[],
@@ -146,12 +149,20 @@ export const createSyncSlice = (
 ): SyncSlice => ({
   projectId: null,
   schemaNodes: [],
+  studioRootsByPageId: {},
   canvasView: "architecture",
   activeConfigItem: null,
   isPreviewMode: false,
 
   setPreviewMode: (isPreviewMode) => set({ isPreviewMode }),
   setActiveConfigItem: (item) => set({ activeConfigItem: item }),
+  setStudioRootsByPageId: (roots) =>
+    set((state) => {
+      if (JSON.stringify(state.studioRootsByPageId) === JSON.stringify(roots)) {
+        return state;
+      }
+      return { studioRootsByPageId: roots };
+    }),
 
   setSchemaNodes: (schemaNodes) =>
     set((state) => {
@@ -278,6 +289,7 @@ export const createSyncSlice = (
       projectId,
       nodes: [],
       schemaNodes: [],
+      studioRootsByPageId: {},
       edges: [],
       endpoints: [],
       events: [],

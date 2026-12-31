@@ -19,7 +19,7 @@ import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backe
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
 import { Switch } from "@workspace/ui/components/switch";
-import { Repeat } from "lucide-react";
+import { AlertCircle, Repeat } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -98,8 +98,27 @@ export function InspectorDataTab({
     });
   };
 
+  const nodeTypeMismatches = typeMismatches.filter(
+    (m) =>
+      m.studioNodeId === selectedNode.id ||
+      m.itemId === selectedNode.id ||
+      (!m.itemId &&
+        selectedNode.nodeType === "component" &&
+        m.itemName === (selectedNode.name || selectedNode.componentType)),
+  );
+
   return (
     <div className="space-y-3">
+      {selectedNode.nodeType !== "component" && nodeTypeMismatches.length > 0 && (
+        <div className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[10px] text-destructive space-y-1">
+          {nodeTypeMismatches.map((m, idx) => (
+            <div key={`${m.kind}-${idx}`} className="flex items-start gap-1.5">
+              <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
+              <span>{m.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {selectedNode.nodeType === "children-slot" && (
         <div className="space-y-2">
           <Label className="text-[11px] font-semibold">

@@ -24,6 +24,7 @@ import {
   PendingIdentityProviderRemoval,
   CanvasSnapshotState,
 } from "@workspace/canvas/types";
+import type { StudioFrameNode } from "@workspace/canvas";
 import { NodeChange, EdgeChange, Connection } from "@xyflow/react";
 import { ArchitectureSnapshot, SchemaSnapshot } from "./history/types";
 
@@ -71,8 +72,10 @@ export interface BackendCanvasState {
   endpoints: EndpointWithNode[];
   events: EventWithNode[];
   identityProviders: IdentityProviderWithNode[];
+  studioRootsByPageId: Record<string, StudioFrameNode>;
   activeConfigItem: ActiveConfigItem | null;
   setActiveConfigItem: (item: ActiveConfigItem | null) => void;
+  setStudioRootsByPageId: (roots: Record<string, StudioFrameNode>) => void;
 
   // History / Undo / Redo (fully separated history managers for architecture and schema)
   architectureUndoStack: ArchitectureSnapshot[];

@@ -41,6 +41,7 @@ import {
   parseRouteWithQueryParams,
   getWebPageTypeMismatches,
   type SectionTypeMismatch,
+  type StudioFrameNode,
   parsePageRoute,
   normalizePageRoute,
   arePageRoutesEqual,
@@ -468,12 +469,16 @@ export const WebPageNode = React.memo(({
       );
     }),
   );
+  const studioRootFromStore = useBackendCanvasStore((s) => s.studioRootsByPageId?.[id]);
+  const studioRoot = studioRootFromStore || (data.studioRoot as StudioFrameNode | undefined);
+
   const typeMismatches = React.useMemo(
     () =>
       getWebPageTypeMismatches(data.sections || [], typeValidationNodes, data.localHooks, {
         endpoints,
+        studioRoot,
       }),
-    [data.sections, typeValidationNodes, data.localHooks, endpoints],
+    [data.sections, typeValidationNodes, data.localHooks, endpoints, studioRoot],
   );
   const hasTypeMismatch = typeMismatches.length > 0;
   const [mismatchMenuOpen, setMismatchMenuOpen] = React.useState(false);
@@ -481,9 +486,15 @@ export const WebPageNode = React.memo(({
   const handleOpenTypeMismatch = React.useCallback(
     (mismatch: SectionTypeMismatch) => {
       setMismatchMenuOpen(false);
+      if (mismatch.studioNodeId && projectId) {
+        router.push(
+          `/project/${projectId}/pages/${id}?mode=design&selected=${encodeURIComponent(mismatch.studioNodeId)}`,
+        );
+        return;
+      }
       setActiveConfigItem(resolveTypeMismatchConfigItem(id, mismatch));
     },
-    [id, setActiveConfigItem],
+    [id, projectId, router, setActiveConfigItem],
   );
 
   const stateStoreNodes = React.useMemo(
