@@ -7,7 +7,6 @@ export * from "./AiPanelHeader";
 export * from "./AgentTraceCard";
 export * from "./PlanStepsCard";
 export * from "./ToolActivityGroup";
-export * from "./MermaidDiagram";
 export * from "./AiPanelHistory";
 export * from "./AiPanelChatView";
 export * from "./MessageCheckpointBar";

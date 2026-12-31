@@ -24,7 +24,6 @@ import { useStudioMergedNodes } from "../hooks/useStudioMergedNodes";
 import { useLangGraphMergedNodes } from "../hooks/useLangGraphMergedNodes";
 import { useFullProjectSnapshot } from "../hooks/useFullProjectSnapshot";
 import { toast } from "sonner";
-import sdk from "@stackblitz/sdk";
 import {
   buildFileTree,
   getParentPaths,
@@ -286,7 +285,7 @@ export function CompiledCodeViewer({
     }
   };
 
-  const handleRunInCloud = () => {
+  const handleRunInCloud = async () => {
     if (files.length === 0) return;
 
     const fileMap: Record<string, string> = {};
@@ -302,6 +301,7 @@ export function CompiledCodeViewer({
       files[0]?.filename ||
       "README.md";
 
+    const { default: sdk } = await import("@stackblitz/sdk");
     sdk.openProject(
       {
         title: displayTitle,

@@ -12,10 +12,16 @@ const convexSiteUrl =
   process.env.CONVEX_SITE_URL ||
   (convexUrl ? convexUrl.replace(".convex.cloud", ".convex.site") : "");
 
-const convexAuthNextJs = convexBetterAuthNextJs({
-  convexUrl,
-  convexSiteUrl,
-});
+let _convexAuthNextJs: ReturnType<typeof convexBetterAuthNextJs> | undefined;
+function getConvexAuthNextJs() {
+  if (!_convexAuthNextJs) {
+    _convexAuthNextJs = convexBetterAuthNextJs({
+      convexUrl,
+      convexSiteUrl,
+    });
+  }
+  return _convexAuthNextJs;
+}
 
 export interface ServerUser {
   id: string;
@@ -36,7 +42,7 @@ export interface ServerSession {
 
 export async function getAuthToken(): Promise<string | undefined> {
   try {
-    return await convexAuthNextJs.getToken();
+    return await getConvexAuthNextJs().getToken();
   } catch {
     return undefined;
   }
@@ -109,7 +115,7 @@ export async function getServerSession(
 
   // Fallback: Query current user directly via Convex auth identity
   try {
-    const user = await convexAuthNextJs.fetchAuthQuery(api.users.getMe);
+    const user = await getConvexAuthNextJs().fetchAuthQuery(api.users.getMe);
     if (user) {
       return {
         user: {

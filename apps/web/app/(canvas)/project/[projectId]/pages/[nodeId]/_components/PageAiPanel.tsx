@@ -43,6 +43,7 @@ import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
 import { formatDistanceToNow } from "date-fns";
 import type { StudioBreakpoint, StudioFrameNode } from "@workspace/canvas";
+import dynamic from "next/dynamic";
 import {
   AgentTraceCard,
   AiModelSelector,
@@ -50,12 +51,15 @@ import {
   AssistantReasoningBlock,
   AssistantThinkingIndicator,
   CopyMessageButton,
-  MermaidDiagram,
   MessageCheckpointBar,
   PlanStepsCard,
   ToolActivityGroup,
   parseAssistantMessageSegments,
 } from "../../../_components/ai-panel";
+const MermaidDiagram = dynamic(
+  () => import("../../../_components/ai-panel/MermaidDiagram").then((m) => m.MermaidDiagram),
+  { ssr: false },
+);
 import type { StudioAiCheckpoint } from "../../../_components/ai-panel/types";
 import { StudioComponentMentionPopover } from "./studio/StudioComponentMentionPopover";
 import {

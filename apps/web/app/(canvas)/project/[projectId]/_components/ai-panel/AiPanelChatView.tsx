@@ -47,10 +47,14 @@ import {
   parseAssistantMessageSegments,
 } from "./aiMessageUtils";
 import { isAssistantErrorMessage } from "./chatSessionState";
+import dynamic from "next/dynamic";
 import { ToolActivityGroup } from "./ToolActivityGroup";
 import { PlanStepsCard } from "./PlanStepsCard";
 import { AgentTraceCard } from "./AgentTraceCard";
-import { MermaidDiagram } from "./MermaidDiagram";
+const MermaidDiagram = dynamic(
+  () => import("./MermaidDiagram").then((m) => m.MermaidDiagram),
+  { ssr: false },
+);
 import {
   AiModelSelector,
   AiThinkingToggle,

@@ -7,10 +7,22 @@ import { useQuery, useMutation } from "convex/react";
 import { api } from "@workspace/backend/_generated/api";
 import { Id } from "@workspace/backend/_generated/dataModel";
 import { useSession } from "@/lib/auth-client";
+import dynamic from "next/dynamic";
 import { BackendCanvasView } from "@/types/canvas";
-import { BackendCanvas } from "@/app/(canvas)/project/[projectId]/_components/BackendCanvas";
-import { ReactFlowProvider } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+
+// Load canvas client-only to keep @xyflow/react and canvas bundles out of the Cloudflare Worker SSR bundle.
+const BackendCanvas = dynamic(
+  () =>
+    import("@/app/(canvas)/project/[projectId]/_components/BackendCanvas").then(
+      (m) => m.BackendCanvas,
+    ),
+  { ssr: false },
+);
+const ReactFlowProvider = dynamic(
+  () => import("@xyflow/react").then((m) => m.ReactFlowProvider),
+  { ssr: false },
+);
 import {
   ArrowLeft,
   Network,

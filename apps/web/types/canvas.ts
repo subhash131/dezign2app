@@ -1,4 +1,4 @@
-import { TLEditorSnapshot } from "tldraw";
+import type { TLEditorSnapshot } from "tldraw";
 export * from "@workspace/canvas";
 
 // --- Frontend Canvas Types ---
