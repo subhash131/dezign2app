@@ -368,6 +368,166 @@ function resolveStoreNameByNodeId(
   return (node?.data?.storeName || node?.data?.label) as string | undefined;
 }
 
+/**
+ * Studio Preview runs against in-memory canvas JSON and raw TypeScript strings
+ * before Next.js compilation (exported apps import compiled `@workspace/transformers`
+ * directly). Because browsers cannot execute TypeScript syntax natively—and we avoid
+ * bundling the full `typescript` compiler in this client module—this lightweight
+ * stripper removes variable annotations, `interface`/`type` declarations, postfix `!`,
+ * and `as T` assertions so transformer bodies can run dynamically in preview.
+ */
+function stripTypeScriptAnnotations(code: string): string {
+  let out = "";
+  let i = 0;
+  const len = code.length;
+
+  const skipQuoted = (quote: string): string => {
+    let chunk = quote;
+    i++;
+    while (i < len) {
+      const ch = code[i]!;
+      chunk += ch;
+      if (ch === "\\" && i + 1 < len) {
+        i++;
+        chunk += code[i]!;
+        i++;
+        continue;
+      }
+      if (ch === quote) {
+        i++;
+        break;
+      }
+      i++;
+    }
+    return chunk;
+  };
+
+  while (i < len) {
+    const ch = code[i]!;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      out += skipQuoted(ch);
+      continue;
+    }
+    if (ch === "/" && code[i + 1] === "/") {
+      const nl = code.indexOf("\n", i);
+      const end = nl === -1 ? len : nl + 1;
+      out += code.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === "/" && code[i + 1] === "*") {
+      const close = code.indexOf("*/", i + 2);
+      const end = close === -1 ? len : close + 2;
+      out += code.slice(i, end);
+      i = end;
+      continue;
+    }
+
+    // Match `const|let|var <ident>: <type> (=|;)`
+    const declMatch = code.slice(i).match(/^(const|let|var)\b(\s+)([A-Za-z_$][A-Za-z0-9_$]*)(\s*):/);
+    if (declMatch && (i === 0 || !/[A-Za-z0-9_$]/.test(code[i - 1]!))) {
+      out += `${declMatch[1]}${declMatch[2]}${declMatch[3]}`;
+      i += declMatch[0].length;
+      let angle = 0;
+      let paren = 0;
+      let bracket = 0;
+      let brace = 0;
+      while (i < len) {
+        const c = code[i]!;
+        if (c === '"' || c === "'" || c === "`") {
+          skipQuoted(c);
+          continue;
+        }
+        if (c === "<") angle++;
+        else if (c === ">" && angle > 0) angle--;
+        else if (c === "(") paren++;
+        else if (c === ")" && paren > 0) paren--;
+        else if (c === "[") bracket++;
+        else if (c === "]" && bracket > 0) bracket--;
+        else if (c === "{") brace++;
+        else if (c === "}" && brace > 0) brace--;
+        else if (angle === 0 && paren === 0 && bracket === 0 && brace === 0 && (c === "=" || c === ";")) {
+          out += " ";
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // Strip TypeScript postfix non-null assertions (`x!`, `arr[i]!`, `fn()!`) when not `!=`
+    if (
+      ch === "!" &&
+      code[i + 1] !== "=" &&
+      out.length > 0 &&
+      /[A-Za-z0-9_$\]\)]/.test(out[out.length - 1]!)
+    ) {
+      i++;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return out
+    .replace(/\binterface\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\{[^}]*\}\s*/g, "")
+    .replace(/\btype\s+[A-Za-z_$][A-Za-z0-9_$]*\s*=[^;]+;\s*/g, "")
+    .replace(/\s+\bas\s+[A-Za-z_$][A-Za-z0-9_$.<>[\]|&\s]*?(?=[,;)\]}\n])/g, "");
+}
+
+function resolveTransformerNode(
+  allNodes: BackendNode[],
+  step: FrontendActionStepDraft,
+): BackendNode | undefined {
+  const direct = allNodes.find(
+    (n) =>
+      n.id === step.transformerNodeId ||
+      n.id === step.transformerRefNodeId ||
+      (n.type === "transformer_ref" && n.data?.transformerRef === step.transformerNodeId) ||
+      (n.type === "transformer" &&
+        ((step.transformerName &&
+          (n.data?.functionName === step.transformerName || n.data?.label === step.transformerName)) ||
+          (step.functionRef?.name && n.data?.functionName === step.functionRef.name))),
+  );
+  if (direct?.type === "transformer_ref" && direct.data?.transformerRef) {
+    return allNodes.find((n) => n.id === direct.data?.transformerRef) ?? direct;
+  }
+  return direct;
+}
+
+async function executePreviewTransformerCode(
+  code: string,
+  inputs: Record<string, unknown>,
+  isAsync: boolean,
+): Promise<{ ok: true; value: unknown } | { ok: false }> {
+  const argNames = Object.keys(inputs);
+  const argValues = Object.values(inputs);
+  const buildRunner = (body: string) => {
+    const wrapped = isAsync ? `return (async () => {\n${body}\n})();` : body;
+    return new Function(...argNames, wrapped) as (...args: unknown[]) => unknown;
+  };
+
+  let runner: ((...args: unknown[]) => unknown) | undefined;
+  try {
+    runner = buildRunner(code);
+  } catch {
+    try {
+      runner = buildRunner(stripTypeScriptAnnotations(code));
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  try {
+    const res = runner(...argValues);
+    const awaited = isAsync ? await res : res;
+    return { ok: true, value: awaited };
+  } catch {
+    return { ok: false };
+  }
+}
+
 function readCookieValue(name: string): string | undefined {
   if (typeof document === "undefined") return undefined;
   const match = document.cookie
@@ -564,23 +724,34 @@ export async function executePreviewActionItem(
     );
   };
 
-  // Apply direct storeActionBindings on the UIEventItem if present
+  // Apply direct storeActionBindings only when actionSteps does not already define state mutations.
+  const hasStepStateMutations = Boolean(
+    action.actionSteps?.some((s) => s.type === "state_mutation"),
+  );
   const storeBindings =
     action.storeActionBindings && action.storeActionBindings.length > 0
       ? action.storeActionBindings
       : action.storeActionBinding
         ? [action.storeActionBinding]
         : [];
-  for (const sb of storeBindings) {
-    const fieldName = sb.targetFieldName || sb.actionName;
-    if (fieldName) {
-      applyMutation({
-        stateName: fieldName,
-        storeName: sb.storeName,
-        storeNodeId: sb.storeNodeId,
-        actionName: sb.actionType || sb.actionName || "set",
-        nextValRaw: eventPayload?.value,
-      });
+  if (!hasStepStateMutations) {
+    for (const sb of storeBindings) {
+      if (
+        (action.actionSteps?.length ?? 0) > 0 &&
+        (sb.updateSource === "response" || sb.updateSource === "response_property")
+      ) {
+        continue;
+      }
+      const fieldName = sb.targetFieldName || sb.actionName;
+      if (fieldName) {
+        applyMutation({
+          stateName: fieldName,
+          storeName: sb.storeName,
+          storeNodeId: sb.storeNodeId,
+          actionName: sb.actionType || sb.actionName || "set",
+          nextValRaw: eventPayload?.value,
+        });
+      }
     }
   }
 
@@ -738,7 +909,17 @@ export async function executePreviewActionItem(
           for (const b of step.transformBindings || []) {
             inputs[b.argName] = resolveSource(b.source);
           }
-          const out = { ...inputs };
+          const trNode = resolveTransformerNode(allNodes, step);
+          const rawCode = typeof trNode?.data?.code === "string" ? trNode.data.code.trim() : "";
+          let out: unknown = { ...inputs };
+          if (rawCode) {
+            const execResult = await executePreviewTransformerCode(
+              rawCode,
+              inputs,
+              Boolean(trNode?.data?.isAsync),
+            );
+            out = execResult.ok ? execResult.value : undefined;
+          }
           stepResponses[step.id] = out;
           if (step.outputVariable) localVars[step.outputVariable] = out;
           break;
