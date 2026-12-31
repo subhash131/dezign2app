@@ -391,4 +391,89 @@ describe("Studio <-> WebPageNode syncMapping", () => {
     expect(projectedBtn.propMappings?.labelMode).toBe("store_var");
     expect(projectedBtn.propMappings?.extraProps?.["data-testid"]?.value).toBe("updated-btn");
   });
+
+  it("collects nested slotted components (e.g. buttons inside card -> card-content -> frame)", () => {
+    const existingSections: PageSection[] = [
+      { id: "sec-main", name: "Main", renderMode: "client", actions: [] },
+    ];
+    let root = buildDefaultPageStudioRoot("Home", false);
+    const secFrame: StudioFrameNode = {
+      id: "sec-frame-sec-main",
+      nodeType: "frame",
+      name: "Main",
+      label: "Main",
+      sectionId: "sec-main",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      frameLayout: { display: "stack-v", gap: 12 },
+      children: [],
+    };
+    const innerBtn = buildDefaultStudioNode({
+      id: "btn-1",
+      name: "Button 1",
+      componentType: "button",
+    }) as StudioComponentNode;
+    innerBtn.actionId = "act-calc";
+    innerBtn.actionName = "handleCalc";
+    innerBtn.eventBindings = {
+      click: {
+        event: "click",
+        targetKind: "action",
+        actionId: "act-calc",
+        actionName: "handleCalc",
+      },
+    };
+
+    const gridFrame: StudioFrameNode = {
+      id: "grid-1",
+      name: "Keypad",
+      nodeType: "frame",
+      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+      frameLayout: { display: "grid", gridColumns: 4, gap: 8 },
+      children: [innerBtn],
+    };
+
+    const cardContent = buildDefaultStudioNode({
+      id: "card-content-1",
+      name: "Card Content",
+      componentType: "card-content",
+    }) as StudioComponentNode;
+    cardContent.slots = {
+      content: {
+        id: "card-content-slot",
+        name: "Content",
+        nodeType: "frame",
+        layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+        frameLayout: { display: "stack-v", gap: 4 },
+        children: [gridFrame],
+      },
+    };
+
+    const card = buildDefaultStudioNode({
+      id: "calc-card",
+      name: "Calculator Card",
+      componentType: "card",
+    }) as StudioComponentNode;
+    card.slots = {
+      content: {
+        id: "card-slot",
+        name: "Content",
+        nodeType: "frame",
+        layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+        frameLayout: { display: "stack-v", gap: 4 },
+        children: [cardContent],
+      },
+    };
+
+    root = insertStudioNode(root, root.id, secFrame);
+    root = insertStudioNode(root, secFrame.id, card);
+
+    const projected = projectStudioTreeToSectionBindings(root, existingSections);
+    const cardBinding = projected[0]!.componentBindings!.find((b) => b.id === "calc-card");
+    expect(cardBinding).toBeDefined();
+    const projectedBtn = cardBinding!.elements?.find((el) => el.id === "btn-1");
+    expect(projectedBtn).toBeDefined();
+    expect(projectedBtn?.actionId).toBe("act-calc");
+    expect(projectedBtn?.actionName).toBe("handleCalc");
+    expect(projectedBtn?.triggerEvent).toBe("click");
+  });
 });

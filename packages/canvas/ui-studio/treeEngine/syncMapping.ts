@@ -274,6 +274,9 @@ function collectSlotElements(node: StudioComponentNode): ComponentElementBinding
       ...(n.zOrder !== undefined ? { zOrder: n.zOrder } : {}),
       ...(n.customComponentId ? { customComponentId: n.customComponentId } : {}),
     });
+    if (n.slots) {
+      Object.values(n.slots).forEach(visitSlotNode);
+    }
   };
 
   Object.values(node.slots).forEach(visitSlotNode);

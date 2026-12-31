@@ -239,12 +239,22 @@ export async function persistWebPageStudioRoot(
     projectedSectionsCount = projectedSections.length;
 
     if (!areSectionsComponentBindingsEqual(existingSections, projectedSections)) {
+      const sanitizedSections = projectedSections.map((sec) =>
+        isPlainObject(sec) ? sanitizeWebPageSectionForConvex(sec) : sec,
+      );
+      await syncWebPageSectionsToTables({
+        convex,
+        projectId,
+        nodeId: pageNode.id,
+        prevSections: existingSections,
+        nextSections: sanitizedSections as PageSection[],
+      });
       const existingMeta = isPlainObject(pageNode.data?.metadata)
         ? pageNode.data.metadata
         : {};
       const projectionTs = Date.now();
       await convexPatchNodeData(convex, projectId, pageNode.id, {
-        sections: projectedSections,
+        sections: sanitizedSections,
         metadata: {
           ...existingMeta,
           sectionsUpdatedAt: projectionTs,
