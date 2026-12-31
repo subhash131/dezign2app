@@ -544,10 +544,11 @@ export function useStudioPersistence({
       reconciledSectionsTsByTargetRef.current[targetId] = sectionsUpdatedAt;
     }
 
-    const pruneRemovedBindings = hasPendingGraphTimestamp;
+    // Never blindly prune Studio components on external sectionsUpdatedAt changes
+    // (e.g. adding/editing actions or states in Graph/MCP).
     const reconciled = reconcileSectionsWithStudioTree(studioRoot, activeSections, {
       isLayout: isLayoutTarget,
-      pruneRemovedBindings,
+      pruneRemovedBindings: false,
     });
     if (
       reconciled !== studioRoot &&
@@ -555,7 +556,7 @@ export function useStudioPersistence({
     ) {
       persistStudioRoot(reconciled, {
         recordHistory: false,
-        skipSectionProjection: !pruneRemovedBindings,
+        skipSectionProjection: true,
       });
     } else if (
       !areSectionsComponentBindingsEqual(
