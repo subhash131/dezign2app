@@ -20,6 +20,7 @@ import {
 import { labelToSlug, slugToComponentName } from "./slugUtils";
 import { generateLayoutEventsDrawer } from "./page-generators";
 import { generateEventComponent } from "./eventGenerators";
+import { enrichActionStepsWithTransformerSchemas } from "./event-generators";
 import { resolveLinkedEndpoint, resolveActionStepEndpointLink } from "./endpointResolver";
 import { compileStudioTreeToFiles } from "./studioTreeCompiler";
 
@@ -1028,7 +1029,9 @@ export function generateRouteGroupLayouts(
       ...layoutSections.flatMap((s) => s.actions || []),
       ...extraEvents,
     ];
-    allActionsToCompile.forEach((evt, evtIdx) => {
+    allActionsToCompile.forEach((rawEvt, evtIdx) => {
+      const enrichedSteps = enrichActionStepsWithTransformerSchemas(rawEvt.actionSteps, allNodes);
+      const evt = enrichedSteps !== rawEvt.actionSteps ? { ...rawEvt, actionSteps: enrichedSteps } : rawEvt;
       const evtName = evt.name || "Action";
       const evtType = evt.event || "click";
       const compName = slugToComponentName(labelToSlug(evtName, evtIdx)).replace(/Page$/, "Action");

@@ -74,12 +74,8 @@ export const toolDefinitionSchema = z.object({
   label: z.string().optional().default("Tool"),
   name: z.string(),
   description: z.string(),
-  source: z.enum(["inline", "mcp_server", "canvas_edge", "api_endpoint"]),
   inputSchema: z.string().optional(),
   inputFields: z.array(parameterSchema).optional(),
-  endpointUrl: z.string().optional(),
-  mcpConnectionId: z.string().optional(),
-  remoteToolName: z.string().optional(),
   returnDirect: z.boolean().optional(),
   returnType: z
     .enum(["string", "object", "content_blocks", "command"])
@@ -98,11 +94,7 @@ export const toolDefinitionSchema = z.object({
       ),
     })
     .optional(),
-  functionBody: z.string().optional(),
-  implementationMode: z.enum(["pipeline", "natural_language", "code"]).optional(),
-  prompt: z.string().optional(),
   pipelineSteps: z.array(toolPipelineStepSchema).optional(),
-  executionMode: z.enum(["sandboxed_vm", "disabled"]).optional(),
   headless: z.boolean().optional(),
   contextAccess: z
     .object({

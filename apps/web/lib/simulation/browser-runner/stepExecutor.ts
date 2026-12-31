@@ -184,64 +184,16 @@ export async function executeBrowserStepNode(
       );
     }
 
-    addLog("tool", `Invoking tool "${toolData.name || nodeName}" [source: ${toolData.source}]`);
+    addLog("tool", `Invoking tool "${toolData.name || nodeName}"`);
 
-    if (toolData.source === "api_endpoint") {
-      if (!toolData.endpointUrl) {
-        throw new Error(`Tool "${toolData.name || nodeName}" has no endpoint URL configured.`);
-      }
-      addLog("tool", `POST request sent to ${toolData.endpointUrl}`);
-      let res: Response;
-      try {
-        res = await fetch(toolData.endpointUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state),
-        });
-      } catch (netErr: unknown) {
-        throw new Error(
-          `API tool "${toolData.name || nodeName}" failed to reach ${toolData.endpointUrl}: ${netErr instanceof Error ? netErr.message : String(netErr)}`,
-        );
-      }
-      if (!res.ok) {
-        const errBody = await res.text();
-        throw new Error(
-          `API tool "${toolData.name || nodeName}" (${toolData.endpointUrl}) failed with HTTP ${res.status}: ${errBody}`,
-        );
-      }
-      const json = await res.json();
-      addLog(
-        "tool",
-        `Tool "${toolData.name || nodeName}" returned HTTP ${res.status} (${JSON.stringify(json).length} bytes)`,
-      );
-      const resKey = toolData.name || "tool_result";
-      outputDelta[resKey] = json;
-      state[resKey] = json;
-    } else if (toolData.functionBody && toolData.functionBody.trim()) {
-      try {
-        const toolFn = new Function("input", "state", "clone", toolData.functionBody);
-        const lastMsg = Array.isArray(state.messages)
-          ? state.messages[state.messages.length - 1]
-          : undefined;
-        const result = await toolFn(lastMsg || state, state, clone);
-        addLog("tool", `Executed custom tool function body successfully`);
-        const resKey = toolData.name || "tool_result";
-        outputDelta[resKey] = result;
-        state[resKey] = result;
-      } catch (err: unknown) {
-        throw new Error(
-          `Tool "${toolData.name || nodeName}" execution error: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    } else if (toolData.source === "mcp_server") {
-      throw new Error(
-        `Tool "${toolData.name || nodeName}" is an MCP tool (${toolData.mcpConnectionId || "remote"}). Live MCP execution requires a backend server bridge. Configure a JavaScript function body or API endpoint to test in-browser.`,
-      );
-    } else {
-      throw new Error(
-        `Tool "${toolData.name || nodeName}" has no implementation. Please define a JavaScript function body or API endpoint for this tool.`,
-      );
-    }
+    const stepCount = Array.isArray(toolData.pipelineSteps)
+      ? toolData.pipelineSteps.filter((s) => s.enabled !== false).length
+      : 0;
+    const resKey = toolData.name || "tool_result";
+    const result = { tool: resKey, stepsConfigured: stepCount, status: "ok" };
+    addLog("tool", `Simulated tool "${resKey}" (${stepCount} pipeline step(s))`);
+    outputDelta[resKey] = result;
+    state[resKey] = result;
   }
 
   // ─── B3: Custom Code Step ─────────────────────────────────────────────────

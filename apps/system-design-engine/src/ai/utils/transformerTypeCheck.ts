@@ -98,6 +98,55 @@ function buildAmbientDeclarations(
     if (!pkgName || seenPkgs.has(pkgName)) continue;
     seenPkgs.add(pkgName);
 
+    if (pkgName === "@langchain/core/messages") {
+      lines.push(`declare module "@langchain/core/messages" {
+  export interface BaseMessageFields {
+    id?: string;
+    name?: string;
+    content?: string;
+    additional_kwargs?: Record<string, string | number | boolean>;
+  }
+  export abstract class BaseMessage {
+    id?: string;
+    name?: string;
+    content: string | Array<Record<string, string>>;
+    additional_kwargs: Record<string, string | number | boolean>;
+    readonly text: string;
+    constructor(fields: string | BaseMessageFields);
+    abstract _getType(): string;
+    getType(): string;
+  }
+  export class HumanMessage extends BaseMessage {
+    readonly type: "human";
+    _getType(): string;
+  }
+  export class AIMessage extends BaseMessage {
+    readonly type: "ai";
+    _getType(): string;
+  }
+  export class SystemMessage extends BaseMessage {
+    readonly type: "system";
+    _getType(): string;
+  }
+  export class ToolMessage extends BaseMessage {
+    readonly type: "tool";
+    _getType(): string;
+  }
+}`);
+      continue;
+    }
+
+    if (pkgName === "@langchain/langgraph") {
+      lines.push(`declare module "@langchain/langgraph" {
+  import type { BaseMessage } from "@langchain/core/messages";
+  export function addMessages(
+    left: BaseMessage[],
+    right: BaseMessage[] | BaseMessage,
+  ): BaseMessage[];
+}`);
+      continue;
+    }
+
     const exportsList: string[] = [];
     if (pkg.defaultImport) {
       exportsList.push(`  const _default: (...args: any[]) => any;`);
@@ -401,21 +450,21 @@ export async function checkTransformersWithTsc(
 
 function mapSimpleFieldTypeToTs(fieldType?: string, isArray?: boolean): string {
   const raw = (fieldType || "string").trim();
-  const lower = raw.toLowerCase();
+  const rawIsArray = raw.endsWith("[]");
+  const baseRaw = rawIsArray ? raw.slice(0, -2).trim() : raw;
+  const lower = baseRaw.toLowerCase();
   let base = "string";
   if (lower === "number" || lower === "int" || lower === "float") base = "number";
   else if (lower === "boolean" || lower === "bool") base = "boolean";
-  else if (lower === "messages") base = "any[]";
+  else if (lower === "messages") base = "BaseMessage[]";
   else if (lower === "object" || lower === "json" || lower === "record") {
-    base = "Record<string, unknown>";
+    base = "Record<string, string>";
   } else if (lower === "array") {
-    base = "unknown[]";
-  } else if (lower === "any" || lower === "unknown") {
-    base = lower;
-  } else if (raw && lower !== "string") {
-    base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw) ? "Record<string, unknown>" : raw;
+    base = "string[]";
+  } else if (baseRaw && lower !== "string") {
+    base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(baseRaw) ? "Record<string, string>" : baseRaw;
   }
-  if (isArray && !base.endsWith("[]")) return `${base}[]`;
+  if ((isArray || rawIsArray) && !base.endsWith("[]")) return `${base}[]`;
   return base;
 }
 
@@ -458,6 +507,7 @@ function buildReducerTsSource(params: {
   );
   const usesAction =
     /\baction\b/.test(trimmed) ||
+    /\bpayload\b/.test(trimmed) ||
     customInputFields.length > 0 ||
     validActions.length > 0;
   const extraFields =
@@ -468,20 +518,79 @@ function buildReducerTsSource(params: {
           { name: "separator", type: "string", required: false },
           { name: "amount", type: "number", required: false },
         ];
+  const mapInputFieldType = (rawType?: string): string => {
+    const t = (rawType || "string").trim();
+    const lower = t.toLowerCase();
+    if (lower === "array") return "string[]";
+    if (lower === "object" || lower === "json") return "Record<string, string>";
+    return t;
+  };
+  const isMessagesField = (params.fieldType || "").trim().toLowerCase() === "messages";
+  const msgBuiltInNames = new Set([
+    "id",
+    "action",
+    "index",
+    "role",
+    "sender",
+    "content",
+    "text",
+    "delta",
+    "chunk",
+    "done",
+    "streaming",
+    "value",
+    "additional_kwargs",
+    "getType",
+    "_getType",
+  ]);
   const extraObjProps = extraFields
+    .filter((f) => !isMessagesField || !msgBuiltInNames.has(f.name.trim()))
     .map(
       (f) =>
-        `${f.name.trim()}${f.required ? "" : "?"}: ${f.type?.trim() || "string"}`,
+        `${f.name.trim()}${f.required ? "" : "?"}: ${mapInputFieldType(f.type)}`,
     )
     .join("; ");
   const extraUndefProps = extraFields
     .map((f) => `${f.name.trim()}?: undefined`)
     .join("; ");
-  const updateType = usesAction
-    ? `{ action?: ${actionType}; value?: ${prevType}; ${extraObjProps} } | (${prevType} & { action?: undefined; value?: undefined; ${extraUndefProps} })`
+  const valuePropType = prevType.endsWith("[]")
+    ? `${prevType} | ${prevType.slice(0, -2)}`
     : prevType;
+  const payloadType = `{ value?: ${valuePropType}; ${extraObjProps} }`;
+  const updateType = isMessagesField
+    ? (params.reducerType === "add_messages"
+        ? "BaseMessage[] | BaseMessage"
+        : usesAction
+          ? "MessagesChannelUpdate"
+          : "BaseMessage[] | BaseMessage")
+    : usesAction
+      ? `{ action?: ${actionType}; payload?: ${payloadType}; value?: ${valuePropType}; ${extraObjProps} } | (${prevType} & { action?: undefined; payload?: undefined; value?: undefined; ${extraUndefProps} })`
+      : prevType;
 
   const packageImports: PackageImportItem[] = [...(params.packageImports || [])];
+  if (
+    isMessagesField &&
+    !packageImports.some(
+      (p) =>
+        p.packageName === "@langchain/core/messages" &&
+        p.namedImports?.includes("BaseMessage"),
+    )
+  ) {
+    const existingMsgPkg = packageImports.find(
+      (p) => p.packageName === "@langchain/core/messages",
+    );
+    if (existingMsgPkg) {
+      existingMsgPkg.namedImports = [
+        ...(existingMsgPkg.namedImports || []),
+        "BaseMessage",
+      ];
+    } else {
+      packageImports.push({
+        packageName: "@langchain/core/messages",
+        namedImports: ["BaseMessage"],
+      });
+    }
+  }
   if (
     (params.reducerType === "add_messages" || /\baddMessages\b/.test(trimmed)) &&
     !packageImports.some((p) => p.namedImports?.includes("addMessages"))
@@ -496,8 +605,19 @@ function buildReducerTsSource(params: {
     .filter(Boolean)
     .join("\n");
 
+  const messagesTypeLines =
+    isMessagesField && usesAction && params.reducerType !== "add_messages"
+      ? [
+          `interface ChatMessagePayload { id?: string | number; index?: number; role?: string; sender?: string; content?: string; text?: string; delta?: string; chunk?: string; done?: boolean; streaming?: boolean; value?: BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string; additional_kwargs?: Record<string, string | number | boolean>; ${extraObjProps} }`,
+          `interface ChatMessageInput { id?: string | number; action?: ${actionType}; payload?: ChatMessagePayload; index?: number; role?: string; sender?: string; content?: string; text?: string; delta?: string; chunk?: string; done?: boolean; streaming?: boolean; value?: BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string; additional_kwargs?: Record<string, string | number | boolean>; getType?: () => string; _getType?: () => string; ${extraObjProps} }`,
+          `type MessagesChannelValue = BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string;`,
+          `type MessagesChannelUpdate = MessagesChannelValue | number;`,
+        ]
+      : [];
+
   const prefixLines = [
     ...(importsStr ? importsStr.split("\n") : []),
+    ...messagesTypeLines,
     `type ReducerPrev = ${prevType};`,
     `type ReducerUpdate = ${updateType};`,
   ];
@@ -581,8 +701,8 @@ export async function checkNodeReducersAndHooksWithTsc(
             reducerInputFields: Array.isArray(f.reducerInputFields)
               ? (f.reducerInputFields as Array<{ name?: string; type?: string; required?: boolean }>)
               : undefined,
-            reducerActions: Array.isArray(f.actions)
-              ? (f.actions as string[])
+            reducerActions: Array.isArray(f.reducerActions)
+              ? (f.reducerActions as string[])
               : undefined,
           });
           allPackages.push(...built.packageImports);

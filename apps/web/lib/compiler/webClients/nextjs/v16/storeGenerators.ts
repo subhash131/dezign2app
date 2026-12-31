@@ -989,12 +989,20 @@ ${payloadPrep}
         senderExpr = `("${senderPropName}" in src && typeof src.${senderPropName} === "string") ? src.${senderPropName} : ${senderExpr}`;
       }
 
-      const roleEnumValues = getAllowedEnumValues(roleField);
+      const rolePropName = roleField ? roleField.name : "role";
+      const rawRoleEnumValues = getAllowedEnumValues(roleField);
+      const roleEnumValues =
+        rawRoleEnumValues.length > 0
+          ? rawRoleEnumValues
+          : cleanBase === "ChatMessage" &&
+              rolePropName === "role" &&
+              (!roleField || !roleField.type || roleField.type.trim().toLowerCase() === "string")
+            ? ["user", "assistant", "system"]
+            : rawRoleEnumValues;
       const assistantRoleVal =
         roleEnumValues.find((v) => /assistant|ai|bot|model/i.test(v)) ||
         roleEnumValues[0] ||
         "assistant";
-      const rolePropName = roleField ? roleField.name : "role";
 
       let roleExpr = `${JSON.stringify(assistantRoleVal)}`;
       if (roleEnumValues.length > 0) {

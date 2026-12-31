@@ -531,7 +531,7 @@ ${controllerHookHelpersBlock}export interface ${compName}TriggerFn {
   ): Promise<object | string | number | boolean | null | void> | void;
 }
 
-export function ${controllerHookName}({ onTrigger }: { onTrigger?: ${compName}TriggerFn }) {
+export function ${controllerHookName}({ onTrigger }: { onTrigger?: ${compName}TriggerFn } = {}) {
 ${controllerHookDeclBlock}${stateLines.join("\n")}${controllerTimingRefLines.length > 0 ? `\n${controllerTimingRefLines.join("\n")}` : ""}${needsUnmountRouter ? "\n  const router = useRouter();" : ""}${needsUnmountParams ? "\n  const routeParams = useParams();" : ""}${needsUnmountSearchParams ? "\n  const routeSearchParams = useSearchParams();" : ""}
 ${effectiveNeedsUseEffect ? `\n  useEffect(() => {\n    return () => {\n${controllerCleanupBody.join("\n")}\n    };\n  }, []);\n` : ""}
   return {

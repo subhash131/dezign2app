@@ -12,11 +12,9 @@ import {
   GitFork,
   Repeat,
   Layers,
-  Terminal,
 } from "lucide-react";
 import type {
   ToolNodeData,
-  ToolImplementationMode,
   LangGraphNodeStepType,
   LangGraphNodePipelineStep,
   LangGraphStateChannel,
@@ -66,7 +64,6 @@ export const TOOL_STEP_ICON_FALLBACK = {
   switch: GitFork,
   loop: Repeat,
   parallel: Layers,
-  custom_code: Terminal,
 } as const;
 
 export function isGenericToolPipelineStep(
@@ -101,28 +98,6 @@ export function toPipelineStepDrafts(
     }
   }
   return drafts;
-}
-
-/**
- * Resolves the effective implementation mode for an inline Tool node,
- * preserving backward compatibility with legacy code / prompt tools.
- */
-export function resolveEffectiveToolMode(
-  data: ToolNodeData,
-): ToolImplementationMode {
-  if (data.implementationMode) {
-    return data.implementationMode;
-  }
-  if (data.pipelineSteps && data.pipelineSteps.length > 0) {
-    return "pipeline";
-  }
-  if (data.functionBody && data.functionBody.trim().length > 0) {
-    return "code";
-  }
-  if (data.prompt && data.prompt.trim().length > 0) {
-    return "natural_language";
-  }
-  return "pipeline";
 }
 
 /**
@@ -372,15 +347,6 @@ export function createDefaultToolStep(
       stepSpecificProps = {
         outputVariable: `parallelResults${typeCount}`,
         parallelBranches: [],
-      };
-      break;
-    case "custom_code":
-      defaultLabel = `customCode${typeCount}`;
-      stepSpecificProps = {
-        outputVariable: `customResult${typeCount}`,
-        declarationKind: "const",
-        customCode:
-          "// TypeScript logic inside tool(async (input) => { ... })\nconst result = { ok: true, input };\n",
       };
       break;
     default:

@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { Draggable } from "@hello-pangea/dnd";
 import {
+  AlertTriangle,
   GripVertical,
   ArrowUp,
   ArrowDown,
@@ -9,19 +10,12 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
-import { Label } from "@workspace/ui/components/label";
-import { LocalTextarea } from "../../../../../common";
-import {
-  ArgumentBindingsSection,
-  BufferedInput,
-} from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/pipeline-step-editor";
 import type {
   AvailableSource,
   LangGraphCanvasNode,
   LangGraphNodePipelineStep,
   LangGraphStateChannel,
   PipelineStepDraft,
-  PipelineStepInputBinding,
 } from "@workspace/canvas";
 import { LANGGRAPH_STEP_META } from "../agent-inspector/stepTypes";
 import { AgentGenericPipelineStepContent } from "../agent-inspector/AgentGenericPipelineStepContent";
@@ -36,6 +30,7 @@ interface ToolStepCardProps {
   isFirst: boolean;
   isLast: boolean;
   isExpanded: boolean;
+  isUnconfigured?: boolean;
   priorSteps: LangGraphNodePipelineStep[];
   allSteps: LangGraphNodePipelineStep[];
   stateChannels: LangGraphStateChannel[];
@@ -54,6 +49,7 @@ export function ToolStepCard({
   isFirst,
   isLast,
   isExpanded,
+  isUnconfigured = false,
   priorSteps,
   allSteps,
   stateChannels,
@@ -77,42 +73,6 @@ export function ToolStepCard({
     [allSteps],
   );
 
-  // Build availableSources for transformer / inline steps by combining prior step outputs + tool extraSources
-  const stepAvailableSources = useMemo<AvailableSource[]>(() => {
-    const stepSources: AvailableSource[] = priorSteps
-      .filter((s) => s.enabled !== false && (s.outputVariable || s.label))
-      .map((s) => {
-        const outVar = s.outputVariable?.trim() || s.label || s.id;
-        return {
-          id: `step:${s.id}`,
-          label: `${s.label || s.type} (${outVar})`,
-          kind: "step_output" as const,
-          stepId: s.id,
-          variableName: outVar,
-          rootVariableName: outVar,
-          paths: [{ path: "", type: "any", description: `Output of ${outVar}` }],
-        };
-      });
-
-    return [
-      ...stepSources,
-      ...extraSources,
-      {
-        id: "env",
-        label: "Environment Variables (process.env)",
-        kind: "env",
-        rootVariableName: "process.env",
-        paths: [],
-      },
-      {
-        id: "inline",
-        label: "Static / Inline Value",
-        kind: "inline",
-        paths: [],
-      },
-    ];
-  }, [priorSteps, extraSources]);
-
   const summary = useMemo(() => {
     const outVar = step.outputVariable?.trim()
       ? `→ ${step.outputVariable.trim()}`
@@ -128,10 +88,6 @@ export function ToolStepCard({
           : step.functionRef?.name || step.externalEndpointId || "HTTP API";
       return `${urlLabel} ${outVar}`.trim();
     }
-    if (step.type === "custom_code") {
-      const code = (step.customCode || "").trim().replace(/\s+/g, " ");
-      return code ? `${code.slice(0, 36)}${code.length > 36 ? "..." : ""}` : "Custom TS snippet";
-    }
     if (step.type === "transformer" || step.type === "transform") {
       const fnName = step.functionRef?.name || step.transformerName;
       const count = step.inputBindings?.length || 0;
@@ -143,22 +99,9 @@ export function ToolStepCard({
     return outVar || step.description || meta?.description || step.type;
   }, [step, meta?.description]);
 
-  const handleUpdateBindings = (nextBindings: PipelineStepInputBinding[]) => {
-    onUpdateStep({ ...step, inputBindings: nextBindings });
-  };
-
   const genericStep = useMemo<PipelineStepDraft | null>(() => {
     if (isGenericToolPipelineStep(step)) return step;
-    if (step.type === "transform") return { ...step, type: "transform" };
-    if (
-      step.type === "transformer" &&
-      (!step.customCode?.trim() ||
-        Boolean(
-          step.transformerNodeId ||
-            step.transformerRef ||
-            step.functionRef,
-        ))
-    ) {
+    if (step.type === "transform" || step.type === "transformer") {
       return { ...step, type: "transform" };
     }
     return null;
@@ -170,10 +113,12 @@ export function ToolStepCard({
         <div
           ref={provided.innerRef}
           {...provided.draggableProps}
-          className={`flex flex-col rounded-xl border bg-background/80 transition-colors ${
+          className={`flex flex-col rounded-xl border transition-colors ${
             snapshot.isDragging
-              ? "border-emerald-500/60 shadow-lg ring-1 ring-emerald-500/20"
-              : meta?.borderColor || "border-border/60"
+              ? "border-emerald-500/60 shadow-lg ring-1 ring-emerald-500/20 bg-background"
+              : isUnconfigured
+                ? "border-destructive/70 ring-1 ring-destructive/25 bg-destructive/[0.03]"
+                : `bg-background/80 ${meta?.borderColor || "border-border/60"}`
           }`}
         >
           {/* Step Header */}
@@ -204,6 +149,12 @@ export function ToolStepCard({
               <span className="text-[11px] font-semibold text-foreground shrink-0">
                 {index + 1}. {step.label || meta?.label || step.type}
               </span>
+              {isUnconfigured && (
+                <AlertTriangle
+                  className="w-3 h-3 text-destructive shrink-0"
+                  aria-label="Unconfigured inputs"
+                />
+              )}
               <span className="text-[10px] font-mono text-muted-foreground/80 truncate ml-1">
                 {summary}
               </span>
@@ -246,108 +197,18 @@ export function ToolStepCard({
           </div>
 
           {/* Step Body */}
-          {isExpanded && (
+          {isExpanded && genericStep && (
             <div className="p-3 flex flex-col gap-3">
-              {genericStep ? (
-                <AgentGenericPipelineStepContent
-                  step={genericStep}
-                  index={index}
-                  priorSteps={priorDrafts}
-                  allSteps={allDrafts}
-                  stateChannels={stateChannels}
-                  extraSources={extraSources}
-                  langGraphNodes={nodes}
-                  onUpdateStep={onUpdateStep}
-                />
-              ) : step.type === "custom_code" ? (
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-col gap-1">
-                    <Label className="text-[10px] text-muted-foreground font-medium">
-                      Step Label
-                    </Label>
-                    <BufferedInput
-                      className="h-7 text-xs font-mono bg-background/60"
-                      value={step.label ?? ""}
-                      onCommit={(val) =>
-                        onUpdateStep({ ...step, label: val, name: val })
-                      }
-                      placeholder="customStep"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <Label className="text-[10px] text-muted-foreground font-medium">
-                      TypeScript Code (available: <code className="font-mono">input</code> &amp; prior step variables)
-                    </Label>
-                    <LocalTextarea
-                      className="text-[11px] font-mono min-h-[110px] resize-y bg-background"
-                      value={step.customCode || ""}
-                      onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-                        onUpdateStep({ ...step, customCode: e.target.value })
-                      }
-                      placeholder="const normalized = input.query.trim();"
-                    />
-                  </div>
-                </div>
-              ) : (
-                /* transformer / transform step inside tool */
-                <div className="flex flex-col gap-3">
-                  <div className="flex flex-col gap-1">
-                    <Label className="text-[10px] text-muted-foreground font-medium">
-                      Output Variable
-                    </Label>
-                    <BufferedInput
-                      className="h-7 text-xs font-mono bg-background/60"
-                      value={step.outputVariable ?? ""}
-                      onCommit={(val) =>
-                        onUpdateStep({ ...step, outputVariable: val })
-                      }
-                      placeholder="transformedData"
-                    />
-                  </div>
-
-                  <ArgumentBindingsSection
-                    bindings={step.inputBindings || []}
-                    availableSources={stepAvailableSources}
-                    onAddBinding={() =>
-                      handleUpdateBindings([
-                        ...(step.inputBindings || []),
-                        {
-                          argName: `field${(step.inputBindings?.length || 0) + 1}`,
-                          source: { kind: "inline", value: "" },
-                        },
-                      ])
-                    }
-                    onUpdateBinding={(idx, updated) => {
-                      const next = [...(step.inputBindings || [])];
-                      next[idx] = updated;
-                      handleUpdateBindings(next);
-                    }}
-                    onRemoveBinding={(idx) => {
-                      const next = [...(step.inputBindings || [])];
-                      next.splice(idx, 1);
-                      handleUpdateBindings(next);
-                    }}
-                    onAutoMapArguments={() => {}}
-                  />
-
-                  <div className="flex flex-col gap-1">
-                    <Label className="text-[10px] text-muted-foreground font-medium">
-                      Custom Transform Body{" "}
-                      <span className="text-muted-foreground/60 font-normal">
-                        (optional — leave empty to output mapped object above)
-                      </span>
-                    </Label>
-                    <LocalTextarea
-                      className="text-[11px] font-mono min-h-[75px] resize-y bg-background"
-                      value={step.customCode || ""}
-                      onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-                        onUpdateStep({ ...step, customCode: e.target.value })
-                      }
-                      placeholder="return { formatted: String(input.query).toUpperCase() };"
-                    />
-                  </div>
-                </div>
-              )}
+              <AgentGenericPipelineStepContent
+                step={genericStep}
+                index={index}
+                priorSteps={priorDrafts}
+                allSteps={allDrafts}
+                stateChannels={stateChannels}
+                extraSources={extraSources}
+                langGraphNodes={nodes}
+                onUpdateStep={onUpdateStep}
+              />
             </div>
           )}
         </div>

@@ -249,16 +249,7 @@ export function buildToolsFile(
 
     let rawBody = "";
 
-    if (d.source === "api_endpoint") {
-      rawBody = `    const response = await fetch("${d.endpointUrl || "https://api.example.com"}", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
-    if (!response.ok) throw new Error(\`API error: \${response.status}\`);
-    return response.json();`;
-    } else if (
-      (d.source || "inline") === "inline" &&
+    if (
       !d.headless &&
       Array.isArray(d.pipelineSteps) &&
       d.pipelineSteps.length > 0
@@ -312,23 +303,7 @@ export function buildToolsFile(
 
       rawBody = bodyLines.join("\n");
     } else {
-      const promptText = (d.prompt || "").trim();
-      const codeBlock = (d.functionBody || "").trim();
-
-      const bodyLines: string[] = [];
-      if (promptText) {
-        bodyLines.push(`    // --- Natural Language Instructions ---`);
-        promptText.split("\n").forEach((line: string, idx: number) => {
-          if (line.trim())
-            bodyLines.push(`    // STEP ${idx + 1}: ${line.trim()}`);
-        });
-      }
-      if (codeBlock) {
-        bodyLines.push(indent(codeBlock, 4));
-      } else if (!promptText) {
-        bodyLines.push(`    return "Tool execution success";`);
-      }
-      rawBody = bodyLines.join("\n");
+      rawBody = `    return "Tool execution success";`;
     }
 
     const inputSchemaCode = buildToolInputSchemaCode(d, rawBody);

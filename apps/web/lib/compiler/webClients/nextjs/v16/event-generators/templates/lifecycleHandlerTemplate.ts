@@ -1,4 +1,5 @@
 import {
+  Endpoint,
   StoreActionBinding,
   FrontendActionStepDraft,
   NavigationPathParamBinding,
@@ -67,6 +68,7 @@ export interface LifecycleHandlerTemplateInput {
   pathParamBindings?: NavigationPathParamBinding[];
   queryParamBindings?: NavigationQueryParamBinding[];
   hasEndpointLink?: boolean;
+  endpoint?: Endpoint;
   hookSetterTypes?: HookSetterValueTypeMap;
 }
 
@@ -149,6 +151,7 @@ export function generateLifecycleHandlerTemplate({
   pathParamBindings,
   queryParamBindings,
   hasEndpointLink = false,
+  endpoint,
   hookSetterTypes,
 }: LifecycleHandlerTemplateInput): LifecycleHandlerTemplateResult {
   const libImports = resolveActionLibImports(libraries);
@@ -457,6 +460,8 @@ export function generateLifecycleHandlerTemplate({
     bindings,
     hasApiUrl,
     lastTransformerOutputVar,
+    actionSteps,
+    endpoint,
   });
   const fallbackResponseTypeDecl =
     hasApiUrl && !hasEndpointLink ? buildFallbackResponseTypeDecl(componentName) : "";

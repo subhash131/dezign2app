@@ -200,7 +200,6 @@ describe("langgraph normalized Convex sync, view queries, and snapshots", () => 
       label: "Lookup",
       name: "lookupTicket",
       description: "Lookup ticket",
-      source: "inline",
     };
 
     const built = buildLangGraphData({

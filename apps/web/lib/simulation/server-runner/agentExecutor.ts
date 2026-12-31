@@ -202,10 +202,9 @@ export async function executeAgentNode(
   );
   const toolDefs = buildLLMToolDefinitions(resolvedToolsRaw);
   const connectedTools: ConnectedToolInfo[] = resolvedToolsRaw.map(
-    ({ id, name, source }) => ({
+    ({ id, name }) => ({
       id,
       name,
-      ...(source !== undefined ? { source } : {}),
     }),
   );
 

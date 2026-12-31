@@ -537,16 +537,8 @@ export function toSyncToolPayload(t: LangGraphToolRecord): SyncToolPayload {
     ...(t.label !== undefined ? { label: t.label } : {}),
     name: t.name,
     description: t.description,
-    source: t.source,
     ...(t.inputSchema !== undefined ? { inputSchema: t.inputSchema } : {}),
     ...(t.inputFields !== undefined ? { inputFields: t.inputFields } : {}),
-    ...(t.endpointUrl !== undefined ? { endpointUrl: t.endpointUrl } : {}),
-    ...(t.mcpConnectionId !== undefined
-      ? { mcpConnectionId: t.mcpConnectionId }
-      : {}),
-    ...(t.remoteToolName !== undefined
-      ? { remoteToolName: t.remoteToolName }
-      : {}),
     ...(t.returnDirect !== undefined ? { returnDirect: t.returnDirect } : {}),
     ...(t.returnType !== undefined ? { returnType: t.returnType } : {}),
     ...(t.outputSchema !== undefined ? { outputSchema: t.outputSchema } : {}),
@@ -557,16 +549,8 @@ export function toSyncToolPayload(t: LangGraphToolRecord): SyncToolPayload {
     ...(t.commandConfig !== undefined
       ? { commandConfig: t.commandConfig }
       : {}),
-    ...(t.functionBody !== undefined ? { functionBody: t.functionBody } : {}),
-    ...(t.implementationMode !== undefined
-      ? { implementationMode: t.implementationMode }
-      : {}),
-    ...(t.prompt !== undefined ? { prompt: t.prompt } : {}),
     ...(t.pipelineSteps !== undefined
       ? { pipelineSteps: t.pipelineSteps.map(toPipelineStep) }
-      : {}),
-    ...(t.executionMode !== undefined
-      ? { executionMode: t.executionMode }
       : {}),
     ...(t.headless !== undefined ? { headless: t.headless } : {}),
     ...(t.contextAccess !== undefined

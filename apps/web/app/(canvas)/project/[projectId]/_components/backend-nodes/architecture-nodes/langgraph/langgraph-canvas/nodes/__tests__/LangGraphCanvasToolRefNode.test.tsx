@@ -199,19 +199,19 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
         id: "tool_1",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 100 },
-        data: { name: "search_web", source: "inline", returnType: "string" },
+        data: { name: "search_web", returnType: "string" },
       },
       {
         id: "tool_2",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 200 },
-        data: { name: "fetch_api", source: "api_endpoint", returnType: "object" },
+        data: { name: "fetch_api", returnType: "object" },
       },
       {
         id: "tool_3",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 300 },
-        data: { name: "mcp_read", source: "mcp_server", returnType: "string" },
+        data: { name: "mcp_read", returnType: "string" },
       },
       {
         id: "tool_ref_1",
@@ -268,25 +268,25 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
         id: "tool_1",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 100 },
-        data: { name: "my_tool", source: "inline", returnType: "string" },
+        data: { name: "my_tool", returnType: "string" },
       },
       {
         id: "tool_2",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 200 },
-        data: { name: "my_tool_2", source: "inline", returnType: "string" },
+        data: { name: "my_tool_2", returnType: "string" },
       },
       {
         id: "tool_3",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 300 },
-        data: { name: "my_tool_3", source: "inline", returnType: "string" },
+        data: { name: "my_tool_3", returnType: "string" },
       },
       {
         id: "tool_4",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 400 },
-        data: { name: "my_tool_4", source: "inline", returnType: "string" },
+        data: { name: "my_tool_4", returnType: "string" },
       },
       {
         id: "tool_ref_1",
@@ -338,13 +338,13 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
         id: "tool_1",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 100 },
-        data: { name: "search_web", source: "inline", returnType: "string" },
+        data: { name: "search_web", returnType: "string" },
       },
       {
         id: "tool_2",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 200 },
-        data: { name: "fetch_api", source: "api_endpoint", returnType: "object" },
+        data: { name: "fetch_api", returnType: "object" },
       },
       {
         id: "tool_ref_1",
@@ -387,13 +387,13 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
         id: "tool_1",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 100 },
-        data: { name: "search_web", source: "inline" },
+        data: { name: "search_web" },
       },
       {
         id: "tool_2",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 200 },
-        data: { name: "fetch_api", source: "inline" },
+        data: { name: "fetch_api" },
       },
     ];
 
@@ -419,7 +419,7 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
         id: "tool_1",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 100 },
-        data: { name: "my_tool", source: "inline", returnType: "string" },
+        data: { name: "my_tool", returnType: "string" },
       },
       {
         id: "tool_ref_1",
@@ -503,7 +503,7 @@ describe("LangGraphCanvasToolRefNode - Multi-Tool List", () => {
         id: "tool_1",
         type: LANGGRAPH_CANVAS_NODE_TOOL,
         position: { x: 100, y: 100 },
-        data: { name: "search_web", source: "inline", returnType: "string" },
+        data: { name: "search_web", returnType: "string" },
       },
       {
         id: "tool_ref_1",

@@ -1,25 +1,9 @@
 import React from "react";
-import { AlertCircle, BoxSelect, Box, Server, Globe } from "lucide-react";
+import { AlertCircle, BoxSelect } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import { Label } from "@workspace/ui/components/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@workspace/ui/components/select";
-import type {
-  LangGraphCanvasNode,
-  ToolNodeData,
-  ToolSource,
-} from "@workspace/canvas";
+import type { LangGraphCanvasNode, ToolNodeData } from "@workspace/canvas";
 import { LocalInput, LocalTextarea } from "../../../../../common";
-import {
-  TOOL_SOURCE_INLINE,
-  TOOL_SOURCE_MCP_SERVER,
-  TOOL_SOURCE_API_ENDPOINT,
-} from "../../../constants";
 import { isDuplicateToolName } from "../../../hooks/utils/toolRefHelpers";
 
 interface ToolCoreConfigSectionProps {
@@ -99,83 +83,9 @@ export function ToolCoreConfigSection({
             onUpdateTool({ description: e.target.value })
           }
           className="text-xs min-h-[60px] resize-y bg-background"
-          placeholder="Describe what the tool does for the LLM..."
+          placeholder="Describe when the agent should call this tool and what it returns..."
         />
       </div>
-
-      <div className="flex flex-col gap-2">
-        <Label className="text-xs font-semibold text-foreground">
-          Source
-        </Label>
-        <Select
-          value={selectedToolData.source || TOOL_SOURCE_INLINE}
-          onValueChange={(val: ToolSource) => onUpdateTool({ source: val })}
-        >
-          <SelectTrigger className="h-7 text-xs bg-background">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={TOOL_SOURCE_INLINE}>
-              <div className="flex items-center gap-2">
-                <Box className="w-3.5 h-3.5 text-emerald-400" /> Inline Code
-              </div>
-            </SelectItem>
-            <SelectItem value={TOOL_SOURCE_MCP_SERVER}>
-              <div className="flex items-center gap-2">
-                <Server className="w-3.5 h-3.5 text-orange-400" /> MCP Server
-              </div>
-            </SelectItem>
-            <SelectItem value={TOOL_SOURCE_API_ENDPOINT}>
-              <div className="flex items-center gap-2">
-                <Globe className="w-3.5 h-3.5 text-blue-400" /> API Endpoint
-              </div>
-            </SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
-      {selectedToolData.source === TOOL_SOURCE_API_ENDPOINT && (
-        <div className="flex flex-col gap-2 p-2 bg-blue-500/5 rounded-lg border border-blue-500/10">
-          <Label className="text-[10px] font-semibold text-blue-500 uppercase tracking-wider">
-            Endpoint URL
-          </Label>
-          <LocalInput
-            value={selectedToolData.endpointUrl || ""}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              onUpdateTool({ endpointUrl: e.target.value })
-            }
-            className="h-7 text-xs font-mono bg-background"
-            placeholder="https://api.example.com/v1/tool"
-          />
-        </div>
-      )}
-
-      {selectedToolData.source === TOOL_SOURCE_MCP_SERVER && (
-        <div className="flex flex-col gap-2 p-2 bg-orange-500/5 rounded-lg border border-orange-500/10">
-          <Label className="text-[10px] font-semibold text-orange-500 uppercase tracking-wider">
-            MCP Connection ID
-          </Label>
-          <LocalInput
-            value={selectedToolData.mcpConnectionId || ""}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              onUpdateTool({ mcpConnectionId: e.target.value })
-            }
-            className="h-7 text-xs font-mono bg-background"
-            placeholder="conn_12345"
-          />
-          <Label className="text-[10px] font-semibold text-orange-500 uppercase tracking-wider mt-2">
-            Remote Tool Name
-          </Label>
-          <LocalInput
-            value={selectedToolData.remoteToolName || ""}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-              onUpdateTool({ remoteToolName: e.target.value })
-            }
-            className="h-7 text-xs font-mono bg-background"
-            placeholder="search_files"
-          />
-        </div>
-      )}
     </div>
   );
 }

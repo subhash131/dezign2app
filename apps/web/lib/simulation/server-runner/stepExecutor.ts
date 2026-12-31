@@ -524,27 +524,14 @@ export async function executeStepNode(
         throw new Error(`Tool step "${nodeName}" has no connected tool definition.`);
       }
 
-      if (toolData.source === "api_endpoint") {
-        if (!toolData.endpointUrl) {
-          throw new Error(`Tool "${toolData.name || nodeName}" has no endpoint URL.`);
-        }
-        const res = await fetch(toolData.endpointUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state),
-        });
-        if (!res.ok) {
-          throw new Error(`Tool endpoint returned HTTP ${res.status}: ${await res.text()}`);
-        }
-        const json = await res.json();
-        const resKey = toolData.name || "tool_result";
-        outputDelta[resKey] = json;
-      } else if (toolData.functionBody?.trim()) {
-        const toolFn = new Function("input", "state", "clone", toolData.functionBody);
-        const res = await toolFn(state, state, clone);
-        const resKey = toolData.name || "tool_result";
-        outputDelta[resKey] = res;
-      }
+      const resKey = toolData.name || "tool_result";
+      outputDelta[resKey] = {
+        tool: resKey,
+        stepsConfigured: Array.isArray(toolData.pipelineSteps)
+          ? toolData.pipelineSteps.filter((s) => s.enabled !== false).length
+          : 0,
+        status: "ok",
+      };
     }
 
     // B3: Transformer Step (Reusable Transformer, Connected TransformerNode, or Custom Code)
