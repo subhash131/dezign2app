@@ -899,6 +899,7 @@ export const studioNodeInputFields = {
   visibilityRule: v.optional(visibilityRuleValidator),
   stackTier: v.optional(studioStackTierValidator),
   zOrder: v.optional(v.number()),
+  dataset: v.optional(v.record(v.string(), v.string())),
 
   // Frame-specific
   renderMode: v.optional(v.union(v.literal("server"), v.literal("client"))),

@@ -2,9 +2,11 @@
 
 import React from "react";
 import {
+  findEnclosingSectionId,
   formatVisibilityRuleBadge,
   isArrayLikeType,
   type PageSection,
+  type PrimitiveBindingSchema,
   type RealtimeConnection,
   type SectionTypeMismatch,
   type StackTier,
@@ -33,7 +35,14 @@ import type {
   StudioDataAndFunctionCatalog,
 } from "../studioCatalog";
 import { StudioBindingInspector } from "../StudioBindingInspector";
+import { EventsAndFunctionsSection } from "../binding-inspector/EventsAndFunctionsSection";
 import { InspectorSelect } from "./InspectorSelect";
+
+const FRAME_DELEGATION_SCHEMA: PrimitiveBindingSchema = {
+  componentType: "box",
+  props: [],
+  events: [{ event: "click", label: "On Click (Delegated)" }],
+};
 
 interface InspectorDataTabProps {
   selectedNode: StudioNode;
@@ -478,6 +487,53 @@ export function InspectorDataTab({
           </div>
         )}
       </div>
+
+      {selectedNode.nodeType === "frame" && !isRootNode && (() => {
+        const enclosingSectionId = studioRoot
+          ? findEnclosingSectionId(studioRoot, selectedNode.id)
+          : null;
+        const scopedSections = enclosingSectionId
+          ? sections.filter((s) => s.id === enclosingSectionId)
+          : sections.length === 1
+            ? sections
+            : [];
+        const frameActions = scopedSections.flatMap((s) => s.actions || []);
+        return (
+          <EventsAndFunctionsSection
+            selectedNode={selectedNode}
+            schema={FRAME_DELEGATION_SCHEMA}
+            allActions={frameActions}
+            realtimeConnections={realtimeConnections}
+            appRouterEntries={appRouterEntries}
+            catalog={catalog}
+            onEnsureStateSubscribed={onEnsureStateSubscribed}
+            onUpdateNode={onUpdateNode}
+          />
+        );
+      })()}
+
+      {/* Optional data-value for parent event delegation */}
+      {!isRootNode && selectedNode.nodeType !== "children-slot" && (
+        <div className="space-y-1 pt-2 border-t border-border/50">
+          <Label className="text-[10px] text-muted-foreground">
+            Delegation Data Value (data-value)
+          </Label>
+          <LocalInput
+            value={selectedNode.dataset?.value || ""}
+            onChange={(e) => {
+              const val = e.target.value;
+              const nextDataset = { ...(selectedNode.dataset || {}) };
+              if (val) nextDataset.value = val;
+              else delete nextDataset.value;
+              onUpdateNode(selectedNode.id, {
+                dataset: Object.keys(nextDataset).length > 0 ? nextDataset : undefined,
+              });
+            }}
+            placeholder="Optional e.g. 7, +, clear (defaults to text)"
+            className="h-7 text-xs font-mono"
+          />
+        </div>
+      )}
 
       {/* Z-Tier */}
       <div className="space-y-1 pt-2 border-t border-border/50">

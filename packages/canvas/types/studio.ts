@@ -188,12 +188,16 @@ export interface StudioNodeBase {
   visibilityRule?: VisibilityRule;
   stackTier?: StackTier;
   zOrder?: number;
+  /** Custom data-* attributes emitted on the rendered element (useful for parent event delegation) */
+  dataset?: Record<string, string>;
 }
 
 export interface StudioFrameNode extends StudioNodeBase {
   nodeType: "frame";
   frameLayout: StudioFrameLayout;
   children: StudioNode[];
+  /** Multi-event bindings (e.g. delegated click on a parent container) */
+  eventBindings?: Record<string, StudioEventBinding>;
   /** Next.js Server vs Client component boundary for this frame */
   renderMode?: "server" | "client";
   /** Optional semantic HTML tag emitted by the compiler */
@@ -281,11 +285,13 @@ export interface StudioNodeRecordBase {
   visibilityRule?: VisibilityRule;
   stackTier?: StackTier;
   zOrder?: number;
+  dataset?: Record<string, string>;
 }
 
 export interface StudioFrameRecord extends StudioNodeRecordBase {
   nodeType: "frame";
   frameLayout: StudioFrameLayout;
+  eventBindings?: Record<string, StudioEventBinding>;
   renderMode?: "server" | "client";
   htmlTag?: "div" | "section" | "header" | "main" | "aside" | "footer" | "nav";
   sectionId?: string;

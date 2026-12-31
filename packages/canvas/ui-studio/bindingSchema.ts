@@ -996,7 +996,7 @@ export const PRIMITIVE_BINDING_SCHEMAS: Record<string, PrimitiveBindingSchema> =
         ],
       },
     ],
-    events: [],
+    events: [{ event: "click", label: "On Click" }],
     slots: [
       { key: "header", label: "Card Header" },
       { key: "content", label: "Card Content" },

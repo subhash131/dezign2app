@@ -220,7 +220,7 @@ export function useStudioPreviewRuntime({
 
   const triggerNodeEvent = useCallback(
     (
-      node: StudioComponentNode,
+      node: StudioComponentNode | StudioFrameNode,
       eventName: string,
       eventPayload?: {
         value?: unknown;
@@ -264,7 +264,7 @@ export function useStudioPreviewRuntime({
       }
 
       // Legacy actionId fallback when triggerEvent matches eventName
-      if (node.actionId || node.actionName) {
+      if (node.nodeType === "component" && (node.actionId || node.actionName)) {
         const expectedEv = node.triggerEvent || "click";
         if (expectedEv === eventName) {
           const found = findActionForNode(node.id, node.actionId, node.actionName);

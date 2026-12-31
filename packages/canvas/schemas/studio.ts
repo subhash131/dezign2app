@@ -320,6 +320,7 @@ const studioNodeBaseFields = {
   visibilityRule: visibilityRuleSchema.optional(),
   stackTier: studioStackTierSchema.optional(),
   zOrder: z.number().optional(),
+  dataset: z.record(z.string(), z.string()).optional(),
 };
 
 export const studioChildrenSlotNodeSchema: z.ZodType<StudioChildrenSlotNode> =
@@ -391,6 +392,7 @@ export const studioFrameNodeSchema: z.ZodType<StudioFrameNode> = z.lazy(() =>
     sectionId: z.string().optional(),
     isGroup: z.boolean().optional(),
     slotKey: z.string().optional(),
+    eventBindings: z.record(z.string(), studioEventBindingSchema).optional(),
   }),
 );
 

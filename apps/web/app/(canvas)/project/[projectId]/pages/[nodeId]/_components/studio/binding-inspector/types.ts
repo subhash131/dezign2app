@@ -61,7 +61,7 @@ export type CollectionAndSlotsSectionProps = CollectionAndSlotsSectionBaseProps<
 >;
 
 export type EventsAndFunctionsSectionProps = EventsAndFunctionsSectionBaseProps<
-  StudioComponentNode,
+  StudioComponentNode | StudioFrameNode,
   PrimitiveBindingSchema,
   UIEventItem,
   RealtimeConnection,

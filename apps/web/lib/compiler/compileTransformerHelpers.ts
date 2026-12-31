@@ -55,6 +55,88 @@ export type { SchemaFieldLike } from "./transformers/typeMapper";
 /** Global transformer package name */
 const GLOBAL_PKG = "@workspace/transformers";
 
+/** Sanitizes a raw label or slug into a safe folder-name segment. */
+function sanitizeSlug(raw?: string): string {
+  if (!raw) return "";
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/** Resolves the target app slug for a webPage node, tracing parent webApp nodes when needed. */
+function resolveWebAppSlugForPage(
+  wp: BackendNode,
+  allNodes: BackendNode[],
+  allEdges: BackendEdge[],
+): string {
+  const direct = sanitizeSlug(wp.data?.appSlug);
+  if (direct) return direct;
+
+  const webAppById = new Map<string, BackendNode>();
+  for (const n of allNodes) {
+    if (n.type === "webApp") webAppById.set(n.id, n);
+  }
+
+  const edgeToApp = allEdges.find(
+    (e) =>
+      (e.source === wp.id && webAppById.has(e.target)) ||
+      (e.target === wp.id && webAppById.has(e.source)),
+  );
+  if (edgeToApp) {
+    const appId = edgeToApp.source === wp.id ? edgeToApp.target : edgeToApp.source;
+    const appNode = webAppById.get(appId);
+    const appSlug = sanitizeSlug(appNode?.data?.appSlug) || sanitizeSlug(appNode?.data?.label);
+    if (appSlug) return appSlug;
+  }
+
+  return sanitizeSlug(wp.data?.label) || "web";
+}
+
+/** Recursively visits all action steps (including nested branch/loop/try-catch steps). */
+function visitActionSteps(
+  steps: unknown,
+  visitor: (step: FrontendActionStepDraft) => void,
+): void {
+  if (!Array.isArray(steps)) return;
+  for (const raw of steps) {
+    if (!raw || typeof raw !== "object") continue;
+    const step = raw as FrontendActionStepDraft & {
+      thenSteps?: unknown;
+      elseSteps?: unknown;
+      trySteps?: unknown;
+      catchSteps?: unknown;
+      finallySteps?: unknown;
+      loopSteps?: unknown;
+      parallelBranches?: Array<{ steps?: unknown }>;
+      cases?: Array<{ steps?: unknown }>;
+    };
+    visitor(step);
+    visitActionSteps(step.thenSteps, visitor);
+    visitActionSteps(step.elseSteps, visitor);
+    visitActionSteps(step.trySteps, visitor);
+    visitActionSteps(step.catchSteps, visitor);
+    visitActionSteps(step.finallySteps, visitor);
+    visitActionSteps(step.loopSteps, visitor);
+    if (Array.isArray(step.parallelBranches)) {
+      for (const b of step.parallelBranches) visitActionSteps(b?.steps, visitor);
+    }
+    if (Array.isArray(step.cases)) {
+      for (const c of step.cases) visitActionSteps(c?.steps, visitor);
+    }
+  }
+}
+
+/** Returns true if a transform step imports from @workspace/transformers. */
+function stepImportsGlobalTransformers(step: FrontendActionStepDraft): boolean {
+  if (step.type !== "transform") return false;
+  return (
+    step.functionRef?.importPath === GLOBAL_PKG ||
+    Boolean(step.functionRef?.importPath?.startsWith(`${GLOBAL_PKG}/`)) ||
+    (step.functionRef?.isGlobal !== false && !step.functionRef?.importPath?.startsWith("."))
+  );
+}
+
 /**
  * Compiles transformer definitions from all service nodes and transformer canvas nodes.
  *
@@ -96,20 +178,51 @@ export function compileTransformerHelpers(
     });
   });
 
+  // ── Detect transformers imported via @workspace/transformers by any webPage ──
+  const globalImportedNodeIds = new Set<string>();
+  const globalImportedFnNames = new Set<string>();
+  const webPageNodes = allNodes.filter((n) => n.type === "webPage");
+  webPageNodes.forEach((wp) => {
+    const rawSections = Array.isArray(wp.data?.sections) ? wp.data.sections : [];
+    const rawEvents = Array.isArray(wp.data?.events) ? wp.data.events : [];
+    const unmountSteps = Array.isArray(wp.data?.unmountCleanup?.actionSteps)
+      ? wp.data.unmountCleanup.actionSteps
+      : [];
+    const allStepLists: unknown[] = [
+      unmountSteps,
+      ...rawSections.flatMap((s) => (s.actions || []).map((a) => a.actionSteps)),
+      ...rawEvents.map((a) => a.actionSteps),
+    ];
+    for (const stepList of allStepLists) {
+      visitActionSteps(stepList, (step) => {
+        if (!stepImportsGlobalTransformers(step)) return;
+        if (step.transformerNodeId) globalImportedNodeIds.add(step.transformerNodeId);
+        if (step.transformerRefNodeId) globalImportedNodeIds.add(step.transformerRefNodeId);
+        const rawName = step.functionRef?.name || step.transformerName || step.name;
+        if (rawName) globalImportedFnNames.add(toVarName(rawName));
+      });
+    }
+  });
+
   // ── Collect standalone transformer nodes from the canvas ─────────────────
   const transformerNodes = allNodes.filter((n) => n.type === "transformer");
   transformerNodes.forEach((tNode) => {
     const d = tNode.data;
     const fnName = toVarName(d.functionName || d.label || "transformData");
-    const scope = d.scope || "global";
+    const isImportedGlobally =
+      globalImportedNodeIds.has(tNode.id) || globalImportedFnNames.has(fnName);
+    const scope = isImportedGlobally ? "global" : d.scope || "global";
 
     // Find connected service or app for local-scope transformers
     let targetServiceId = d.targetServiceId;
-    let targetAppSlug = d.appSlug;
+    let targetAppSlug = sanitizeSlug(d.appSlug);
     if (!targetServiceId && !targetAppSlug && d.targetWebPageId) {
       const wp = allNodes.find((n) => n.id === d.targetWebPageId && (n.type === "webPage" || n.type === "webApp"));
       if (wp) {
-        targetAppSlug = wp.data?.appSlug || (wp.data?.label ? wp.data.label.toLowerCase().replace(/[^a-z0-9]+/g, "-") : "web");
+        targetAppSlug =
+          wp.type === "webPage"
+            ? resolveWebAppSlugForPage(wp, allNodes, allEdges)
+            : sanitizeSlug(wp.data?.appSlug) || sanitizeSlug(wp.data?.label) || "web";
       }
     }
     if (!targetServiceId && !targetAppSlug) {
@@ -119,8 +232,10 @@ export function compileTransformerHelpers(
         const other = allNodes.find((n) => n.id === otherId);
         if (other?.type === "service") {
           targetServiceId = other.id;
-        } else if (other?.type === "webPage" || other?.type === "webApp") {
-          targetAppSlug = other.data?.appSlug || (other.data?.label ? other.data.label.toLowerCase().replace(/[^a-z0-9]+/g, "-") : "web");
+        } else if (other?.type === "webPage") {
+          targetAppSlug = resolveWebAppSlugForPage(other, allNodes, allEdges);
+        } else if (other?.type === "webApp") {
+          targetAppSlug = sanitizeSlug(other.data?.appSlug) || sanitizeSlug(other.data?.label) || "web";
         }
       }
     }
@@ -178,17 +293,19 @@ export function compileTransformerHelpers(
   });
 
   // ── Collect transformer action steps from WebPage nodes ─────────────────
-  const webPageNodes = allNodes.filter((n) => n.type === "webPage");
   webPageNodes.forEach((wp) => {
     const rawSections = Array.isArray(wp.data?.sections) ? wp.data.sections : [];
     const rawEvents = Array.isArray(wp.data?.events) ? wp.data.events : [];
-    const allActions = [
-      ...rawSections.flatMap((s) => s.actions || []),
-      ...rawEvents,
+    const unmountSteps = Array.isArray(wp.data?.unmountCleanup?.actionSteps)
+      ? wp.data.unmountCleanup.actionSteps
+      : [];
+    const allStepLists: unknown[] = [
+      unmountSteps,
+      ...rawSections.flatMap((s) => (s.actions || []).map((a) => a.actionSteps)),
+      ...rawEvents.map((a) => a.actionSteps),
     ];
-    allActions.forEach((act) => {
-      const steps = Array.isArray(act.actionSteps) ? act.actionSteps : [];
-      steps.forEach((step) => {
+    allStepLists.forEach((stepList) => {
+      visitActionSteps(stepList, (step) => {
         if (step.type !== "transform") return;
         const rawName = step.functionRef?.name || step.transformerName || step.name;
         if (!rawName) return;
@@ -231,9 +348,10 @@ export function compileTransformerHelpers(
         );
 
         const isLocalStep =
-          step.functionRef?.isGlobal === false ||
-          Boolean(step.functionRef?.importPath && step.functionRef.importPath.startsWith(".")) ||
-          matchedTrNode?.data?.scope === "local";
+          !stepImportsGlobalTransformers(step) &&
+          (step.functionRef?.isGlobal === false ||
+            Boolean(step.functionRef?.importPath && step.functionRef.importPath.startsWith(".")) ||
+            matchedTrNode?.data?.scope === "local");
 
         const transformStep: TransformActionStepWithMeta = step;
         const helperData: TransformerHelperNodeData = {
@@ -258,7 +376,7 @@ export function compileTransformerHelpers(
         };
 
         if (isLocalStep) {
-          const appKey = wp.data?.appSlug || "web";
+          const appKey = resolveWebAppSlugForPage(wp, allNodes, allEdges);
           const bucket = localHelpersByApp.get(appKey) ?? [];
           bucket.push(helperData);
           localHelpersByApp.set(appKey, bucket);
@@ -442,9 +560,10 @@ export function compileTransformerHelpers(
     const svcNode = serviceNodes.find((n) => n.id === serviceNodeId);
     if (!svcNode) return;
 
-    const svcLabel = (svcNode.data?.label || serviceNodeId)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-");
+    const svcLabel =
+      sanitizeSlug(svcNode.data?.label) ||
+      sanitizeSlug(serviceNodeId) ||
+      "service";
 
     const localBarrelExports: string[] = [];
 
@@ -516,7 +635,7 @@ export function compileTransformerHelpers(
 
   // ── Compile local transformers → apps/<appSlug>/src/transformers/ ─────────
   localHelpersByApp.forEach((helpers, appKey) => {
-    const cleanAppSlug = appKey.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const cleanAppSlug = sanitizeSlug(appKey) || "web";
     const localBarrelExports: string[] = [];
 
     helpers.forEach((helper) => {
