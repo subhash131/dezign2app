@@ -436,3 +436,54 @@ export function buildHookFileContent(params: {
     headerLineCount: 1,
   };
 }
+
+/**
+ * Assembles a type-checkable TypeScript file for a Better Auth endpoint or database hook in code mode.
+ */
+export function buildAuthHookFileContent(params: {
+  kind: "endpoint" | "db";
+  code: string;
+  model?: string;
+}): { fullFileContent: string; headerLineCount: number } {
+  const { kind, code, model } = params;
+  const trimmed = (code || "").trim();
+  if (!trimmed) return { fullFileContent: "", headerLineCount: 0 };
+
+  if (kind === "endpoint") {
+    const prefix = `export async function authEndpointHook(ctx: any): Promise<any> {\n`;
+    const body = trimmed
+      .split("\n")
+      .map((l) => `  ${l}`)
+      .join("\n");
+    return {
+      fullFileContent: `${prefix}${body}\n}\n`,
+      headerLineCount: 1,
+    };
+  }
+
+  // DB hook: may be an arrow function `async (user, ctx) => { ... }` or body statements
+  const arrowMatch = trimmed.match(
+    /^(async\s+)?\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:,\s*([A-Za-z_$][A-Za-z0-9_$]*))?\s*\)\s*=>/,
+  );
+  if (arrowMatch) {
+    const [, asyncKw, p1, p2] = arrowMatch;
+    const rest = trimmed.slice(arrowMatch[0].length);
+    const paramsStr = p2 ? `${p1}: any, ${p2}: any` : `${p1}: any`;
+    const header = `export const authDbHook = ${asyncKw || ""}(${paramsStr}): Promise<any> =>`;
+    return {
+      fullFileContent: `${header}${rest};\n`,
+      headerLineCount: 0,
+    };
+  }
+
+  const recordName = toVarName(model || "record");
+  const prefix = `export async function authDbHook(${recordName}: any, ctx: any): Promise<any> {\n`;
+  const body = trimmed
+    .split("\n")
+    .map((l) => `  ${l}`)
+    .join("\n");
+  return {
+    fullFileContent: `${prefix}${body}\n}\n`,
+    headerLineCount: 1,
+  };
+}

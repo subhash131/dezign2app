@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 import type { TsDiagnosticItem } from "@/lib/stores/transformerDiagnosticsStore";
-import { buildReducerFileContent } from "@/lib/utils/tsDiagnosticsService";
+import { buildReducerFileContent, buildAuthHookFileContent } from "@/lib/utils/tsDiagnosticsService";
 import { useTypeScriptDiagnostics } from "../hooks/useTypeScriptDiagnostics";
 
 interface TsDiagnosticsBannerProps {
@@ -113,6 +113,43 @@ export const ReducerTsDiagnosticsBanner: React.FC<ReducerTsDiagnosticsBannerProp
     <TsDiagnosticsBanner
       diagnostics={diagnostics}
       title="TypeScript Reducer Error"
+      headerLineCount={headerLineCount}
+      className={className}
+    />
+  );
+};
+
+interface AuthHookTsDiagnosticsBannerProps {
+  modelKey: string;
+  kind: "endpoint" | "db";
+  code: string;
+  model?: string;
+  className?: string;
+}
+
+export const AuthHookTsDiagnosticsBanner: React.FC<AuthHookTsDiagnosticsBannerProps> = ({
+  modelKey,
+  kind,
+  code,
+  model,
+  className,
+}) => {
+  const { fullFileContent, headerLineCount } = useMemo(
+    () => buildAuthHookFileContent({ kind, code, model }),
+    [kind, code, model],
+  );
+
+  const { diagnostics } = useTypeScriptDiagnostics({
+    enabled: Boolean(code?.trim()),
+    modelKey,
+    fullFileContent,
+    headerLineCount,
+  });
+
+  return (
+    <TsDiagnosticsBanner
+      diagnostics={diagnostics}
+      title="TypeScript Hook Error"
       headerLineCount={headerLineCount}
       className={className}
     />
