@@ -1154,7 +1154,15 @@ export const auditCanvasErrorsSchema = z.object({
     .optional()
     .describe("Optional node IDs to filter reported errors to specific nodes."),
   categories: z
-    .array(z.enum(["backend_pipeline", "frontend_webpage", "architecture_wiring", "tests"]))
+    .array(
+      z.enum([
+        "backend_pipeline",
+        "frontend_webpage",
+        "architecture_wiring",
+        "tests",
+        "all",
+      ]),
+    )
     .optional()
     .describe("Optional error categories to include (defaults to all)."),
   hydrateWebPages: z
@@ -1170,9 +1178,16 @@ export const auditCanvasErrorsTool = tool(
       (input.nodeIds ?? []).map(unwrapRawNodeId).filter(Boolean),
     );
     const filterByNode = requestedIds.size > 0;
-    const allowedCategories = input.categories?.length
-      ? new Set(input.categories)
-      : new Set(["backend_pipeline", "frontend_webpage", "architecture_wiring", "tests"]);
+    const ALL_CATEGORIES = [
+      "backend_pipeline",
+      "frontend_webpage",
+      "architecture_wiring",
+      "tests",
+    ] as const;
+    const allowedCategories =
+      input.categories?.length && !input.categories.includes("all")
+        ? new Set<string>(input.categories)
+        : new Set<string>(ALL_CATEGORIES);
 
     const convexClient = state.convexUrl ? getConvexClient(state) : null;
     const shouldHydrate = input.hydrateWebPages !== false;
@@ -1260,6 +1275,27 @@ export const auditCanvasErrorsTool = tool(
             )) {
               addNodeError(n.nodeId, `${ep.type || ""} ${ep.name || ep.id}: ${msg}`);
             }
+          }
+        }
+      }
+
+      // 1b. Strict TypeScript type-checking for Transformer nodes in code mode
+      const { checkTransformersWithTsc } = await import("../utils/transformerTypeCheck");
+      const transformerTargets = hydratedSnapshot.rawNodes.filter(
+        (n) => n.type === "transformer" && (!filterByNode || requestedIds.has(n.nodeId)),
+      );
+      if (transformerTargets.length > 0) {
+        const tsDiagnosticsByNode = await checkTransformersWithTsc(
+          transformerTargets,
+          hydratedSnapshot.rawNodes,
+          hydratedSnapshot.rawEdges,
+        );
+        for (const [trNodeId, diags] of Object.entries(tsDiagnosticsByNode)) {
+          for (const d of diags) {
+            addNodeError(
+              trNodeId,
+              `TypeScript TS${d.code} (Line ${d.bodyLine}:${d.column}): ${d.message}`,
+            );
           }
         }
       }
@@ -1397,7 +1433,7 @@ export const auditCanvasErrorsTool = tool(
   {
     name: "audit_canvas_errors",
     description:
-      "Inspect all validation, pipeline, binding, WebPage action, architectural wiring, and test failure errors across the live canvas (or specific `nodeIds`). Available to both engine agents and MCP clients.",
+      "Inspect all validation, pipeline, transformer TypeScript type errors, binding, WebPage action, architectural wiring, and test failure errors across the live canvas (or specific `nodeIds`). Available to both engine agents and MCP clients.",
     schema: auditCanvasErrorsSchema,
   },
 );
