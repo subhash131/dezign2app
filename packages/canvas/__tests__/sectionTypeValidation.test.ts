@@ -4,11 +4,18 @@ import {
   getActionStepTypeMismatches,
   getDefaultInitialValueForType,
   getHookInitialValueError,
+  getStudioTreeMismatches,
   getWebPageSectionTypeMismatches,
   getWebPageTypeMismatches,
   validateHookInitialValue,
 } from "../sectionTypeValidation";
-import type { BackendNode, CustomTypeItem, Endpoint, PageSection } from "../types";
+import type {
+  BackendNode,
+  CustomTypeItem,
+  Endpoint,
+  PageSection,
+  StudioFrameNode,
+} from "../types";
 
 const accountCustomType: CustomTypeItem = {
   id: "type-account",
@@ -499,5 +506,158 @@ describe("Frontend actionSteps contract and prev_response validation", () => {
     expect(messages.some((m) => m.includes('field "calculatorDisplay"') && m.includes("available: body"))).toBe(true);
     expect(messages.some((m) => m.includes('missing required arg "label"'))).toBe(true);
     expect(messages.some((m) => m.includes('transform arg "amount" expects number, got string from event_target'))).toBe(true);
+  });
+});
+
+describe("Studio tree StateStore residue & missing field validation", () => {
+  it("flags Studio repeat, visibilityRule, and bindings referencing deleted or missing StateStore fields without false positives on valid or local bindings", () => {
+    const storeNode: BackendNode = {
+      id: "store-app",
+      type: "state_store",
+      fractionalIndex: "a0",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "useAppStore",
+        storeName: "useAppStore",
+        fields: [
+          { id: "fld-disp", name: "display", type: "string", defaultValue: "0" },
+          { id: "fld-act", name: "activeButton", type: "string", defaultValue: "" },
+        ],
+      },
+    };
+
+    const section: PageSection = {
+      id: "sec-main",
+      name: "Main",
+      renderMode: "client",
+      stateObjects: [
+        {
+          id: "st-disp",
+          name: "display",
+          type: "string",
+          storeId: "store-app",
+          storeName: "useAppStore",
+          fieldId: "fld-disp",
+        },
+      ],
+      localHooks: [
+        {
+          id: "hook-chat",
+          name: "chatInput",
+          hookType: "useState",
+          valueType: "string",
+          initialValue: '""',
+        },
+      ],
+      actions: [],
+      componentBindings: [],
+    };
+
+    const studioRoot: StudioFrameNode = {
+      id: "root-page",
+      nodeType: "frame",
+      name: "/",
+      layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+      frameLayout: { display: "stack-v", gap: 16 },
+      children: [
+        {
+          id: "sec-frame-sec-main",
+          nodeType: "frame",
+          name: "Main",
+          sectionId: "sec-main",
+          layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+          frameLayout: { display: "stack-v", gap: 12 },
+          children: [
+            {
+              id: "calc-display-text",
+              nodeType: "component",
+              name: "Display Value",
+              componentType: "text",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              bindings: {
+                text: {
+                  kind: "state",
+                  sourceType: "store",
+                  stateName: "display",
+                  storeName: "useAppStore",
+                },
+              },
+            },
+            {
+              id: "chat-prompt-input",
+              nodeType: "component",
+              name: "Chat Input",
+              componentType: "input",
+              valueStateName: "chatInput",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            },
+            {
+              id: "ai-chat-scroller",
+              nodeType: "component",
+              name: "Message Scroller",
+              componentType: "message-scroller",
+              layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+              slots: {
+                content: {
+                  id: "ai-chat-scroller-slot-content",
+                  nodeType: "frame",
+                  name: "Messages",
+                  layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                  frameLayout: { display: "stack-v", gap: 8 },
+                  children: [
+                    {
+                      id: "chat-messages-list",
+                      nodeType: "frame",
+                      name: "Messages List",
+                      layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+                      frameLayout: { display: "stack-v", gap: 8 },
+                      repeat: {
+                        enabled: true,
+                        arrayStateName: "messages",
+                        itemAlias: "msg",
+                        storeName: "useAppStore",
+                      },
+                      children: [],
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              id: "stale-badge",
+              nodeType: "component",
+              name: "Stale Badge",
+              componentType: "badge",
+              layout: { position: "relative", widthMode: "hug", heightMode: "hug" },
+              visibilityRule: {
+                mode: "state_truthy",
+                stateName: "isTyping",
+                storeName: "useAppStore",
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const mismatches = getStudioTreeMismatches(studioRoot, [section], [storeNode]);
+    expect(mismatches).toHaveLength(2);
+    expect(mismatches[0]).toMatchObject({
+      sectionId: "sec-main",
+      sectionName: "Main",
+      studioNodeId: "chat-messages-list",
+      itemId: "chat-messages-list",
+    });
+    expect(mismatches[0]!.message).toContain('missing field "messages" on StateStore "useAppStore"');
+    expect(mismatches[1]).toMatchObject({
+      studioNodeId: "stale-badge",
+      itemId: "stale-badge",
+    });
+    expect(mismatches[1]!.message).toContain('missing field "isTyping" on StateStore "useAppStore"');
+
+    const pageMismatches = getWebPageTypeMismatches([section], [storeNode], undefined, {
+      studioRoot,
+    });
+    expect(pageMismatches).toHaveLength(2);
   });
 });

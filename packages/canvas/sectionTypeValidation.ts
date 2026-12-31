@@ -9,6 +9,8 @@ import type {
   PageStateObject,
   Parameter,
   SectionComponentBinding,
+  StudioFrameNode,
+  StudioNode,
   UIEventItem,
 } from "./types";
 import {
@@ -35,6 +37,7 @@ export interface SectionTypeMismatch {
   kind: "state" | "component" | "action" | "hook";
   itemId?: string;
   itemName?: string;
+  studioNodeId?: string;
   stepId?: string;
   expected?: string;
   actual?: string;
@@ -2404,11 +2407,328 @@ function collectHookInitialValueMismatches(
   return mismatches;
 }
 
+function collectHookScopeMetadata(
+  sections: readonly PageSection[],
+  pageLocalHooks?: readonly HookItem[],
+): { hookVarNames: Set<string>; hookSourceNames: Set<string> } {
+  const hookVarNames = new Set<string>();
+  const hookSourceNames = new Set<string>(["section hooks", "app hooks", "zone hooks"]);
+
+  for (const lh of pageLocalHooks || []) {
+    if (lh.name) hookVarNames.add(lh.name.trim().toLowerCase());
+    if (lh.setterName) hookVarNames.add(lh.setterName.trim().toLowerCase());
+  }
+
+  for (const sec of sections) {
+    if (sec.name) hookSourceNames.add(`${sec.name} hooks`.trim().toLowerCase());
+    for (const lh of sec.localHooks || []) {
+      if (lh.name) hookVarNames.add(lh.name.trim().toLowerCase());
+      if (lh.setterName) hookVarNames.add(lh.setterName.trim().toLowerCase());
+    }
+    for (const hr of sec.hookRefs || []) {
+      if (hr.hookName) hookVarNames.add(hr.hookName.trim().toLowerCase());
+    }
+    for (const st of sec.stateObjects || []) {
+      if (st.sourceType === "hook" || Boolean(st.hookId)) {
+        if (st.name) hookVarNames.add(st.name.trim().toLowerCase());
+        if (st.hookName) {
+          const lower = st.hookName.trim().toLowerCase();
+          hookSourceNames.add(lower);
+          hookSourceNames.add(`${lower} hooks`);
+        }
+      }
+    }
+  }
+
+  return { hookVarNames, hookSourceNames };
+}
+
+function isHookBackedStoreName(
+  storeName: string | undefined,
+  stateName: string | undefined,
+  hookMeta: { hookVarNames: Set<string>; hookSourceNames: Set<string> },
+): boolean {
+  if (stateName && hookMeta.hookVarNames.has(stateName.trim().toLowerCase())) {
+    return true;
+  }
+  if (!storeName) return false;
+  const trimmed = storeName.trim().toLowerCase();
+  if (!trimmed) return false;
+  return (
+    hookMeta.hookSourceNames.has(trimmed) ||
+    trimmed.startsWith("local:section:") ||
+    /\s+hooks?$/i.test(trimmed)
+  );
+}
+
+/**
+ * Validates Studio v2 tree state bindings (`repeat`, `visibilityRule`, `bindings`,
+ * `collectionConfig.itemsBinding`, `valueStateName`, `disabledStateName`,
+ * `loadingStateName`, `propMappings`, and setter `eventBindings`) against
+ * existing `StateStoreNode` definitions so stale/deleted store fields surface
+ * immediately in the UI and canvas audits before codegen fails.
+ */
+export function getStudioTreeMismatches(
+  studioRoot: StudioFrameNode | null | undefined,
+  sections: readonly PageSection[],
+  allNodes: readonly SectionValidationNode[],
+  pageLocalHooks?: readonly HookItem[],
+): SectionTypeMismatch[] {
+  if (!studioRoot) return [];
+
+  const mismatches: SectionTypeMismatch[] = [];
+  const seen = new Set<string>();
+  const hookMeta = collectHookScopeMetadata(sections, pageLocalHooks);
+  const allSectionStates = sections.flatMap((s) => s.stateObjects || []);
+  const sectionNameById = new Map(sections.map((s) => [s.id, s.name || s.id]));
+  const storeNodes = allNodes.filter((n) => n.type === "state_store");
+
+  const findStoreNode = (storeName?: string, storeId?: string) => {
+    if (storeId) {
+      const byId = storeNodes.find((n) => n.id === storeId);
+      if (byId) return byId;
+    }
+    const key = (storeName || "").trim().toLowerCase();
+    if (!key) return undefined;
+    return storeNodes.find((n) => {
+      const nData = readValidationNodeData(n);
+      const sName = String(nData?.storeName || "").trim().toLowerCase();
+      const lbl = String(nData?.label || "").trim().toLowerCase();
+      return sName === key || lbl === key;
+    });
+  };
+
+  const checkStoreStateRef = (params: {
+    node: StudioNode;
+    sectionId: string;
+    refLabel: string;
+    stateName?: string;
+    storeName?: string;
+    stateId?: string;
+    sourceType?: "local" | "store";
+  }) => {
+    const rawState = params.stateName?.trim();
+    if (!rawState) return;
+    if (params.sourceType === "local") return;
+    if (isHookBackedStoreName(params.storeName, rawState, hookMeta)) return;
+
+    const matchingStateObj = allSectionStates.find(
+      (s) =>
+        (params.stateId && s.id === params.stateId) ||
+        s.name.trim().toLowerCase() === rawState.toLowerCase(),
+    );
+    if (matchingStateObj?.sourceType === "hook" || Boolean(matchingStateObj?.hookId)) {
+      return;
+    }
+
+    const resolvedStoreName = params.storeName?.trim() || matchingStateObj?.storeName?.trim();
+    const resolvedStoreId = matchingStateObj?.storeId || matchingStateObj?.storeNodeId;
+    if (!resolvedStoreName && !resolvedStoreId) return;
+    if (isHookBackedStoreName(resolvedStoreName, rawState, hookMeta)) return;
+
+    const nodeLabel = params.node.label || params.node.name || params.node.id;
+    const sectionName = sectionNameById.get(params.sectionId) || sections[0]?.name || "Studio";
+    const kind: SectionTypeMismatch["kind"] =
+      params.node.nodeType === "component" ? "component" : "state";
+
+    const storeNode = findStoreNode(resolvedStoreName, resolvedStoreId);
+    if (!storeNode) {
+      const dedupeKey = `${params.node.id}:${params.refLabel}:missing-store:${resolvedStoreName || resolvedStoreId}`;
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+      mismatches.push({
+        sectionId: params.sectionId,
+        sectionName,
+        kind,
+        itemId: params.node.id,
+        itemName: nodeLabel,
+        studioNodeId: params.node.id,
+        expected: "Existing StateStoreNode",
+        actual: resolvedStoreName || resolvedStoreId || "",
+        message: `Studio ${params.node.nodeType} "${nodeLabel}" (${params.refLabel}) references missing StateStore "${resolvedStoreName || resolvedStoreId}" (state "${rawState}").`,
+      });
+      return;
+    }
+
+    const storeData = readValidationNodeData(storeNode);
+    const fields: GlobalStoreField[] = Array.isArray(storeData?.fields)
+      ? (storeData.fields as GlobalStoreField[])
+      : [];
+    const hasField = fields.some(
+      (f) => String(f.name || "").trim().toLowerCase() === rawState.toLowerCase(),
+    );
+    if (!hasField) {
+      const actualStoreName = String(
+        storeData?.storeName || storeData?.label || resolvedStoreName || storeNode.id,
+      );
+      const dedupeKey = `${params.node.id}:${params.refLabel}:missing-field:${actualStoreName}:${rawState.toLowerCase()}`;
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+      mismatches.push({
+        sectionId: params.sectionId,
+        sectionName,
+        kind,
+        itemId: params.node.id,
+        itemName: nodeLabel,
+        studioNodeId: params.node.id,
+        expected: `Field "${rawState}" on ${actualStoreName}`,
+        actual: `${actualStoreName}.${rawState} (missing)`,
+        message: `Studio ${params.node.nodeType} "${nodeLabel}" (${params.refLabel}) references missing field "${rawState}" on StateStore "${actualStoreName}".`,
+      });
+    }
+  };
+
+  const visit = (node: StudioNode, curSectionId: string) => {
+    const activeSectionId =
+      node.nodeType === "frame" && node.sectionId ? node.sectionId : curSectionId;
+
+    if (node.repeat?.enabled && node.repeat.arrayStateName?.trim()) {
+      checkStoreStateRef({
+        node,
+        sectionId: activeSectionId,
+        refLabel: "repeat",
+        stateName: node.repeat.arrayStateName,
+        storeName: node.repeat.storeName,
+      });
+    }
+
+    if (
+      node.visibilityRule &&
+      node.visibilityRule.mode !== "always" &&
+      node.visibilityRule.mode !== "expression" &&
+      node.visibilityRule.stateName?.trim()
+    ) {
+      checkStoreStateRef({
+        node,
+        sectionId: activeSectionId,
+        refLabel: "visibility",
+        stateName: node.visibilityRule.stateName,
+        storeName: node.visibilityRule.storeName,
+      });
+    }
+
+    if (node.nodeType === "component") {
+      const valState = node.valueStateName || node.propMappings?.valueBinding;
+      if (valState) {
+        checkStoreStateRef({
+          node,
+          sectionId: activeSectionId,
+          refLabel: "value",
+          stateName: valState,
+          storeName: node.valueStoreName,
+          stateId: node.valueStateId,
+          sourceType: node.valueSourceType,
+        });
+      }
+      if (node.disabledStateName) {
+        checkStoreStateRef({
+          node,
+          sectionId: activeSectionId,
+          refLabel: "disabled",
+          stateName: node.disabledStateName,
+          storeName: node.disabledStoreName,
+        });
+      }
+      if (node.loadingStateName) {
+        checkStoreStateRef({
+          node,
+          sectionId: activeSectionId,
+          refLabel: "loading",
+          stateName: node.loadingStateName,
+          storeName: node.loadingStoreName,
+        });
+      }
+      if (
+        node.propMappings?.labelMode === "store_var" &&
+        node.propMappings.labelBinding
+      ) {
+        checkStoreStateRef({
+          node,
+          sectionId: activeSectionId,
+          refLabel: "label",
+          stateName: node.propMappings.labelBinding,
+          storeName: node.propMappings.labelStoreName,
+        });
+      }
+      if (node.propMappings?.extraProps) {
+        for (const [extraKey, ep] of Object.entries(node.propMappings.extraProps)) {
+          if (ep?.mode === "store_var" && ep.value) {
+            checkStoreStateRef({
+              node,
+              sectionId: activeSectionId,
+              refLabel: extraKey,
+              stateName: ep.value.replace(/^!/, ""),
+              storeName: ep.storeName,
+            });
+          }
+        }
+      }
+      if (node.bindings) {
+        for (const [propKey, src] of Object.entries(node.bindings)) {
+          if (src?.kind === "state" && src.stateName) {
+            checkStoreStateRef({
+              node,
+              sectionId: activeSectionId,
+              refLabel: propKey,
+              stateName: src.stateName,
+              storeName: src.storeName,
+              sourceType: src.sourceType,
+            });
+          }
+        }
+      }
+      if (
+        node.collectionConfig?.itemsBinding?.kind === "state" &&
+        node.collectionConfig.itemsBinding.stateName
+      ) {
+        checkStoreStateRef({
+          node,
+          sectionId: activeSectionId,
+          refLabel: "items",
+          stateName: node.collectionConfig.itemsBinding.stateName,
+          storeName: node.collectionConfig.itemsBinding.storeName,
+          sourceType: node.collectionConfig.itemsBinding.sourceType,
+        });
+      }
+    }
+
+    if (node.nodeType !== "children-slot" && node.eventBindings) {
+      for (const [evName, ev] of Object.entries(node.eventBindings)) {
+        if (ev.targetKind === "setter" && ev.setterStateName) {
+          checkStoreStateRef({
+            node,
+            sectionId: activeSectionId,
+            refLabel: `on:${evName}`,
+            stateName: ev.setterStateName,
+            storeName: ev.setterStoreName,
+          });
+        }
+      }
+    }
+
+    if (node.nodeType === "frame") {
+      for (const child of node.children) {
+        visit(child, activeSectionId);
+      }
+    } else if (node.nodeType === "component" && node.slots) {
+      for (const slotFrame of Object.values(node.slots)) {
+        visit(slotFrame, activeSectionId);
+      }
+    }
+  };
+
+  visit(studioRoot, sections[0]?.id || "");
+  return mismatches;
+}
+
 export function getWebPageTypeMismatches(
   sections: readonly PageSection[],
   allNodes: readonly SectionValidationNode[],
   pageLocalHooks?: readonly HookItem[],
-  options?: { endpoints?: readonly ValidationEndpointLike[] },
+  options?: {
+    endpoints?: readonly ValidationEndpointLike[];
+    studioRoot?: StudioFrameNode | null;
+  },
 ): SectionTypeMismatch[] {
   const all: SectionTypeMismatch[] = [];
   if (Array.isArray(pageLocalHooks) && pageLocalHooks.length > 0) {
@@ -2422,6 +2742,16 @@ export function getWebPageTypeMismatches(
   }
   for (const sec of sections) {
     all.push(...getWebPageSectionTypeMismatches(sec, allNodes, options));
+  }
+  if (options?.studioRoot) {
+    all.push(
+      ...getStudioTreeMismatches(
+        options.studioRoot,
+        sections,
+        allNodes,
+        pageLocalHooks,
+      ),
+    );
   }
   return all;
 }

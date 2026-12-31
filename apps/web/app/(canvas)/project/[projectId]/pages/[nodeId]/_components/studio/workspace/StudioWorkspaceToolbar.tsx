@@ -1,9 +1,19 @@
 "use client";
 
 import React from "react";
-import { ComponentBindingType, StudioBreakpoint } from "@workspace/canvas";
+import {
+  ComponentBindingType,
+  SectionTypeMismatch,
+  StudioBreakpoint,
+} from "@workspace/canvas";
 import { Button } from "@workspace/ui/components/button";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@workspace/ui/components/popover";
+import {
+  AlertCircle,
   Box,
   Columns,
   Laptop,
@@ -68,6 +78,8 @@ export interface StudioWorkspaceToolbarProps {
   onReplayMotion: () => void;
   isSyncing: boolean;
   isRemoving: boolean;
+  typeMismatches?: SectionTypeMismatch[];
+  onSelectMismatch?: (mismatch: SectionTypeMismatch) => void;
   onRemoveGeneratedFiles: () => void;
   onCompileAndSyncToDisk: () => void;
 }
@@ -94,12 +106,57 @@ export function StudioWorkspaceToolbar({
   onReplayMotion,
   isSyncing,
   isRemoving,
+  typeMismatches = [],
+  onSelectMismatch,
   onRemoveGeneratedFiles,
   onCompileAndSyncToDisk,
 }: StudioWorkspaceToolbarProps) {
   return (
     <div className="h-10 px-3 border-b border-sidebar-border bg-sidebar/70 flex items-center justify-between gap-2 shrink-0 select-none">
       <div className="flex items-center gap-1.5">
+        {typeMismatches.length > 0 && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                title={typeMismatches.map((m) => m.message).join("\n")}
+                className="h-7 px-2 text-[11px] gap-1 text-destructive hover:text-destructive bg-destructive/10 hover:bg-destructive/15 border-destructive/35"
+              >
+                <AlertCircle className="w-3.5 h-3.5 animate-pulse" />
+                <span>
+                  {typeMismatches.length} {typeMismatches.length === 1 ? "Error" : "Errors"}
+                </span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent side="bottom" align="end" className="w-80 p-1.5">
+              <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground border-b border-border/60 mb-1">
+                Validation Issues ({typeMismatches.length})
+              </div>
+              <div className="max-h-60 overflow-y-auto space-y-0.5">
+                {typeMismatches.map((m, idx) => (
+                  <button
+                    key={`${m.sectionId}-${m.kind}-${m.itemId ?? idx}`}
+                    type="button"
+                    onClick={() => onSelectMismatch?.(m)}
+                    className="w-full text-left px-2 py-1.5 rounded hover:bg-destructive/10 text-[11px] flex items-start gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <AlertCircle className="w-3 h-3 shrink-0 text-destructive mt-0.5" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[9px] font-mono uppercase text-muted-foreground">
+                        {m.sectionName || "Studio"} · {m.kind}
+                      </span>
+                      <span className="block text-destructive leading-snug break-words">
+                        {m.message}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
         <Button
           type="button"
           variant={leftSidebarCollapsed ? "ghost" : "secondary"}
@@ -241,6 +298,49 @@ export function StudioWorkspaceToolbar({
       </div>
 
       <div className="flex items-center gap-1.5">
+        {typeMismatches.length > 0 && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                title={typeMismatches.map((m) => m.message).join("\n")}
+                className="h-7 px-2 text-[11px] gap-1 text-destructive hover:text-destructive bg-destructive/10 hover:bg-destructive/15 border-destructive/35"
+              >
+                <AlertCircle className="w-3.5 h-3.5 animate-pulse" />
+                <span>
+                  {typeMismatches.length} {typeMismatches.length === 1 ? "Error" : "Errors"}
+                </span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent side="bottom" align="end" className="w-80 p-1.5">
+              <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground border-b border-border/60 mb-1">
+                Validation Issues ({typeMismatches.length})
+              </div>
+              <div className="max-h-60 overflow-y-auto space-y-0.5">
+                {typeMismatches.map((m, idx) => (
+                  <button
+                    key={`${m.sectionId}-${m.kind}-${m.itemId ?? idx}`}
+                    type="button"
+                    onClick={() => onSelectMismatch?.(m)}
+                    className="w-full text-left px-2 py-1.5 rounded hover:bg-destructive/10 text-[11px] flex items-start gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <AlertCircle className="w-3 h-3 shrink-0 text-destructive mt-0.5" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[9px] font-mono uppercase text-muted-foreground">
+                        {m.sectionName || "Studio"} · {m.kind}
+                      </span>
+                      <span className="block text-destructive leading-snug break-words">
+                        {m.message}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
         <Button
           type="button"
           variant="outline"

@@ -1196,7 +1196,7 @@ export const auditCanvasErrorsTool = tool(
         .filter((n) => n.type === "webPage" && (!filterByNode || requestedIds.has(n.nodeId)))
         .map((n) => n.nodeId),
     );
-    const hydratedSnapshot =
+    let hydratedSnapshot =
       shouldHydrate && convexClient && webPageIdsToHydrate.size > 0
         ? await hydrateSnapshotWebPagesById({
             convex: convexClient,
@@ -1205,6 +1205,37 @@ export const auditCanvasErrorsTool = tool(
             targetNodeIds: webPageIdsToHydrate,
           })
         : snapshot;
+
+    if (shouldHydrate && convexClient && state.projectId && webPageIdsToHydrate.size > 0) {
+      const { fetchProjectStudioState, resolveStudioRootForNode } = await import(
+        "./gateway-and-auth/web-page/studioHelpers"
+      );
+      const { studioDocsMap } = await fetchProjectStudioState(
+        convexClient,
+        state.projectId,
+      );
+      if (Object.keys(studioDocsMap).length > 0) {
+        hydratedSnapshot = {
+          ...hydratedSnapshot,
+          rawNodes: hydratedSnapshot.rawNodes.map((n) => {
+            if (n.type !== "webPage" || !webPageIdsToHydrate.has(n.nodeId)) return n;
+            const resolved = resolveStudioRootForNode(
+              { id: n.nodeId, type: n.type, data: n.data || {} } as NodeLike,
+              studioDocsMap,
+            );
+            return resolved.source === "studio_doc"
+              ? {
+                  ...n,
+                  data: {
+                    ...(n.data || {}),
+                    studioRoot: resolved.root,
+                  } as FetchedCanvasNode["data"],
+                }
+              : n;
+          }),
+        };
+      }
+    }
 
     const validationNodes = hydrateEntityDbOperationsForValidation(
       hydratedSnapshot.rawNodes.map((n) => ({
