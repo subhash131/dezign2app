@@ -86,6 +86,7 @@ export interface BusinessLogicBlockProps {
   endpointPath?: string;
 
   // Function Signature & Type Framing Props
+  nodeId?: string;
   functionName?: string;
   inputTypeName?: string;
   outputTypeName?: string;

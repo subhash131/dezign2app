@@ -37,6 +37,7 @@ export const BusinessLogicBlock = React.memo(function BusinessLogicBlock({
   endpointPath = "/",
   serviceNodeId,
   endpointId,
+  nodeId,
   functionName,
   inputTypeName,
   outputTypeName,
@@ -102,6 +103,7 @@ export const BusinessLogicBlock = React.memo(function BusinessLogicBlock({
         onCodeChange={onCodeChange}
         codePlaceholder={codePlaceholder}
         codeLanguageLabel={codeLanguageLabel}
+        nodeId={nodeId}
         functionName={functionName}
         inputTypeName={inputTypeName}
         outputTypeName={outputTypeName}

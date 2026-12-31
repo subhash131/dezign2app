@@ -1,11 +1,12 @@
 import React, { useState, useMemo } from "react";
-import { Info, Code2, FileCode, Copy, Check, RotateCcw } from "lucide-react";
+import { Info, Code2, FileCode, Copy, Check, RotateCcw, AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
 import { Button } from "@workspace/ui/components/button";
 import { LocalTextarea } from "../../../backend-nodes/architecture-nodes/shared";
 import { LogicMode, ConnectedDbItem } from "../types";
 import { toPascalCase, toVarName } from "../utils";
 import { formatPackageImportStatement } from "@/lib/utils/packageExportsRegistry";
+import { useTypeScriptDiagnostics } from "../hooks/useTypeScriptDiagnostics";
 
 interface LogicInputSectionProps {
   activeMode: LogicMode;
@@ -16,6 +17,7 @@ interface LogicInputSectionProps {
   onCodeChange?: (val: string) => void;
   codePlaceholder?: string;
   codeLanguageLabel?: string;
+  nodeId?: string;
   functionName?: string;
   inputTypeName?: string;
   outputTypeName?: string;
@@ -51,6 +53,7 @@ export const LogicInputSection = React.memo(function LogicInputSection({
   onCodeChange,
   codePlaceholder = "// Write inner function body statements (editable)\n// e.g.:\nconst usersList = await findAllUsers();\nawait publishKafkaEvent(KAFKA_TOPICS.USER_EVENT, { action: 'post', payload: body });\nreturn res.status(200).json({ success: true, data: usersList });",
   codeLanguageLabel = "TypeScript Function",
+  nodeId,
   functionName,
   inputTypeName,
   outputTypeName,
@@ -66,6 +69,7 @@ export const LogicInputSection = React.memo(function LogicInputSection({
 }: LogicInputSectionProps) {
   const [viewMode, setViewMode] = useState<"framed" | "preview">("framed");
   const [copied, setCopied] = useState(false);
+  const [errorsExpanded, setErrorsExpanded] = useState(true);
 
   const safeFunctionName = useMemo(() => {
     if (!functionName) return "";
@@ -196,6 +200,26 @@ export const LogicInputSection = React.memo(function LogicInputSection({
     packageImports,
   ]);
 
+  const headerLineCount = useMemo(() => {
+    if (!fullFileContent || !functionName) return 0;
+    const lines = fullFileContent.split("\n");
+    const fnIdx = lines.findIndex((l) =>
+      /^(export\s+)?(async\s+)?function\s+/.test(l.trim()),
+    );
+    return fnIdx >= 0 ? fnIdx + 1 : 0;
+  }, [fullFileContent, functionName]);
+
+  const { diagnostics } = useTypeScriptDiagnostics({
+    enabled: activeMode === "code" && Boolean(functionName) && Boolean(code?.trim()),
+    modelKey: nodeId || functionName || "logic",
+    fullFileContent,
+    headerLineCount,
+    nodeId,
+    packageImports,
+    importedTransformers,
+    isDbOp,
+  });
+
   const handleCopy = () => {
     if (!fullFileContent) return;
     navigator.clipboard.writeText(fullFileContent);
@@ -306,8 +330,54 @@ export const LogicInputSection = React.memo(function LogicInputSection({
         )}
       </div>
 
+      {diagnostics.length > 0 && (
+        <div className="flex flex-col rounded-lg border border-destructive/50 bg-destructive/10 text-destructive overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setErrorsExpanded((prev) => !prev)}
+            className="flex items-center justify-between px-2.5 py-1.5 text-[11px] font-semibold hover:bg-destructive/15 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                TypeScript Build Error{diagnostics.length > 1 ? "s" : ""} ({diagnostics.length})
+              </span>
+            </span>
+            {errorsExpanded ? (
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-80" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-80" />
+            )}
+          </button>
+          {errorsExpanded && (
+            <div className="flex flex-col gap-1 px-2.5 pb-2 pt-0.5 max-h-[150px] overflow-y-auto border-t border-destructive/20">
+              {diagnostics.map((diag, idx) => {
+                const displayLine =
+                  viewMode === "preview" || hasFullDecl ? diag.line : diag.bodyLine;
+                const locationLabel =
+                  viewMode === "framed" && !hasFullDecl && diag.line <= headerLineCount
+                    ? `Signature:${diag.column}`
+                    : `Line ${displayLine}:${diag.column}`;
+                return (
+                  <div
+                    key={`${diag.code}-${diag.line}-${diag.column}-${idx}`}
+                    className="flex items-start gap-1.5 text-[10px] font-mono leading-snug text-destructive/95"
+                  >
+                    <span className="px-1 py-0.2 rounded bg-destructive/20 border border-destructive/30 font-semibold shrink-0">
+                      TS{diag.code}
+                    </span>
+                    <span className="text-destructive/80 shrink-0">{locationLabel}</span>
+                    <span className="break-words">{diag.message}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {viewMode === "preview" && functionName ? (
-        <div className="flex flex-col rounded-lg border border-border/60 bg-secondary/15 overflow-hidden shadow-inner">
+        <div className={`flex flex-col rounded-lg border ${diagnostics.length > 0 ? "border-destructive/60" : "border-border/60"} bg-secondary/15 overflow-hidden shadow-inner`}>
           <div className="flex items-center justify-between px-3 py-1.5 bg-muted/40 border-b border-border/40 font-mono text-[10px] text-muted-foreground select-none">
             <span>
               {isDbOp
@@ -320,7 +390,7 @@ export const LogicInputSection = React.memo(function LogicInputSection({
           </pre>
         </div>
       ) : functionName && (!hasFullDecl || isDbOp) ? (
-        <div className="flex flex-col rounded-lg border border-border/60 bg-secondary/15 overflow-hidden shadow-inner">
+        <div className={`flex flex-col rounded-lg border ${diagnostics.length > 0 ? "border-destructive/60" : "border-border/60"} bg-secondary/15 overflow-hidden shadow-inner`}>
           {/* Top Outer Function Signature Bar */}
           <div className="px-3 py-2 bg-muted/40 border-b border-border/40 text-xs font-mono select-none overflow-x-auto">
             <div className="flex items-center gap-1.5 whitespace-nowrap">

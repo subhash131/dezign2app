@@ -4,6 +4,7 @@ import React from "react";
 import { BusinessLogicBlock } from "../../shared/BusinessLogicBlock";
 
 interface LogicSectionProps {
+  nodeId?: string;
   logicMode: "natural_language" | "code";
   prompt: string;
   code: string;
@@ -23,6 +24,7 @@ interface LogicSectionProps {
 }
 
 export const LogicSection = React.memo<LogicSectionProps>(({
+  nodeId,
   logicMode,
   prompt,
   code,
@@ -60,6 +62,7 @@ export const LogicSection = React.memo<LogicSectionProps>(({
         promptPlaceholder="Describe how the input fields should be mapped and transformed into the return fields..."
         codePlaceholder={dynamicPlaceholder}
         codeLanguageLabel="TypeScript Function"
+        nodeId={nodeId}
         functionName={functionName}
         inputTypeName={inputTypeName}
         outputTypeName={outputTypeName}
