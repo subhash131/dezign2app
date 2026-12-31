@@ -443,9 +443,35 @@ export async function executePreviewActionItem(
         return source.fieldPath ? readNestedFieldPath(resp, source.fieldPath) : resp;
       }
       case "event_target": {
+        const extra = eventPayload?.extra as
+          | {
+              targetId?: string;
+              targetText?: string;
+              dataset?: Record<string, string>;
+              tagName?: string;
+            }
+          | undefined;
         if (source.propPath === "checked") return eventPayload?.checked;
-        if (source.propPath === "value") return eventPayload?.value;
-        return eventPayload?.value;
+        if (source.propPath === "value") {
+          return eventPayload?.value ?? extra?.dataset?.value ?? extra?.targetText;
+        }
+        if (source.propPath === "textContent" || source.propPath === "targetText") {
+          return extra?.targetText ?? eventPayload?.value;
+        }
+        if (source.propPath === "id" || source.propPath === "targetId") {
+          return extra?.targetId;
+        }
+        if (source.propPath === "tagName") {
+          return extra?.tagName;
+        }
+        if (source.propPath?.startsWith("dataset.")) {
+          const key = source.propPath.slice("dataset.".length);
+          return extra?.dataset?.[key];
+        }
+        if (source.propPath) {
+          return readNestedFieldPath(extra, source.propPath) ?? eventPayload?.value;
+        }
+        return eventPayload?.value ?? extra?.dataset?.value ?? extra?.targetText;
       }
       case "user_input":
         return getPreviewStateValue(snap, source.fieldName);

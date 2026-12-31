@@ -172,6 +172,23 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showUnmapped, setShowUnmapped] = useState(false);
+  const scrollRafRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleListScroll = React.useCallback(() => {
+    if (!onLayoutChange || scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      onLayoutChange();
+    });
+  }, [onLayoutChange]);
 
   const componentBindings = section.componentBindings || [];
 
@@ -625,13 +642,18 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
           </button>
         </div>
       ) : (
-        <div className="flex flex-col divide-y divide-border/20">
+        <div className="flex flex-col">
           {visibleEntries.length === 0 && (
             <div className="py-2 px-2.5 flex items-center justify-between gap-2 rounded bg-muted/10 border border-dashed border-border/40 text-[9px] text-muted-foreground/70 mx-2.5 mt-1.5 mb-1">
               <span>No components with state, hook, or function mappings.</span>
             </div>
           )}
-          {visibleEntries.map((entry) => {
+          {visibleEntries.length > 0 && (
+            <div
+              onScroll={handleListScroll}
+              className="max-h-[240px] overflow-y-auto nowheel flex flex-col divide-y divide-border/20 -ml-2.5 pl-2.5"
+            >
+              {visibleEntries.map((entry) => {
             const {
               comp,
               compHandleId,
@@ -1007,6 +1029,8 @@ export const SectionComponentBindingsList: React.FC<SectionComponentBindingsList
               </div>
             );
           })}
+            </div>
+          )}
 
           {hasUnmappedItems && !searchQuery.trim() && (
             <button
