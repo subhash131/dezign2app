@@ -286,6 +286,7 @@ export interface GlobalStoreField {
   actionType?: StoreActionType | "none";
   reducer?: string;
   customReducerCode?: string;
+  reducerActions?: string[];
   reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
   actions?: string[];
   customTypeId?: string;

@@ -9,15 +9,10 @@ import {
   AlertTriangle,
   Edit3,
   Plus,
-  Pencil,
   Check,
   Trash2,
   Braces,
-  Brackets,
   GitMerge,
-  Copy,
-  MoreVertical,
-  Settings2,
   Zap,
   Layers,
   Maximize2,
@@ -52,13 +47,6 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { TypeCombobox } from "../../../../config-sidebar/TypeCombobox";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@workspace/ui/components/dropdown-menu";
 import {
   getSuggestedReducerCodeForChannelType,
   isReducerCodeCompatibleWithType,
@@ -205,7 +193,7 @@ export const StateStoreNode = ({
             reducerCode: f.customReducerCode || "",
             fieldType: f.type,
             isArray: f.isArray,
-            reducerActions: f.actions,
+            reducerActions: f.reducerActions,
             reducerInputFields: f.reducerInputFields,
           });
           return {
@@ -453,23 +441,6 @@ export const StateStoreNode = ({
     if (editingFieldId === fieldId) {
       setEditingFieldId(null);
     }
-  };
-
-  const handleDuplicateField = (field: GlobalStoreField) => {
-    const newId = `f-${Date.now()}`;
-    const newName = `${field.name}_copy`;
-    const newField: GlobalStoreField = {
-      ...field,
-      id: newId,
-      name: newName,
-      reducer: `${newName}_reducer`,
-    };
-    updateNode(id, {
-      data: {
-        ...data,
-        fields: [...(data.fields || []), newField],
-      },
-    });
   };
 
   // Auto-sync type reference edges between TypesNode and store fields
@@ -1198,18 +1169,13 @@ export const StateStoreNode = ({
                   >
                     <span
                       className={cn(
-                        "font-bold truncate max-w-[150px] cursor-text hover:text-indigo-400 hover:underline transition-colors",
+                        "font-bold truncate max-w-[150px]",
                         isDupe
                           ? "text-destructive font-bold"
                           : !f.name
                             ? "text-amber-500 italic"
                             : "text-foreground",
                       )}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEditingFieldId(f.id);
-                      }}
-                      title="Click to edit state variable"
                     >
                       {f.name || "(unnamed)"}
                     </span>
@@ -1258,7 +1224,7 @@ export const StateStoreNode = ({
                           sectionId: f.id,
                         });
                       }}
-                      title={`Configure ${f.name || "state variable"}`}
+                      title={`Configure ${f.name || "state variable"} & reducer in inspector`}
                     >
                       <Settings className="w-3 h-3" />
                     </Button>
@@ -1271,77 +1237,6 @@ export const StateStoreNode = ({
                     >
                       <Trash2 className="w-3 h-3" />
                     </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-6 w-6 text-muted-foreground hover:text-foreground cursor-pointer"
-                          onClick={(e) => e.stopPropagation()}
-                          title="More options"
-                        >
-                          <MoreVertical className="w-3 h-3" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-48 text-xs font-sans">
-                        <DropdownMenuItem
-                          onClick={() => setEditingFieldId(f.id)}
-                          className="gap-2 text-xs cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" /> Edit inline
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleToggleArrayField(f.id);
-                          }}
-                          className="gap-2 text-xs cursor-pointer"
-                        >
-                          <Brackets className="w-3.5 h-3.5 text-cyan-400" />
-                          {isFieldArray ? "Convert to single" : "Convert to array []"}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => {
-                            setActiveConfigItem({
-                              id,
-                              nodeId: id,
-                              type: "state_store",
-                              initialTab: "playground",
-                              sectionId: f.id,
-                            });
-                          }}
-                          className="gap-2 text-xs cursor-pointer text-amber-400 focus:text-amber-300"
-                        >
-                          <Zap className="w-3.5 h-3.5 fill-current" /> Test actions for {f.name}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            setActiveConfigItem({
-                              id,
-                              nodeId: id,
-                              type: "state_store",
-                              sectionId: f.id,
-                            })
-                          }
-                          className="gap-2 text-xs cursor-pointer"
-                        >
-                          <Settings2 className="w-3.5 h-3.5" /> Open in Inspector
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => handleDuplicateField(f)}
-                          className="gap-2 text-xs cursor-pointer"
-                        >
-                          <Copy className="w-3.5 h-3.5" /> Duplicate variable
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onClick={(e) => handleDeleteField(f.id, e)}
-                          className="gap-2 text-xs text-destructive focus:text-destructive focus:bg-destructive/10 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" /> Delete variable
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
                   </div>
 
                   {/* Right source handle: connects to WebPage to read / render state variable */}
