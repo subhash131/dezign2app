@@ -194,9 +194,16 @@ export function buildEventTargetSnapshotCode(
       }
     } else if (r.propPath.startsWith("dataset.")) {
       const dataKey = r.propPath.slice("dataset.".length);
-      lines.push(
-        `${indent}  ${JSON.stringify(r.key)}: e.${r.targetRef} instanceof HTMLElement ? e.${r.targetRef}.dataset[${JSON.stringify(dataKey)}] : undefined,`,
-      );
+      if (r.targetRef === "target") {
+        const attrName = `data-${dataKey.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+        lines.push(
+          `${indent}  ${JSON.stringify(r.key)}: e.target instanceof Element ? (e.target.closest(${JSON.stringify(`[${attrName}]`)})?.getAttribute(${JSON.stringify(attrName)}) ?? undefined) : undefined,`,
+        );
+      } else {
+        lines.push(
+          `${indent}  ${JSON.stringify(r.key)}: e.${r.targetRef} instanceof HTMLElement ? e.${r.targetRef}.dataset[${JSON.stringify(dataKey)}] : undefined,`,
+        );
+      }
     } else if (r.propPath === "value") {
       lines.push(
         `${indent}  ${JSON.stringify(r.key)}: (e.${r.targetRef} instanceof HTMLInputElement || e.${r.targetRef} instanceof HTMLTextAreaElement || e.${r.targetRef} instanceof HTMLSelectElement) ? e.${r.targetRef}.value : undefined,`,

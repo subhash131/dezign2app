@@ -8,7 +8,9 @@ import {
 import { createStudioJsxContext } from "./uiContext";
 import { renderComponentInnerJsx } from "./renderComponentJsx";
 import {
+  buildDatasetAttrString,
   buildVisibilityExpr,
+  collectStudioFrameNodes,
   resolveMotionPropsExpr,
   toCamelCase,
   toSafeCssIdent,
@@ -49,12 +51,39 @@ const INTERACTIVE_COMPONENT_TYPES = new Set([
 export interface GenerateStudioUiTsxParams {
   rootFrame: StudioFrameNode;
   allComponents: StudioComponentNode[];
+  allFrames?: StudioFrameNode[];
+  domEventKeys?: Set<string>;
   outputDir: string;
   compName: string;
   isLayout: boolean;
   needsController: boolean;
   controllerHookName: string;
   customComponents: CustomStudioComponent[];
+}
+
+function buildFrameEventAttrs(
+  node: StudioFrameNode,
+  safeId: string,
+  needsController: boolean,
+  domEventKeys: Set<string>,
+): string {
+  if (!needsController || !node.eventBindings) return "";
+  const attrs: string[] = [];
+  for (const evName of Object.keys(node.eventBindings)) {
+    const evSafe = toSafeCssIdent(evName);
+    const needsDom = domEventKeys.has(`${node.id}:${evName}`);
+    const handlerCall = needsDom
+      ? `ctrl.actions.on_${safeId}_${evSafe}_event(e)`
+      : `ctrl.actions.on_${safeId}_${evSafe}()`;
+    if (evName === "click") {
+      attrs.push(needsDom ? `onClick={(e) => void ${handlerCall}}` : `onClick={() => void ${handlerCall}}`);
+    } else if (evName === "submit") {
+      attrs.push(`onSubmit={(e) => { e.preventDefault(); void ${handlerCall}; }}`);
+    } else if (evName === "change") {
+      attrs.push(needsDom ? `onChange={(e) => void ${handlerCall}}` : `onChange={() => void ${handlerCall}}`);
+    }
+  }
+  return attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
 }
 
 function buildNodeClassAttr(safeId: string, customClassName?: string): string {
@@ -73,6 +102,8 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
   const {
     rootFrame,
     allComponents,
+    allFrames,
+    domEventKeys = new Set<string>(),
     outputDir,
     compName,
     isLayout,
@@ -80,9 +111,10 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
     controllerHookName,
     customComponents,
   } = params;
+  const frames = allFrames ?? collectStudioFrameNodes(rootFrame);
 
   const controlledOverlayIds = new Set<string>();
-  for (const comp of allComponents) {
+  for (const comp of [...allComponents, ...frames]) {
     if (!comp.eventBindings) continue;
     for (const ev of Object.values(comp.eventBindings)) {
       if (ev.targetKind === "overlay" && ev.overlayNodeId) {
@@ -96,6 +128,7 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
     customComponents,
     (node, depth) => renderNodeJsx(node, depth),
     controlledOverlayIds,
+    domEventKeys,
   );
 
   function renderNodeJsx(node: StudioNode, depth: number): string {
@@ -118,17 +151,21 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
     } else if (node.nodeType === "frame") {
       const tag = motionExpr ? "motion.div" : node.htmlTag || "div";
       const motionAttr = motionExpr ? ` ${motionExpr}` : "";
+      const datasetAttr = buildDatasetAttrString(node.dataset);
+      const frameEventAttr = buildFrameEventAttrs(node, safeId, needsController, domEventKeys);
       const childrenJsx = node.children
         .map((c) => renderNodeJsx(c, depth + 1))
         .join("\n");
       innerJsx = childrenJsx
-        ? `<${tag} ${classAttr}${motionAttr}>\n${childrenJsx}\n${pad}</${tag}>`
-        : `<${tag} ${classAttr}${motionAttr} />`;
+        ? `<${tag} ${classAttr}${datasetAttr}${motionAttr}${frameEventAttr}>\n${childrenJsx}\n${pad}</${tag}>`
+        : `<${tag} ${classAttr}${datasetAttr}${motionAttr}${frameEventAttr} />`;
     } else {
       const tag = motionExpr ? "motion.div" : "div";
       const motionAttr = motionExpr ? ` ${motionExpr}` : "";
+      const datasetAttr =
+        node.componentType !== "button" ? buildDatasetAttrString(node.dataset) : "";
       const compBody = renderComponentInnerJsx(node, depth, ctx);
-      innerJsx = `<${tag} ${classAttr}${motionAttr}>\n${pad}  ${compBody}\n${pad}</${tag}>`;
+      innerJsx = `<${tag} ${classAttr}${datasetAttr}${motionAttr}>\n${pad}  ${compBody}\n${pad}</${tag}>`;
     }
 
     if (node.linkTo && node.linkTo.trim()) {
@@ -176,6 +213,7 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
     ctx.needsFramerMotion ||
     ctx.needsRouteParams ||
     ctx.needsSearchParams ||
+    frames.some((f) => Boolean(f.eventBindings && Object.keys(f.eventBindings).length > 0)) ||
     allComponents.some((c) => INTERACTIVE_COMPONENT_TYPES.has(c.componentType));
 
   const shadcnImportLines = Array.from(ctx.shadcnImportMap.entries()).map(

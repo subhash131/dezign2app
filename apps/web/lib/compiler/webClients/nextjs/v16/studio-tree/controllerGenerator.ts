@@ -7,11 +7,17 @@ import {
 } from "@workspace/canvas";
 import { EventComponentMeta } from "../eventGenerators";
 import { collectHookCallCallbacks } from "../event-generators/hookCallStepResolver";
+import {
+  buildEventTargetSnapshotCode,
+  buildEventTargetType,
+  collectEventTargetRefs,
+} from "../event-generators/transformerStepResolver";
 import { SectionUnmountOptions } from "../sectionGenerators";
 import { createEventTimingEmitter, resolveEventTiming } from "../eventTiming";
 import { toStoreHookName } from "../storeGenerators";
 import {
   buildVisibilityExpr,
+  collectStudioFrameNodes,
   findMatchingEventComponent,
   formatStateDefaultValue,
   mapStateTypeToTs,
@@ -24,6 +30,7 @@ import {
 export interface GenerateStudioControllerParams {
   rootFrame: StudioFrameNode;
   allComponents: StudioComponentNode[];
+  allFrames?: StudioFrameNode[];
   outputDir: string;
   compName: string;
   isLayout: boolean;
@@ -48,6 +55,7 @@ export function generateStudioController(
   const {
     rootFrame,
     allComponents,
+    allFrames,
     outputDir,
     compName,
     isLayout,
@@ -55,6 +63,7 @@ export function generateStudioController(
     eventComponents,
     sectionUnmountOptions,
   } = params;
+  const frames = allFrames ?? collectStudioFrameNodes(rootFrame);
 
   const controllerHookName = `use${compName}Controller`;
   const allSectionStates = sections.flatMap((s) => s.states || []);
@@ -291,6 +300,7 @@ export function generateStudioController(
   const emittedActionKeys = new Set<string>();
   const timingEmitter = createEventTimingEmitter();
   let needsActionRouter = false;
+  let needsSyntheticEventType = false;
 
   const pushRawActionEntry = (handlerKey: string, body: string) => {
     if (emittedActionKeys.has(handlerKey)) return;
@@ -325,6 +335,8 @@ export function generateStudioController(
       usedActionHandlers.add(matchedAct.componentName);
       const hookKeys = collectHookCallCallbacks(matchedAct.eventItem?.actionSteps).map((c) => c.key);
       const hookArg = hookKeys.length > 0 ? `, hooks: { ${hookKeys.join(", ")} }` : "";
+      const eventTargetRefs = collectEventTargetRefs(matchedAct.eventItem?.actionSteps || act?.actionSteps);
+      const hasEventTarget = eventTargetRefs.length > 0;
       const rawCall = `handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr}${hookArg} })`;
       if (timing) {
         const wrapped = timingEmitter.wrapCall(act?.id || handlerKey, act, rawCall);
@@ -335,6 +347,26 @@ export function generateStudioController(
         actionEntries.push(
           `      ${handlerKey}: async (extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n        await ${rawCall};\n      },`,
         );
+      }
+
+      const eventHandlerKey = `${handlerKey}_event`;
+      if (hasEventTarget && !emittedActionKeys.has(eventHandlerKey)) {
+        emittedActionKeys.add(eventHandlerKey);
+        needsSyntheticEventType = true;
+        const evTargetType = buildEventTargetType(eventTargetRefs, "        ");
+        const snapshotCode = buildEventTargetSnapshotCode(eventTargetRefs, "        ");
+        const eventRawCall = `handle${matchedAct.componentName}({ onTrigger, eventTarget, payload: ${payloadExpr}${hookArg} })`;
+        if (timing) {
+          const wrapped = timingEmitter.wrapCall(act?.id || eventHandlerKey, act, eventRawCall);
+          actionEntries.push(
+            `      ${eventHandlerKey}: (e: SyntheticEvent, extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n${snapshotCode}        ${wrapped}\n      },`,
+          );
+        } else {
+          actionEntries.push(
+            `      ${eventHandlerKey}: async (e: SyntheticEvent, extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n${snapshotCode}        await ${eventRawCall};\n      },`,
+          );
+        }
+        void evTargetType;
       }
     } else {
       const rawCall = `onTrigger?.(${JSON.stringify(actName)}, ${JSON.stringify(actEvent)}, ${resolveActionTriggerUrl(actUrl, actName, eventComponents)}, ${JSON.stringify(actMethod)}, false, undefined, undefined, extraPayload)`;
@@ -351,9 +383,10 @@ export function generateStudioController(
     }
   };
 
-  allComponents.forEach((item) => {
+  const eventNodes: Array<StudioComponentNode | StudioFrameNode> = [...allComponents, ...frames];
+  eventNodes.forEach((item) => {
     const safeKey = toSafeCssIdent(item.id);
-    if (item.actionId || item.actionName) {
+    if (item.nodeType === "component" && (item.actionId || item.actionName)) {
       registerActionHandler(
         `on_${safeKey}`,
         item.actionId,
@@ -517,7 +550,7 @@ export function generateStudioController(
   ];
   const controllerCode = `"use client";
 
-${controllerReactHooks.length > 0 ? `import { ${controllerReactHooks.join(", ")} } from "react";\n` : ""}${controllerDomImportLine}${controllerNavImports.length > 0 ? `import { ${controllerNavImports.join(", ")} } from "next/navigation";\n` : ""}${controllerStoreImports ? `${controllerStoreImports}\n` : ""}${controllerHookImportsBlock}${controllerActionImports ? `${controllerActionImports}\n` : ""}${controllerUnmountImports ? `${controllerUnmountImports}\n` : ""}
+${controllerReactHooks.length > 0 ? `import { ${controllerReactHooks.join(", ")}${needsSyntheticEventType ? ", type SyntheticEvent" : ""} } from "react";\n` : needsSyntheticEventType ? `import type { SyntheticEvent } from "react";\n` : ""}${controllerDomImportLine}${controllerNavImports.length > 0 ? `import { ${controllerNavImports.join(", ")} } from "next/navigation";\n` : ""}${controllerStoreImports ? `${controllerStoreImports}\n` : ""}${controllerHookImportsBlock}${controllerActionImports ? `${controllerActionImports}\n` : ""}${controllerUnmountImports ? `${controllerUnmountImports}\n` : ""}
 ${controllerHookHelpersBlock}export interface ${compName}TriggerFn {
   (
     eventName: string,
