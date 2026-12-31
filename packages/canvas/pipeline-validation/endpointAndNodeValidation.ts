@@ -15,6 +15,7 @@ import {
   type ValidationEdgeLike,
   type ValidationEndpointLike,
   type ValidationNodeLike,
+  type ValidationStepLike,
 } from "./types";
 
 export interface EndpointValidationDeps {
@@ -354,6 +355,61 @@ function getConnectedLangGraphRefs(
 }
 
 /**
+ * Validates whether a `return_response` step's `inputBindings` contradict the
+ * endpoint's declared `responseBody.fields` (for example returning `{ body }`
+ * instead of `_spread` or binding the declared top-level response fields).
+ */
+export function getReturnResponseMismatchIssue(
+  returnResponseStep: ValidationStepLike,
+  endpointOrConsumer: ValidationEndpointLike | undefined,
+): string | null {
+  if (!endpointOrConsumer) return null;
+  const s = returnResponseStep as PipelineStepDraft;
+  if (s.enabled === false || s.type !== "return_response") return null;
+
+  const rootSteps = (endpointOrConsumer.pipelineSteps || []) as PipelineStepDraft[];
+  const steps = flattenAllPipelineSteps(rootSteps);
+  const hasStreamingLangGraph = steps.some(
+    (step) =>
+      step.enabled !== false &&
+      Boolean((step as { langGraphStreamingEnabled?: boolean }).langGraphStreamingEnabled),
+  );
+  if (hasStreamingLangGraph) return null;
+
+  if (
+    !Array.isArray(s.inputBindings) ||
+    s.inputBindings.length === 0 ||
+    isEndpointOutputSchemaMissing(endpointOrConsumer)
+  ) {
+    return null;
+  }
+
+  const returnBindings = s.inputBindings;
+  const isSpread =
+    returnBindings.length === 1 &&
+    returnBindings[0] &&
+    (returnBindings[0].argName === "_spread" || !returnBindings[0].argName?.trim());
+  if (isSpread) return null;
+
+  const returnedKeys = returnBindings
+    .map((b) => b.argName?.trim())
+    .filter((k): k is string => Boolean(k));
+  const returnedKeySet = new Set(returnedKeys);
+  const declaredFields = (
+    asEpRecord(endpointOrConsumer).responseBody?.fields || []
+  )
+    .map((f) => f?.name?.trim())
+    .filter((k): k is string => Boolean(k));
+  if (declaredFields.length > 0 && returnedKeys.length > 0) {
+    const missingDeclared = declaredFields.filter((f) => !returnedKeySet.has(f));
+    if (missingDeclared.length === declaredFields.length) {
+      return `Response step "${s.name || "return_response"}" returns { ${returnedKeys.join(", ")} }, which mismatches declared responseBody fields [${declaredFields.join(", ")}] (use "_spread" or bind each declared response field).`;
+    }
+  }
+  return null;
+}
+
+/**
  * Shared validation issues for an endpoint or event consumer pipeline (mirrors UI node/endpoint red-badge checks).
  */
 export function collectEndpointPipelineValidationIssues(
@@ -380,45 +436,16 @@ export function collectEndpointPipelineValidationIssues(
   const rootSteps = (endpointOrConsumer.pipelineSteps || []) as PipelineStepDraft[];
   const steps = flattenAllPipelineSteps(rootSteps);
 
-  const hasStreamingLangGraph = steps.some(
-    (s) =>
-      s.enabled !== false &&
-      Boolean((s as { langGraphStreamingEnabled?: boolean }).langGraphStreamingEnabled),
+  const returnResponseStep = steps.find(
+    (s) => s.enabled !== false && s.type === "return_response",
   );
-  const returnResponseStep = !hasStreamingLangGraph
-    ? steps.find((s) => s.enabled !== false && s.type === "return_response")
-    : undefined;
-  if (
-    returnResponseStep &&
-    Array.isArray(returnResponseStep.inputBindings) &&
-    returnResponseStep.inputBindings.length > 0 &&
-    !isEndpointOutputSchemaMissing(endpointOrConsumer)
-  ) {
-    const returnBindings = returnResponseStep.inputBindings;
-    const isSpread =
-      returnBindings.length === 1 &&
-      returnBindings[0] &&
-      (returnBindings[0].argName === "_spread" || !returnBindings[0].argName?.trim());
-    if (!isSpread) {
-      const returnedKeys = returnBindings
-        .map((b) => b.argName?.trim())
-        .filter((k): k is string => Boolean(k));
-      const returnedKeySet = new Set(returnedKeys);
-      const declaredFields = (
-        asEpRecord(endpointOrConsumer).responseBody?.fields || []
-      )
-        .map((f) => f?.name?.trim())
-        .filter((k): k is string => Boolean(k));
-      if (declaredFields.length > 0 && returnedKeys.length > 0) {
-        const missingDeclared = declaredFields.filter((f) => !returnedKeySet.has(f));
-        if (missingDeclared.length === declaredFields.length) {
-          pushUnique(
-            issues,
-            seen,
-            `Response step "${returnResponseStep.name || "return_response"}" returns { ${returnedKeys.join(", ")} }, which mismatches declared responseBody fields [${declaredFields.join(", ")}] (use "_spread" or bind each declared response field).`,
-          );
-        }
-      }
+  if (returnResponseStep) {
+    const returnMismatch = getReturnResponseMismatchIssue(
+      returnResponseStep,
+      endpointOrConsumer,
+    );
+    if (returnMismatch) {
+      pushUnique(issues, seen, returnMismatch);
     }
   }
 

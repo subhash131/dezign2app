@@ -28,6 +28,7 @@ import {
   getWebPageTypeMismatches,
 } from "@workspace/canvas";
 import type { BackendEdge, BackendNode } from "@/types/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { cn } from "@workspace/ui/lib/utils";
 import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
@@ -207,9 +208,10 @@ export const StudioComponentInspectorSection: React.FC<StudioComponentInspectorS
     ],
   );
 
+  const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const pageTypeMismatches: SectionTypeMismatch[] = useMemo(
-    () => getWebPageTypeMismatches(activeSections, effectiveAllNodes),
-    [activeSections, effectiveAllNodes],
+    () => getWebPageTypeMismatches(activeSections, effectiveAllNodes, undefined, { endpoints }),
+    [activeSections, effectiveAllNodes, endpoints],
   );
 
   const startRename = (node: StudioNode, e?: React.MouseEvent) => {

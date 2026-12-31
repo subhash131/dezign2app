@@ -323,9 +323,10 @@ export function useStudioPersistence({
     ],
   );
 
+  const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const pageTypeMismatches = useMemo(
-    () => getWebPageTypeMismatches(activeSections, effectiveAllNodes),
-    [activeSections, effectiveAllNodes],
+    () => getWebPageTypeMismatches(activeSections, effectiveAllNodes, undefined, { endpoints }),
+    [activeSections, effectiveAllNodes, endpoints],
   );
 
   const projectAndPersistSections = useCallback(

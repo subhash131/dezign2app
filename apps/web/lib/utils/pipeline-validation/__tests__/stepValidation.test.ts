@@ -7,6 +7,7 @@ import {
   getWebSocketEmitStepValidationIssues,
   getMissingEndpointHeaderFields,
   getStepEndpointSourceIssues,
+  getStepValidationIssues,
   isBindingSourceConfigured,
   isStepInputUnconfigured,
 } from "../stepValidation";
@@ -1531,6 +1532,55 @@ describe("pipeline-validation: build-parity db_operation hydration & AuthUser ch
         i.includes("createdAt"),
       ),
     ).toBe(true);
+  });
+
+  it("flags return_response returning wrapped { body } when declared responseBody expects top-level fields", () => {
+    const svcNode: BackendNode = {
+      id: "svc-calc",
+      type: "service",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Calculator API" },
+    };
+    const ep: EndpointWithNode = {
+      id: "ep-chat",
+      nodeId: "svc-calc",
+      name: "/api/agent/chat",
+      type: "POST",
+      responseBody: {
+        id: "rb-chat",
+        fields: [
+          { id: "f-reply", name: "reply", type: "string", required: true },
+          { id: "f-btn", name: "buttonSequence", type: "string[]", required: true },
+          { id: "f-disp", name: "calculatorDisplay", type: "string", required: true },
+        ],
+      },
+      pipelineSteps: [
+        { id: "invoke_agent", name: "Invoke Calculator AI Agent", type: "langgraph_invoke", enabled: true },
+        {
+          id: "return_200",
+          name: "Return Agent Response",
+          type: "return_response",
+          enabled: true,
+          inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "invoke_agent" } }],
+        },
+      ],
+    };
+
+    const returnStep = ep.pipelineSteps![1]!;
+    expect(isStepInputUnconfigured(returnStep, [svcNode], ep)).toBe(true);
+    expect(
+      getStepValidationIssues(returnStep, [svcNode], ep).some((m) =>
+        m.includes("mismatches declared responseBody fields [reply, buttonSequence, calculatorDisplay]"),
+      ),
+    ).toBe(true);
+    expect(isEndpointPipelineUnconfigured(ep, "svc-calc", [svcNode], [])).toBe(true);
+    expect(
+      getEndpointPipelineValidationIssues(ep, "svc-calc", [svcNode], []).some((m) =>
+        m.includes("mismatches declared responseBody fields [reply, buttonSequence, calculatorDisplay]"),
+      ),
+    ).toBe(true);
+    expect(isNodePipelineUnconfigured("svc-calc", [svcNode], [], [ep], [])).toBe(true);
   });
 });
 

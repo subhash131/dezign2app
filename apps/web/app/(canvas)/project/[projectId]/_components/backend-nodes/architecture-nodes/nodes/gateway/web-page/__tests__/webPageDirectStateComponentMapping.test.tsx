@@ -194,4 +194,110 @@ describe("WebPageNode direct StateStore -> UI component mapping", () => {
       syncedEdges.some((e) => e.id === "edge-legacy-state"),
     ).toBe(false);
   });
+
+  it("shows type mismatch banner and action error badge when action references field missing from store endpoint response", () => {
+    const webAppNode: BackendNode = {
+      id: "webapp-1",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "App", zones: [{ id: "public", name: "Public", accessType: "public", handleId: "public-in" }] },
+    };
+    const svcNode: BackendNode = {
+      id: "svc-calc",
+      type: "service",
+      position: { x: 300, y: 0 },
+      fractionalIndex: "a1",
+      data: { label: "Calculator API" },
+    };
+    const pageNode: BackendNode = {
+      id: "page-home",
+      type: "webPage",
+      position: { x: 150, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "/",
+        route: "/",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            actions: [
+              {
+                id: "act-submit",
+                name: "handleChatSubmit",
+                event: "submit",
+                actionSteps: [
+                  {
+                    id: "astep-api",
+                    order: 1,
+                    type: "api_call",
+                    serviceNodeId: "svc-calc",
+                    endpointId: "ep-chat",
+                  },
+                  {
+                    id: "astep-set",
+                    order: 2,
+                    type: "state_mutation",
+                    stateKey: "display",
+                    stateValueSource: {
+                      kind: "prev_response",
+                      stepId: "astep-api",
+                      fieldPath: "calculatorDisplay",
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const storeEndpoint = {
+      id: "ep-chat",
+      nodeId: "svc-calc",
+      name: "/api/agent/chat",
+      type: "POST",
+      responseBody: {
+        id: "rb-chat",
+        fields: [
+          { id: "f-reply", name: "reply", type: "string", required: true },
+          { id: "f-disp", name: "calculatorDisplay", type: "string", required: true },
+        ],
+      },
+      pipelineSteps: [
+        { id: "invoke_agent", name: "Invoke Agent", type: "langgraph_invoke", enabled: true },
+        {
+          id: "return_200",
+          name: "Return Agent Response",
+          type: "return_response",
+          enabled: true,
+          inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "invoke_agent" } }],
+        },
+      ],
+    };
+
+    useBackendCanvasStore
+      .getState()
+      .setNodesAndEdges(
+        [webAppNode, svcNode, pageNode],
+        [],
+        [storeEndpoint as never],
+        [],
+        [],
+        "proj-mismatch-ui",
+      );
+
+    render(
+      <WebPageNode
+        id="page-home"
+        data={pageNode.data}
+        selected={false}
+      />,
+    );
+
+    expect(
+      screen.getByText(/Type mismatch \(1\): Action "handleChatSubmit" state mutation "display" references field "calculatorDisplay"/),
+    ).toBeTruthy();
+  });
 });
