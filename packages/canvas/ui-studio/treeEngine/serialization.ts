@@ -174,6 +174,7 @@ export function flattenStudioTreeToRecords(
       ...(node.visibilityRule !== undefined ? { visibilityRule: node.visibilityRule } : {}),
       ...(node.stackTier !== undefined ? { stackTier: node.stackTier } : {}),
       ...(node.zOrder !== undefined ? { zOrder: node.zOrder } : {}),
+      ...(node.dataset !== undefined ? { dataset: node.dataset } : {}),
     };
 
     if (node.nodeType === "frame") {
@@ -186,6 +187,7 @@ export function flattenStudioTreeToRecords(
         ...(node.renderMode !== undefined ? { renderMode: node.renderMode } : {}),
         ...(node.htmlTag !== undefined ? { htmlTag: node.htmlTag } : {}),
         ...(node.sectionId !== undefined ? { sectionId: node.sectionId } : {}),
+        ...(node.eventBindings !== undefined ? { eventBindings: node.eventBindings } : {}),
       };
       records.push(record);
       node.children.forEach((child, idx) => visit(child, node.id, undefined, idx));
@@ -307,6 +309,7 @@ export function hydrateStudioTreeFromRecords(
     ...(rec.visibilityRule !== undefined ? { visibilityRule: rec.visibilityRule } : {}),
     ...(rec.stackTier !== undefined ? { stackTier: rec.stackTier } : {}),
     ...(rec.zOrder !== undefined ? { zOrder: rec.zOrder } : {}),
+    ...(rec.dataset !== undefined ? { dataset: rec.dataset } : {}),
   });
 
   const hydrateFrame = (rec: StudioFrameRecord): StudioFrameNode => {
@@ -322,6 +325,7 @@ export function hydrateStudioTreeFromRecords(
       ...(rec.sectionId !== undefined ? { sectionId: rec.sectionId } : {}),
       // Preserve slotKey across DB hydration so slot containers stay protected from deletion.
       ...(rec.slotKey !== undefined ? { slotKey: rec.slotKey } : {}),
+      ...(rec.eventBindings !== undefined ? { eventBindings: rec.eventBindings } : {}),
     };
   };
 

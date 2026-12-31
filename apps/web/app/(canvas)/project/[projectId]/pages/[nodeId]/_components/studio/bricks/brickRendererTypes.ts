@@ -70,7 +70,7 @@ export interface StudioPreviewRuntimeContextValue {
   openOverlays: Record<string, boolean>;
   setOverlayOpen: (overlayNodeId: string, open: boolean) => void;
   triggerNodeEvent: (
-    node: StudioComponentNode,
+    node: StudioComponentNode | StudioFrameNode,
     eventName: string,
     eventPayload?: {
       value?: unknown;

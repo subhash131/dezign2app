@@ -9,6 +9,7 @@ import {
   StudioBreakpoint,
   StudioComponentNode,
   StudioFrameDisplay,
+  StudioFrameNode,
   StudioNode,
   evaluateVisibilityRule,
   formatVisibilityRuleBadge,
@@ -912,6 +913,22 @@ export function StudioNodeRenderer(props: StudioNodeRendererProps) {
     ? resolveMotionAnimation(node.motionPreset)
     : {};
 
+  const datasetAttrs = React.useMemo(() => {
+    if (!node.dataset) return undefined;
+    const attrs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(node.dataset)) {
+      const sanitized = k.replace(/[^a-zA-Z0-9_-]/g, "");
+      if (sanitized) attrs[`data-${sanitized}`] = v;
+    }
+    return attrs;
+  }, [node.dataset]);
+
+  const hasDelegatedClick =
+    (node.nodeType === "frame" && Boolean(node.eventBindings?.click)) ||
+    (node.nodeType === "component" &&
+      node.componentType === "card" &&
+      Boolean(node.eventBindings?.click || node.actionId));
+
   return (
     <div
       ref={elRef}
@@ -920,6 +937,7 @@ export function StudioNodeRenderer(props: StudioNodeRendererProps) {
       data-brick-id={node.id}
       data-studio-node-type={node.nodeType}
       data-drop-target={isDropHighlightFrame ? "true" : undefined}
+      {...datasetAttrs}
       draggable={isHtml5Draggable}
       onDragStart={(e) => {
         if (!isHtml5Draggable) {
@@ -959,6 +977,33 @@ export function StudioNodeRenderer(props: StudioNodeRendererProps) {
       }}
       onClick={(e) => {
         if (devicePreview) {
+          if (hasDelegatedClick && previewRuntime) {
+            const rawTarget = e.target as HTMLElement | null;
+            const clickedEl = rawTarget?.closest?.("[data-node-id]") as HTMLElement | null;
+            const targetId = clickedEl?.getAttribute("data-node-id") ?? undefined;
+            const targetText =
+              clickedEl?.textContent?.trim() ?? rawTarget?.textContent?.trim() ?? undefined;
+            const dataset = clickedEl
+              ? { ...clickedEl.dataset }
+              : rawTarget
+                ? { ...rawTarget.dataset }
+                : undefined;
+            const value = dataset?.value ?? targetText;
+            previewRuntime.triggerNodeEvent(
+              node as StudioFrameNode | StudioComponentNode,
+              "click",
+              {
+                value,
+                extra: {
+                  targetId,
+                  targetText,
+                  dataset,
+                  tagName: rawTarget?.tagName?.toLowerCase(),
+                  isSelfClick: targetId === node.id,
+                },
+              },
+            );
+          }
           if (
             node.linkTo &&
             !(node.nodeType === "component" && node.interactionKind === "overlay") &&
@@ -1014,8 +1059,9 @@ export function StudioNodeRenderer(props: StudioNodeRendererProps) {
         !devicePreview && readOnly && !selectionOnly && node.nodeType === "component" && "opacity-90",
         selectionOnly && !devicePreview && "cursor-pointer",
         devicePreview &&
-        node.linkTo &&
-        !(node.nodeType === "component" && node.interactionKind === "overlay") &&
+        (hasDelegatedClick ||
+          (node.linkTo &&
+            !(node.nodeType === "component" && node.interactionKind === "overlay"))) &&
         "cursor-pointer",
         isDropHighlightFrame && "ring-2 ring-emerald-500/80 bg-emerald-500/5",
         showInlineSelection &&

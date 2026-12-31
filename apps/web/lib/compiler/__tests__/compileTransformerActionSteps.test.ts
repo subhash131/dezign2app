@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { generateEventComponent, hasTransformerActionSteps } from "../webClients/nextjs/v16/eventGenerators";
 import { compileWebPageNode } from "../compileWebPageNode";
 import { compileTransformerHelpers } from "../compileTransformerHelpers";
+import { compileMonorepo } from "../compileMonorepo";
 import type { UIEventItem } from "@workspace/canvas";
 import type { BackendNode, CompiledFile } from "@workspace/canvas/types";
 
@@ -856,6 +857,118 @@ describe("WebPageNode Action Transformer Step Compilation", () => {
 
     expect(code).toContain("generateChatIdResult");
     expect(code).toContain('router.push(`/chat/${String(generateChatIdResult?.id ?? "")}`);');
+  });
+
+  it("promotes a local-scoped transformer to packages/transformers when a webPage action imports it from @workspace/transformers and never emits apps/-/", () => {
+    const localTransNode: BackendNode = {
+      id: "node-trans-calc",
+      type: "transformer",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "applyCalculatorButton",
+        functionName: "applyCalculatorButton",
+        scope: "local",
+        targetWebPageId: "node-page-root",
+        inputSchema: [{ id: "p-in-1", name: "button", type: "string", required: true }],
+        returnSchema: [{ id: "p-out-1", name: "nextDisplay", type: "string", required: true }],
+        code: "return { nextDisplay: button };",
+      },
+    };
+
+    const pageNode: BackendNode = {
+      id: "node-page-root",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "/",
+        sections: [
+          {
+            id: "sec-calc",
+            name: "Calculator",
+            actions: [
+              {
+                id: "act-calc-btn",
+                name: "handleCalculatorButtonClick",
+                event: "click",
+                actionSteps: [
+                  {
+                    id: "step-calc",
+                    order: 1,
+                    type: "transform",
+                    transformerNodeId: "node-trans-calc",
+                    transformerName: "applyCalculatorButton",
+                    functionRef: {
+                      name: "applyCalculatorButton",
+                      importPath: "@workspace/transformers",
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const result = compileTransformerHelpers([pageNode, localTransNode], []);
+    expect(result.globalPackageName).toBe("@workspace/transformers");
+    expect(result.files.some((f) => f.filename === "packages/transformers/package.json")).toBe(true);
+    expect(result.files.some((f) => f.filename === "packages/transformers/src/applyCalculatorButton.ts")).toBe(true);
+    expect(result.files.some((f) => f.filename.startsWith("apps/-/"))).toBe(false);
+  });
+
+  it("emits an empty @workspace/transformers workspace package in compileMonorepo if any app package.json depends on it", () => {
+    const webAppNode: BackendNode = {
+      id: "node-webapp-1",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "ai-agent-calculator",
+        appSlug: "ai-agent-calculator",
+        customDependencies: [{ name: "@workspace/transformers", version: "workspace:*" }],
+      },
+    };
+    const pageNode: BackendNode = {
+      id: "node-page-1",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "/",
+        appSlug: "ai-agent-calculator",
+      },
+    };
+
+    const monorepo = compileMonorepo(
+      [webAppNode, pageNode],
+      [],
+      [],
+      [
+        {
+          id: "edge-webapp-page",
+          source: "node-webapp-1",
+          target: "node-page-1",
+          sourceHandle: "public-out",
+          targetHandle: "public-in",
+          type: "page-reference",
+          fractionalIndex: "a0",
+        },
+      ],
+      [],
+      "prod-test",
+    );
+    const appPkg = monorepo.files.find((f) => f.filename === "apps/ai-agent-calculator/package.json");
+    expect(appPkg).toBeDefined();
+    expect(JSON.parse(appPkg!.content).dependencies["@workspace/transformers"]).toBe("workspace:*");
+
+    const transformersPkg = monorepo.files.find((f) => f.filename === "packages/transformers/package.json");
+    expect(transformersPkg).toBeDefined();
+    expect(JSON.parse(transformersPkg!.content).name).toBe("@workspace/transformers");
+    expect(monorepo.files.some((f) => f.filename === "packages/transformers/src/index.ts")).toBe(true);
+    expect(monorepo.files.some((f) => f.filename === "packages/transformers/tsconfig.json")).toBe(true);
   });
 });
 

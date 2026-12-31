@@ -7,6 +7,7 @@ import {
   STUDIO_PRIMARY_TRIGGER_EVENTS,
   type StudioComponentNode,
   type StudioEventBinding,
+  type StudioFrameNode,
 } from "@workspace/canvas";
 import { Label } from "@workspace/ui/components/label";
 import {
@@ -28,7 +29,8 @@ export function EventsAndFunctionsSection({
   onEnsureStateSubscribed,
   onUpdateNode,
 }: EventsAndFunctionsSectionProps) {
-  if (schema.events.length === 0 && selectedNode.componentType !== "chat") {
+  const isComponent = selectedNode.nodeType === "component";
+  if (schema.events.length === 0 && (!isComponent || selectedNode.componentType !== "chat")) {
     return null;
   }
 
@@ -40,15 +42,16 @@ export function EventsAndFunctionsSection({
     if (next) nextEvents[eventName] = next;
     else delete nextEvents[eventName];
 
-    const patch: Partial<StudioComponentNode> = { eventBindings: nextEvents };
-    if (STUDIO_PRIMARY_TRIGGER_EVENTS.has(eventName)) {
+    const patch: Partial<StudioComponentNode | StudioFrameNode> = { eventBindings: nextEvents };
+    if (isComponent && STUDIO_PRIMARY_TRIGGER_EVENTS.has(eventName)) {
+      const compPatch = patch as Partial<StudioComponentNode>;
       if (next?.targetKind === "action") {
-        patch.actionId = next.actionId;
-        patch.actionName = next.actionName;
-        patch.triggerEvent = eventName;
+        compPatch.actionId = next.actionId;
+        compPatch.actionName = next.actionName;
+        compPatch.triggerEvent = eventName;
       } else if (!next) {
-        patch.actionId = undefined;
-        patch.actionName = undefined;
+        compPatch.actionId = undefined;
+        compPatch.actionName = undefined;
       }
     }
     onUpdateNode(selectedNode.id, patch);
@@ -62,7 +65,7 @@ export function EventsAndFunctionsSection({
         </span>
       </div>
 
-      {selectedNode.componentType === "chat" && (
+      {isComponent && selectedNode.componentType === "chat" && (
         <div className="space-y-2 rounded-md border border-cyan-500/30 bg-cyan-500/5 p-2">
           <div className="text-[10px] font-semibold text-cyan-600 dark:text-cyan-400">
             Chat Action &amp; Stream Slots
@@ -183,10 +186,11 @@ export function EventsAndFunctionsSection({
 
       {schema.events.map((ev) => {
         const existing = selectedNode.eventBindings?.[ev.event];
+        const compActionId = isComponent ? selectedNode.actionId : undefined;
         const activeTargetKind: StudioEventBinding["targetKind"] =
           existing?.targetKind ||
           ((ev.event === "click" || ev.event === "submit" || ev.event === "change") &&
-          selectedNode.actionId
+          compActionId
             ? "action"
             : "action");
 
@@ -194,7 +198,7 @@ export function EventsAndFunctionsSection({
           existing?.targetKind === "action"
             ? existing.actionId
             : STUDIO_PRIMARY_TRIGGER_EVENTS.has(ev.event)
-              ? selectedNode.actionId
+              ? compActionId
               : undefined;
 
         const isConfigured = Boolean(

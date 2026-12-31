@@ -123,6 +123,76 @@ export function compileMonorepo(
     ...appsResult.files,
   ];
 
+  // ── Ensure @workspace/transformers exists whenever any package.json depends on it ──
+  const hasTransformersPkg = allFilesBeforeRoot.some(
+    (f) => f.filename === "packages/transformers/package.json",
+  );
+  const workspaceNeedsTransformers =
+    !hasTransformersPkg &&
+    allFilesBeforeRoot.some((f) => {
+      if (!f.filename.endsWith("package.json")) return false;
+      try {
+        const pkg = JSON.parse(f.content);
+        return Boolean(
+          pkg.dependencies?.["@workspace/transformers"] ||
+            pkg.devDependencies?.["@workspace/transformers"],
+        );
+      } catch {
+        return false;
+      }
+    });
+
+  let effectiveTransformerFolder = sharedResult.transformerPackageFolder;
+  if (workspaceNeedsTransformers) {
+    allFilesBeforeRoot.push(
+      {
+        filename: "packages/transformers/package.json",
+        language: "json",
+        content: JSON.stringify(
+          {
+            name: "@workspace/transformers",
+            version: "0.0.0",
+            private: true,
+            description: "Shared pure data-transformation functions",
+            main: "src/index.ts",
+            types: "src/index.ts",
+            exports: {
+              ".": "./src/index.ts",
+              "./*": "./src/*.ts",
+            },
+            scripts: { build: "tsc", "check-types": "tsc --noEmit" },
+            devDependencies: {
+              "@workspace/typescript-config": "workspace:*",
+              typescript: "^5.3.3",
+            },
+          },
+          null,
+          2,
+        ),
+      },
+      {
+        filename: "packages/transformers/tsconfig.json",
+        language: "json",
+        content: JSON.stringify(
+          {
+            extends: "@workspace/typescript-config/base.json",
+            compilerOptions: { outDir: "./dist", rootDir: "./src" },
+            include: ["src/**/*"],
+          },
+          null,
+          2,
+        ),
+      },
+      {
+        filename: "packages/transformers/src/index.ts",
+        language: "typescript",
+        content:
+          "/**\n * Global Data Transformation Functions\n * Auto-generated — edit transformer definitions to regenerate.\n */\nexport {};\n",
+      },
+    );
+    effectiveTransformerFolder = "packages/transformers";
+  }
+
   // ── Build the raw path list for root tsconfig references ─────────────────
   const { compiledKafka, compiledDb, compiledRedis } = sharedResult;
 
@@ -157,7 +227,7 @@ export function compileMonorepo(
     ...sharedResult.storagePackageFolders,
     ...sharedResult.langGraphPackageFolders,
     ...sharedResult.webSocketPackageFolders,
-    ...(sharedResult.transformerPackageFolder ? [sharedResult.transformerPackageFolder] : []),
+    ...(effectiveTransformerFolder ? [effectiveTransformerFolder] : []),
     ...servicesInfo.map((s) => `apps/${s.folderName}`),
     ...webClientsInfo.map((w) => `apps/${w.folderName}`),
   ];

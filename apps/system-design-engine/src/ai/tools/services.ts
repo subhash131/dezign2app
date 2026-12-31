@@ -44,6 +44,7 @@ import {
   resolveDbOperationTargetEntity,
 } from "./dbOperationBindings";
 import { syncDbRefConnectionsForPipelineSteps } from "./dbRefSync";
+import { syncEndpointCanvasConnections } from "./endpointStepCanvasSync";
 import { enrichEndpointPipelineSteps } from "./pipelineStepConfig";
 import {
   normalizeUpsertEndpointPipelineStepsInput,
@@ -580,6 +581,16 @@ async function persistEndpointWithDbRefSync(params: {
     convex,
     projectId,
     serviceNodeId: serviceNode.id,
+    steps: synced.steps,
+    nodes,
+    edges,
+  });
+
+  await syncEndpointCanvasConnections({
+    convex,
+    projectId,
+    serviceNode,
+    endpointId,
     steps: synced.steps,
     nodes,
     edges,
