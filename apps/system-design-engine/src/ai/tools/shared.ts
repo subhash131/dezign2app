@@ -2,7 +2,20 @@ import type { ConvexHttpClient } from "convex/browser";
 import {
   buildTypesNodeData,
   generateCanvasId,
+  getConsumedEventInHandle,
+  getConsumedEventOutHandle,
+  getEndpointInHandle,
+  getEndpointOutHandle,
+  getHookInHandle,
+  getHookOutHandle,
+  getPublishedEventOutHandle,
+  getStateStoreFieldInHandle,
+  getStateStoreFieldOutHandle,
+  getTypeItemInHandle,
+  getTypeItemOutHandle,
   getWebAppZoneHandleId,
+  getWebPageActionInHandle,
+  getWebPageActionOutHandle,
   parseHookHandleId,
   parseSectionHookInHandle,
   resolveConnectionSideEffects,
@@ -172,20 +185,132 @@ export function snapshotToCanvasRecords(
 function resolveEndpointOwnerNode(
   candidateId: string,
   endpoints: readonly EndpointLikeRecord[],
+  direction: "source" | "target" = "target",
 ): { nodeId: string; handleId: string } | undefined {
-  const isHandle = /^(?:endpoint-in-|endpoint-out-|endpoints-in-|endpoints-out-)/.test(
+  const isHandle = /^(?:endpoint-in-|endpoint-out-|endpoint-left-out-|endpoints-in-|endpoints-out-)/.test(
     candidateId,
   );
   const epId = candidateId.replace(
-    /^(?:endpoint-in-|endpoint-out-|endpoints-in-|endpoints-out-)/,
+    /^(?:endpoint-in-|endpoint-out-|endpoint-left-out-|endpoints-in-|endpoints-out-)/,
     "",
   );
   const ep = endpoints.find((e) => e.id === epId);
   if (!ep) return undefined;
   return {
     nodeId: ep.nodeId,
-    handleId: isHandle ? candidateId : `endpoint-in-${ep.id}`,
+    handleId: isHandle
+      ? candidateId
+      : direction === "source"
+        ? getEndpointOutHandle(ep.id)
+        : getEndpointInHandle(ep.id),
   };
+}
+
+const SERVICE_LIKE_NODE_TYPES = new Set([
+  "service",
+  "serverless",
+  "api_gateway",
+  "webhook",
+]);
+
+/**
+ * Normalizes bare sub-item IDs (such as `ep-...` on a service node or `act-...`
+ * on a webPage node) passed as `sourceHandle` / `targetHandle` into canonical
+ * ReactFlow handle IDs (`endpoint-in-<epId>`, `endpoint-out-<epId>`, `events-<actId>`, etc.).
+ */
+export function normalizeNodeHandleId({
+  node,
+  handleId,
+  direction,
+  endpoints,
+  events,
+}: {
+  node: CanvasNodeRecord;
+  handleId?: string;
+  direction: "source" | "target";
+  endpoints: readonly EndpointLikeRecord[];
+  events: readonly EventLikeRecord[];
+}): string | undefined {
+  if (!handleId) return handleId;
+  const trimmed = handleId.trim();
+  if (!trimmed) return handleId;
+  const nodeType = node.type || "";
+
+  if (SERVICE_LIKE_NODE_TYPES.has(nodeType)) {
+    const candidateEpId =
+      trimmed.startsWith("endpoint-") &&
+      !trimmed.startsWith("endpoint-in-") &&
+      !trimmed.startsWith("endpoint-out-") &&
+      !trimmed.startsWith("endpoint-left-out-")
+        ? trimmed.slice("endpoint-".length)
+        : trimmed;
+    const matchedEp =
+      endpoints.find((ep) => ep.nodeId === node.id && ep.id === trimmed) ||
+      (candidateEpId !== trimmed
+        ? endpoints.find((ep) => ep.nodeId === node.id && ep.id === candidateEpId)
+        : undefined);
+    if (matchedEp) {
+      return direction === "target"
+        ? getEndpointInHandle(matchedEp.id)
+        : getEndpointOutHandle(matchedEp.id);
+    }
+
+    const matchedEv = events.find(
+      (ev) => ev.nodeId === node.id && ev.id === trimmed,
+    );
+    if (matchedEv) {
+      if (matchedEv.variant === "publish" && direction === "source") {
+        return getPublishedEventOutHandle(matchedEv.id);
+      }
+      if (matchedEv.variant === "consume") {
+        return direction === "target"
+          ? getConsumedEventInHandle(matchedEv.id)
+          : getConsumedEventOutHandle(matchedEv.id);
+      }
+    }
+  }
+
+  if (nodeType === "webPage" && Array.isArray(node.data?.sections)) {
+    for (const sec of node.data.sections) {
+      const matchedAct = Array.isArray(sec?.actions)
+        ? sec.actions.find((a) => a?.id === trimmed)
+        : undefined;
+      if (matchedAct?.id) {
+        return direction === "source"
+          ? getWebPageActionOutHandle(matchedAct.id)
+          : getWebPageActionInHandle(matchedAct.id, matchedAct.event);
+      }
+    }
+  }
+
+  if (nodeType === "state_store" && Array.isArray(node.data?.fields)) {
+    const matchedField = node.data.fields.find((f) => f?.id === trimmed);
+    if (matchedField?.id) {
+      return direction === "source"
+        ? getStateStoreFieldOutHandle(matchedField.id)
+        : getStateStoreFieldInHandle(matchedField.id);
+    }
+  }
+
+  if (nodeType === "types" && Array.isArray(node.data?.types)) {
+    const matchedType = node.data.types.find((t) => t?.id === trimmed);
+    if (matchedType?.id) {
+      return direction === "source"
+        ? getTypeItemOutHandle(matchedType.id)
+        : getTypeItemInHandle(matchedType.id);
+    }
+  }
+
+  if (nodeType === "hook" && Array.isArray(node.data?.reactHooks)) {
+    const matchedHook = node.data.reactHooks.find((h) => h?.id === trimmed);
+    if (matchedHook?.id) {
+      return direction === "source"
+        ? getHookOutHandle(matchedHook.id)
+        : getHookInHandle(matchedHook.id);
+    }
+  }
+
+  return trimmed;
 }
 
 function resolveHookItemOwnerNode(
@@ -353,7 +478,7 @@ export async function applyConnectionWithEffects({
   if (!sourceNode) {
     const resolved =
       resolveWebPageActionOwnerNode(sourceNodeId, nodes) ??
-      resolveEndpointOwnerNode(sourceNodeId, endpoints) ??
+      resolveEndpointOwnerNode(sourceNodeId, endpoints, "source") ??
       resolveStateStoreFieldOwnerNode(sourceNodeId, nodes) ??
       resolveHookItemOwnerNode(sourceNodeId, nodes) ??
       resolveWebAppZoneOwnerNode(sourceNodeId, nodes) ??
@@ -370,7 +495,7 @@ export async function applyConnectionWithEffects({
   let targetNode = nodes.find((n) => n.id === targetNodeId);
   if (!targetNode) {
     const resolved =
-      resolveEndpointOwnerNode(targetNodeId, endpoints) ??
+      resolveEndpointOwnerNode(targetNodeId, endpoints, "target") ??
       resolveWebPageActionOwnerNode(targetNodeId, nodes) ??
       resolveSectionHookOwnerNode(targetNodeId, nodes) ??
       resolveStateStoreFieldOwnerNode(targetNodeId, nodes) ??
@@ -404,6 +529,21 @@ export async function applyConnectionWithEffects({
     [sourceNodeId, targetNodeId] = [targetNodeId, sourceNodeId];
     [sourceHandle, targetHandle] = [targetHandle, sourceHandle];
   }
+
+  sourceHandle = normalizeNodeHandleId({
+    node: sourceNode,
+    handleId: sourceHandle,
+    direction: "source",
+    endpoints,
+    events,
+  });
+  targetHandle = normalizeNodeHandleId({
+    node: targetNode,
+    handleId: targetHandle,
+    direction: "target",
+    endpoints,
+    events,
+  });
 
   const effects = resolveConnectionSideEffects({
     nodes,
@@ -504,13 +644,37 @@ export async function applyConnectionWithEffects({
       (sourceNode.type === "webPage" && targetNode.type === "auth");
     const isWebPageSelfLoop =
       sourceNodeId === targetNodeId && sourceNode.type === "webPage";
+    const mismatchedTargetEp =
+      targetHandle && SERVICE_LIKE_NODE_TYPES.has(targetNode.type || "")
+        ? endpoints.find((ep) => ep.id === targetHandle && ep.nodeId !== targetNodeId)
+        : undefined;
+    const mismatchedSourceEp =
+      sourceHandle && SERVICE_LIKE_NODE_TYPES.has(sourceNode.type || "")
+        ? endpoints.find((ep) => ep.id === sourceHandle && ep.nodeId !== sourceNodeId)
+        : undefined;
+    const missingServiceEndpointHint =
+      !mismatchedTargetEp &&
+      targetHandle?.startsWith("ep-") &&
+      SERVICE_LIKE_NODE_TYPES.has(targetNode.type || "")
+        ? `Endpoint "${targetHandle}" was not found on "${targetNodeId}". Pass a valid \`endpoint-in-<epId>\` handle for an endpoint on this service (or create the endpoint first via \`upsert_service_endpoint\`).`
+        : !mismatchedSourceEp &&
+            sourceHandle?.startsWith("ep-") &&
+            SERVICE_LIKE_NODE_TYPES.has(sourceNode.type || "")
+          ? `Endpoint "${sourceHandle}" was not found on "${sourceNodeId}". Pass a valid \`endpoint-out-<epId>\` handle for an endpoint on this service.`
+          : undefined;
     return {
       ok: false,
       message: isAuthToPageAttempt
         ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): AuthNode connects ONLY to WebAppNode (\`auth-out\` -> \`auth-in\`), NEVER directly to a WebPage node. Better Auth client actions (\`signInWithEmail\`, \`signUpWithEmail\`, \`signOut\`) use declarative \`type: "auth"\` steps inside \`sections[].actions[]\` with NO graph edge to AuthNode.`
         : isWebPageSelfLoop
           ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): A WebPage action (\`events-<actId>\`) CANNOT connect to its own \`page-in\` handle (\`page-in\` is ONLY for \`webApp\` zone -> \`webPage\` via \`connect_web_page_to_zone\`). Configure the action's behavior declaratively inside \`upsert_web_page_action\` (\`actionSteps[]\` with \`type: "auth"\` for Better Auth, \`type: "navigation"\` for routing, \`type: "hook_call"\` / \`"state_mutation"\` for state updates) with NO self-edge.`
-          : `Invalid connection (${sourceNodeId} -> ${targetNodeId}): ${effects.reason || "Rule rejected"}`,
+          : mismatchedTargetEp
+            ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): Endpoint "${targetHandle}" belongs to node "${mismatchedTargetEp.nodeId}", not "${targetNodeId}".`
+            : mismatchedSourceEp
+              ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): Endpoint "${sourceHandle}" belongs to node "${mismatchedSourceEp.nodeId}", not "${sourceNodeId}".`
+              : missingServiceEndpointHint
+                ? `Invalid connection (${sourceNodeId} -> ${targetNodeId}): ${missingServiceEndpointHint}`
+                : `Invalid connection (${sourceNodeId} -> ${targetNodeId}): ${effects.reason || "Rule rejected"}`,
       createdNodeIds: [],
     };
   }

@@ -970,5 +970,194 @@ describe("WebPageNode Action Transformer Step Compilation", () => {
     expect(monorepo.files.some((f) => f.filename === "packages/transformers/src/index.ts")).toBe(true);
     expect(monorepo.files.some((f) => f.filename === "packages/transformers/tsconfig.json")).toBe(true);
   });
+
+  it("coalesces event_target string args, omits object 'id' narrowing on scalar transformer outputs, and narrows ChatMessage.role in streamMessages", () => {
+    const typesNode: BackendNode = {
+      id: "types-calc",
+      type: "types",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "Calculator Types",
+        types: [
+          {
+            id: "type-chat-message",
+            name: "ChatMessage",
+            kind: "interface",
+            fields: [
+              { id: "tf-1", name: "id", type: "string", required: true },
+              { id: "tf-2", name: "role", type: "string", required: true },
+              { id: "tf-3", name: "content", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+    };
+
+    const storeNode: BackendNode = {
+      id: "store-calc",
+      type: "state_store",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "useAppStore",
+        storeName: "useAppStore",
+        fields: [
+          { id: "f-display", name: "display", type: "string", defaultValue: "0", actions: ["set"] },
+          { id: "f-active", name: "activeButton", type: "string", defaultValue: "", actions: ["set"] },
+          { id: "f-msgs", name: "messages", type: "ChatMessage", isArray: true, customTypeId: "type-chat-message", actions: ["set", "stream"] },
+        ],
+        actions: [],
+      },
+    };
+
+    const transNode: BackendNode = {
+      id: "trans-calc",
+      type: "transformer",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "applyCalculatorButton",
+        functionName: "applyCalculatorButton",
+        scope: "global",
+        logicMode: "code",
+        inputSchema: [
+          { id: "in-1", name: "currentDisplay", type: "string", required: true },
+          { id: "in-2", name: "button", type: "string", required: true },
+        ],
+        returnSchema: [
+          { id: "out-1", name: "nextDisplay", type: "string", required: true },
+          { id: "out-2", name: "pressedButton", type: "string", required: true },
+        ],
+        code: `return { nextDisplay: currentDisplay + button, pressedButton: button };`,
+      },
+    };
+
+    const webAppNode: BackendNode = {
+      id: "webapp-calc",
+      type: "webApp",
+      position: { x: 0, y: 200 },
+      fractionalIndex: "a3",
+      data: { label: "AI Agent Calculator", appSlug: "ai-agent-calculator" },
+    };
+
+    const pageNode: BackendNode = {
+      id: "page-calc",
+      type: "webPage",
+      position: { x: 200, y: 200 },
+      fractionalIndex: "a4",
+      data: {
+        label: "/",
+        appSlug: "ai-agent-calculator",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            renderMode: "client",
+            actions: [
+              {
+                id: "act-calc-btn",
+                name: "handleCalculatorButtonClick",
+                event: "click",
+                storeActionBindings: [
+                  {
+                    id: "sab-1",
+                    storeNodeId: "store-calc",
+                    storeName: "useAppStore",
+                    actionType: "set",
+                    targetFieldId: "f-display",
+                    targetFieldName: "display",
+                    targetFieldType: "string",
+                    updateSource: "response_property",
+                    valuePath: "nextDisplay",
+                  },
+                  {
+                    id: "sab-2",
+                    storeNodeId: "store-calc",
+                    storeName: "useAppStore",
+                    actionType: "set",
+                    targetFieldId: "f-active",
+                    targetFieldName: "activeButton",
+                    targetFieldType: "string",
+                    updateSource: "response_property",
+                    valuePath: "pressedButton",
+                  },
+                ],
+                actionSteps: [
+                  {
+                    id: "step-apply-btn",
+                    order: 1,
+                    type: "transform",
+                    name: "calcResult",
+                    outputVariable: "calcResult",
+                    transformerNodeId: "trans-calc",
+                    transformerName: "applyCalculatorButton",
+                    transformBindings: [
+                      {
+                        argName: "currentDisplay",
+                        source: {
+                          kind: "state_var",
+                          sourceType: "store",
+                          storeNodeId: "store-calc",
+                          storeName: "useAppStore",
+                          stateKey: "display",
+                        },
+                      },
+                      {
+                        argName: "button",
+                        source: {
+                          kind: "event_target",
+                          targetRef: "currentTarget",
+                          propPath: "textContent",
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const monorepo = compileMonorepo(
+      [typesNode, storeNode, transNode, webAppNode, pageNode],
+      [],
+      [],
+      [
+        {
+          id: "e-wa-p",
+          source: "webapp-calc",
+          target: "page-calc",
+          sourceHandle: "public-in",
+          targetHandle: "page-in",
+          type: "connection",
+          fractionalIndex: "a0",
+        },
+      ],
+      [],
+      "prod-test",
+    );
+
+    const actionFile = monorepo.files.find(
+      (f) =>
+        f.filename.endsWith("HandlecalculatorbuttonclickAction.tsx") &&
+        f.filename.includes("_components/main/"),
+    );
+    expect(actionFile).toBeDefined();
+    expect(actionFile!.content).toContain(
+      'button: eventTarget?.["currentTarget.textContent"] ?? ""',
+    );
+    expect(actionFile!.content).not.toContain('"id" in extracted');
+
+    const storeFile = monorepo.files.find((f) =>
+      f.filename.endsWith("lib/stores/useUseAppStore.ts"),
+    );
+    expect(storeFile).toBeDefined();
+    expect(storeFile!.content).toContain(
+      'role: ("role" in src && src.role === "user") ? "user" : ("role" in src && src.role === "assistant") ? "assistant" : ("role" in src && src.role === "system") ? "system" : "assistant"',
+    );
+  });
 });
 

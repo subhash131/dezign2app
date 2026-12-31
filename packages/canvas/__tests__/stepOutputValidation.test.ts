@@ -492,4 +492,37 @@ describe("stepOutputContract & getStepValidationIssues", () => {
     };
     expect(isStepInputUnconfigured(updateWithBlankTimestamps, [messageNode])).toBe(false);
   });
+
+  it("flags endpoint return_response returning wrapped { body } when declared responseBody expects top-level fields", () => {
+    const svcNode: ValidationNodeLike = {
+      id: "svc-calc",
+      type: "service",
+      data: { label: "Calculator API" },
+    };
+    const ep = {
+      id: "ep-chat",
+      name: "/api/agent/chat",
+      type: "POST",
+      responseBody: {
+        fields: [
+          { id: "f-1", name: "reply", type: "string", required: true },
+          { id: "f-2", name: "calculatorDisplay", type: "string", required: true },
+        ],
+      },
+      pipelineSteps: [
+        { id: "invoke_agent", name: "Invoke Agent", type: "langgraph_invoke", enabled: true },
+        {
+          id: "return_200",
+          name: "Return Response",
+          type: "return_response",
+          enabled: true,
+          inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "invoke_agent" } }],
+        },
+      ],
+    };
+    const issues = getEndpointPipelineValidationIssues(ep, "svc-calc", [svcNode], []);
+    expect(
+      issues.some((m) => m.includes("mismatches declared responseBody fields [reply, calculatorDisplay]")),
+    ).toBe(true);
+  });
 });

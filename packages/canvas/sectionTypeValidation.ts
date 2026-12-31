@@ -11,14 +11,19 @@ import type {
   SectionComponentBinding,
   UIEventItem,
 } from "./types";
-import { parseSchemaJsonObject } from "./pipeline-validation/bindingsAndTree";
+import {
+  flattenAllPipelineSteps,
+  parseSchemaJsonObject,
+} from "./pipeline-validation/bindingsAndTree";
 import { matchesDeclaredPath } from "./pipeline-validation/endpointContract";
+import { getPriorStepDeclaredOutputPaths } from "./pipeline-validation/stepOutputContract";
 import {
   readValidationNodeData,
   type DeclaredSchemaPath,
   type ValidationEndpointLike,
   type ValidationNodeLike,
 } from "./pipeline-validation/types";
+import type { PipelineStepDraft } from "./types";
 import {
   extractEndpointPathParams,
   extractEndpointQueryParams,
@@ -307,7 +312,85 @@ function collectEndpointBodyPaths(ep: ValidationEndpointLike): DeclaredSchemaPat
   return paths;
 }
 
-function collectEndpointResponsePaths(ep: ValidationEndpointLike): DeclaredSchemaPath[] {
+function collectEndpointResponsePaths(
+  ep: ValidationEndpointLike,
+  allNodes: readonly SectionValidationNode[] = [],
+  endpoints?: readonly ValidationEndpointLike[],
+): DeclaredSchemaPath[] {
+  const rawSteps = Array.isArray((ep as { pipelineSteps?: unknown[] }).pipelineSteps)
+    ? ((ep as { pipelineSteps: PipelineStepDraft[] }).pipelineSteps)
+    : [];
+  const flatSteps = flattenAllPipelineSteps(rawSteps);
+  const hasStreaming = flatSteps.some(
+    (s) =>
+      s.enabled !== false &&
+      Boolean((s as { langGraphStreamingEnabled?: boolean }).langGraphStreamingEnabled),
+  );
+  const returnStep = !hasStreaming
+    ? flatSteps.find((s) => s.enabled !== false && s.type === "return_response")
+    : undefined;
+
+  if (returnStep && Array.isArray(returnStep.inputBindings) && returnStep.inputBindings.length > 0) {
+    const bindings = returnStep.inputBindings;
+    const first = bindings[0];
+    if (
+      bindings.length === 1 &&
+      first &&
+      (first.argName === "_spread" || !first.argName?.trim())
+    ) {
+      const firstSrc = first.source;
+      if (firstSrc?.kind === "step_output" && "stepId" in firstSrc && typeof firstSrc.stepId === "string" && firstSrc.stepId) {
+        const targetStep = flatSteps.find((s) => s.id === firstSrc.stepId);
+        if (targetStep) {
+          const priorOut = getPriorStepDeclaredOutputPaths(
+            targetStep,
+            allNodes as readonly ValidationNodeLike[],
+            endpoints,
+          );
+          if (!priorOut.isOpenEnded && priorOut.paths.length > 0) {
+            return priorOut.paths;
+          }
+        }
+      }
+    } else if (bindings.some((b) => Boolean(b.argName?.trim()) && b.argName?.trim() !== "_spread")) {
+      const returnPaths: DeclaredSchemaPath[] = [];
+      const seen = new Set<string>();
+      for (const b of bindings) {
+        const argName = b.argName?.trim();
+        if (!argName || argName === "_spread") continue;
+        const bSrc = b.source;
+        if (!seen.has(argName)) {
+          seen.add(argName);
+          returnPaths.push({
+            path: argName,
+            isObjectContainer: bSrc?.kind === "step_output",
+          });
+        }
+        if (bSrc?.kind === "step_output" && "stepId" in bSrc && typeof bSrc.stepId === "string" && bSrc.stepId) {
+          const targetStep = flatSteps.find((s) => s.id === bSrc.stepId);
+          if (targetStep) {
+            const priorOut = getPriorStepDeclaredOutputPaths(
+              targetStep,
+              allNodes as readonly ValidationNodeLike[],
+              endpoints,
+            );
+            for (const p of priorOut.paths) {
+              const nested = `${argName}.${p.path}`;
+              if (!seen.has(nested)) {
+                seen.add(nested);
+                returnPaths.push({
+                  path: nested,
+                  isObjectContainer: p.isObjectContainer,
+                });
+              }
+            }
+          }
+        }
+      }
+      if (returnPaths.length > 0) return returnPaths;
+    }
+  }
+
   const paths: DeclaredSchemaPath[] = [];
   const resBody = "responseBody" in ep ? ep.responseBody : undefined;
   for (const f of readSchemaFieldsList(resBody)) {
@@ -395,7 +478,7 @@ function getFrontendStepOutputSchema(
   if (stepType === "api_call") {
     const ep = findLinkedEndpoint(priorStep, allNodes, endpoints);
     if (!ep) return { hasKnownSchema: false, paths: [] };
-    const paths = collectEndpointResponsePaths(ep);
+    const paths = collectEndpointResponsePaths(ep, allNodes, endpoints);
     return { hasKnownSchema: paths.length > 0, paths };
   }
   if (stepType === "auth") {
@@ -814,8 +897,73 @@ export function getActionStepTypeMismatches(
       sawProducerStep = true;
     } else if (stepType === "transform") {
       const tBindings = Array.isArray(step.transformBindings) ? step.transformBindings : [];
+      const trId =
+        typeof step.transformerNodeId === "string" ? step.transformerNodeId : undefined;
+      const trRefId =
+        typeof step.transformerRefNodeId === "string" ? step.transformerRefNodeId : undefined;
+      const trName =
+        typeof step.transformerName === "string" ? step.transformerName : undefined;
+      const fnName = step.functionRef?.name;
+      let trNode = trId
+        ? allNodes.find((n) => n.id === trId)
+        : trRefId
+          ? allNodes.find((n) => n.id === trRefId)
+          : undefined;
+      const trNodeData = readValidationNodeData(trNode);
+      if (trNode?.type === "transformer_ref" && typeof trNodeData?.transformerRef === "string") {
+        const refTarget = trNodeData.transformerRef;
+        trNode =
+          allNodes.find((n) => {
+            const nd = readValidationNodeData(n);
+            return (
+              n.type === "transformer" &&
+              (n.id === refTarget || nd?.functionName === refTarget || nd?.label === refTarget)
+            );
+          }) || trNode;
+      }
+      if (!trNode && (fnName || trName)) {
+        trNode = allNodes.find((n) => {
+          const nd = readValidationNodeData(n);
+          return (
+            n.type === "transformer" &&
+            ((fnName && (nd?.functionName === fnName || nd?.label === fnName)) ||
+              (trName && (nd?.label === trName || nd?.functionName === trName)))
+          );
+        });
+      }
+      const resolvedTrData = readValidationNodeData(trNode);
+      const inputSchema: Array<{ name?: string; type?: string; required?: boolean }> =
+        Array.isArray(resolvedTrData?.inputSchema)
+          ? (resolvedTrData.inputSchema as Array<{ name?: string; type?: string; required?: boolean }>)
+          : Array.isArray(step.functionRef?.inputSchema)
+            ? step.functionRef.inputSchema
+            : [];
+
+      for (const schemaParam of inputSchema) {
+        const pName = schemaParam?.name?.trim();
+        if (!pName || schemaParam.required === false) continue;
+        const matchedBinding = tBindings.find((b) => b.argName?.trim() === pName);
+        if (!matchedBinding || !hasAnySourceConfigured(matchedBinding.source)) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: schemaParam.type || "string",
+            actual: "undefined",
+            message: `Action "${actionName}" transform "${String(fnName || trName || "transform")}" is missing required arg "${pName}" (${schemaParam.type || "string"}).`,
+          });
+        }
+      }
+
       for (const b of tBindings) {
         const argLabel = b.argName || "arg";
+        const schemaParam = inputSchema.find((p) => p?.name?.trim() === argLabel.trim());
+        const expectedType = (schemaParam?.type || "").trim();
+        const expectedLower = expectedType.toLowerCase();
+
         if (!hasAnySourceConfigured(b.source)) {
           mismatches.push({
             sectionId,
@@ -824,12 +972,89 @@ export function getActionStepTypeMismatches(
             itemId: actionId,
             itemName: actionName,
             stepId,
-            expected: "string",
+            expected: expectedType || "string",
             actual: "undefined",
             message: `Action "${actionName}" transform arg "${argLabel}" has no source (passes undefined).`,
           });
         } else {
           checkSourcePrevResponse(b.source, `transform arg "${argLabel}"`, stepId);
+          if (expectedLower && expectedLower !== "any" && expectedLower !== "unknown") {
+            if (b.source?.kind === "event_target") {
+              const isChecked =
+                b.source.targetRef !== "event" &&
+                (b.source.propPath || "").trim() === "checked";
+              const actualEventType = isChecked ? "boolean" : "string";
+              const compatible =
+                actualEventType === expectedLower ||
+                (actualEventType === "string" && expectedLower === "text") ||
+                (actualEventType === "boolean" && expectedLower === "bool");
+              if (!compatible) {
+                mismatches.push({
+                  sectionId,
+                  sectionName,
+                  kind: "action",
+                  itemId: actionId,
+                  itemName: actionName,
+                  stepId,
+                  expected: expectedType,
+                  actual: actualEventType,
+                  message: `Action "${actionName}" transform arg "${argLabel}" expects ${expectedType}, got ${actualEventType} from event_target.`,
+                });
+              }
+            } else if (b.source?.kind === "state_var" && typeof b.source.stateKey === "string") {
+              const stateKey = b.source.stateKey;
+              const storeNodeId =
+                typeof b.source.storeNodeId === "string" ? b.source.storeNodeId : undefined;
+              let actualType: string | undefined;
+              if (storeNodeId) {
+                const stNode = allNodes.find(
+                  (n) => n.id === storeNodeId && n.type === "state_store",
+                );
+                const stFields = readValidationNodeData(stNode)?.fields;
+                actualType = (Array.isArray(stFields) ? stFields : []).find(
+                  (f) => f.name === stateKey,
+                )?.type;
+              } else {
+                for (const n of allNodes) {
+                  if (n.type === "state_store") {
+                    const stFields = readValidationNodeData(n)?.fields;
+                    const found = (Array.isArray(stFields) ? stFields : []).find(
+                      (f) => f.name === stateKey,
+                    );
+                    if (found?.type) {
+                      actualType = found.type;
+                      break;
+                    }
+                  }
+                }
+              }
+              if (actualType) {
+                const normExp = expectedLower.replace(/\s+/g, "");
+                const normAct = actualType.trim().toLowerCase().replace(/\s+/g, "");
+                const compatible =
+                  normExp === normAct ||
+                  normAct === "any" ||
+                  normAct === "unknown" ||
+                  (normExp === "string" && normAct === "text") ||
+                  (normExp === "boolean" && normAct === "bool") ||
+                  (normExp === "array" && normAct.endsWith("[]")) ||
+                  (normAct === "array" && normExp.endsWith("[]"));
+                if (!compatible) {
+                  mismatches.push({
+                    sectionId,
+                    sectionName,
+                    kind: "action",
+                    itemId: actionId,
+                    itemName: actionName,
+                    stepId,
+                    expected: expectedType,
+                    actual: actualType,
+                    message: `Action "${actionName}" transform arg "${argLabel}" expects ${expectedType}, got ${actualType} from "${stateKey}".`,
+                  });
+                }
+              }
+            }
+          }
         }
       }
       if (step.responseSource && typeof step.responseSource === "object") {

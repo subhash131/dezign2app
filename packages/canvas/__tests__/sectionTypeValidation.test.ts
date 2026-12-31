@@ -405,4 +405,99 @@ describe("Frontend actionSteps contract and prev_response validation", () => {
     expect(messages.some((m) => m.includes('missing prior step "missing-step-id"'))).toBe(true);
     expect(messages.some((m) => m.includes('field "missingNestedField"'))).toBe(true);
   });
+
+  it("validates prev_response against active return_response bindings and checks transformBindings against transformer inputSchema", () => {
+    const chatEp: Endpoint = {
+      id: "ep-agent-chat",
+      name: "/api/agent/chat",
+      type: "POST",
+      responseBody: {
+        id: "rb-agent-chat",
+        fields: [
+          { id: "rf-1", name: "reply", type: "string", required: true },
+          { id: "rf-2", name: "calculatorDisplay", type: "string", required: true },
+        ],
+      },
+      pipelineSteps: [
+        { id: "invoke_agent", name: "Invoke Agent", type: "langgraph_invoke", enabled: true },
+        {
+          id: "return_200",
+          name: "Return Response",
+          type: "return_response",
+          enabled: true,
+          inputBindings: [{ argName: "body", source: { kind: "step_output", stepId: "invoke_agent" } }],
+        },
+      ],
+    };
+
+    const serviceNode: BackendNode = {
+      id: "svc-calc",
+      type: "service",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Calculator API", endpoints: [chatEp] },
+    };
+
+    const transNode: BackendNode = {
+      id: "trans-num",
+      type: "transformer",
+      position: { x: 100, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "computeTotal",
+        functionName: "computeTotal",
+        inputSchema: [
+          { id: "ip-1", name: "amount", type: "number", required: true },
+          { id: "ip-2", name: "label", type: "string", required: true },
+        ],
+      },
+    };
+
+    const mismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "astep-chat",
+          order: 1,
+          type: "api_call",
+          serviceNodeId: "svc-calc",
+          endpointId: "ep-agent-chat",
+        },
+        {
+          id: "astep-set-display",
+          order: 2,
+          type: "state_mutation",
+          stateKey: "display",
+          stateValueSource: {
+            kind: "prev_response",
+            stepId: "astep-chat",
+            fieldPath: "calculatorDisplay",
+          },
+        },
+        {
+          id: "astep-trans",
+          order: 3,
+          type: "transform",
+          transformerNodeId: "trans-num",
+          transformerName: "computeTotal",
+          transformBindings: [
+            {
+              argName: "amount",
+              source: {
+                kind: "event_target",
+                targetRef: "currentTarget",
+                propPath: "textContent",
+              },
+            },
+          ],
+        },
+      ],
+      [serviceNode, transNode],
+      { sectionId: "sec-1", sectionName: "Main", actionName: "handleSubmit", endpoints: [chatEp] },
+    );
+
+    const messages = mismatches.map((m) => m.message);
+    expect(messages.some((m) => m.includes('field "calculatorDisplay"') && m.includes("available: body"))).toBe(true);
+    expect(messages.some((m) => m.includes('missing required arg "label"'))).toBe(true);
+    expect(messages.some((m) => m.includes('transform arg "amount" expects number, got string from event_target'))).toBe(true);
+  });
 });

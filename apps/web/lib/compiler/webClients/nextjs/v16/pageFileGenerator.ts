@@ -44,6 +44,7 @@ import {
   partitionTransformerSteps,
   resolveTransformerImports,
   renderTransformerInvocationList,
+  enrichActionStepsWithTransformerSchemas,
   partitionAuthSteps,
   resolveAuthImports,
   resolveAuthStepRequirements,
@@ -1216,7 +1217,12 @@ export function generatePageAndComponentFiles({
       secFolderForImport: string,
       hookSetterTypes?: HookSetterValueTypeMap,
     ) => {
-      const target = resolveActionExecutionTarget(act, eventType);
+      const enrichedLifecycleSteps = enrichActionStepsWithTransformerSchemas(act.actionSteps, allNodes);
+      const enrichedAct =
+        enrichedLifecycleSteps !== act.actionSteps
+          ? { ...act, actionSteps: enrichedLifecycleSteps }
+          : act;
+      const target = resolveActionExecutionTarget(enrichedAct, eventType);
       if (!target.hasExecutableStepsOrEndpoint) {
         return null;
       }
@@ -1229,7 +1235,7 @@ export function generatePageAndComponentFiles({
         customQueryParams:
           Object.keys(nodeQueryParams).length > 0 ? nodeQueryParams : undefined,
         customRequestBody: nodeRequestBody,
-        eventItem: act,
+        eventItem: enrichedAct,
         endpoint: target.link?.endpoint,
       });
 
@@ -1254,22 +1260,23 @@ export function generatePageAndComponentFiles({
         url: target.url,
         upperMethod: params.upperMethod,
         requireAuth: target.requireAuth,
-        keepalive: eventType === "unmount" ? act.unmountConfig?.keepalive !== false : false,
+        keepalive: eventType === "unmount" ? enrichedAct.unmountConfig?.keepalive !== false : false,
         typeDefs,
-        libraries: act.libraries || [],
-        storeActionBinding: act.storeActionBinding,
-        storeActionBindings: act.storeActionBindings,
+        libraries: enrichedAct.libraries || [],
+        storeActionBinding: enrichedAct.storeActionBinding,
+        storeActionBindings: enrichedAct.storeActionBindings,
         serviceName: target.link?.serviceName || target.link?.targetNodeName,
-        actionSteps: act.actionSteps,
+        actionSteps: enrichedAct.actionSteps,
         targetRoute: target.targetRoute,
-        pathParamBindings: act.pathParamBindings,
-        queryParamBindings: act.queryParamBindings,
+        pathParamBindings: enrichedAct.pathParamBindings,
+        queryParamBindings: enrichedAct.queryParamBindings,
         hasEndpointLink: Boolean(target.link?.endpoint),
+        endpoint: target.link?.endpoint,
         hookSetterTypes,
       });
 
       if (
-        hasGlobalTransformerActionSteps(act) ||
+        hasGlobalTransformerActionSteps(enrichedAct) ||
         handlerResult.code.includes("@workspace/transformers")
       ) {
         hasTransformers = true;
@@ -1391,7 +1398,9 @@ export function generatePageAndComponentFiles({
           !PAGE_LEVEL_LIFECYCLE_EVENTS.has(e.name || ""),
       );
 
-      nonPageLoadActions.forEach((evt, evtIdx) => {
+      nonPageLoadActions.forEach((rawEvt, evtIdx) => {
+        const enrichedSteps = enrichActionStepsWithTransformerSchemas(rawEvt.actionSteps, allNodes);
+        const evt = enrichedSteps !== rawEvt.actionSteps ? { ...rawEvt, actionSteps: enrichedSteps } : rawEvt;
         const evtName = evt.name || `Action ${evtIdx + 1}`;
         const evtType = evt.event || "click";
         const compName = slugToComponentName(labelToSlug(evtName, evtIdx)).replace(/Page$/, "Action");

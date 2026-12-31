@@ -5,6 +5,7 @@ import type { FetchedCanvasElements } from "../../utils";
 import { fetchCanvasElements } from "../../utils";
 import {
   applyConnectionWithEffects,
+  normalizeNodeHandleId,
   resolveToolContext,
   snapshotToCanvasRecords,
   type CanvasEdgeRecord,
@@ -187,6 +188,21 @@ export function defineEdgeTool<
         );
       }
 
+      const normalizedSourceHandle = normalizeNodeHandleId({
+        node: sourceNode,
+        handleId: input.sourceHandle,
+        direction: "source",
+        endpoints,
+        events,
+      });
+      const normalizedTargetHandle = normalizeNodeHandleId({
+        node: targetNode,
+        handleId: input.targetHandle,
+        direction: "target",
+        endpoints,
+        events,
+      });
+
       const ctx: EdgeBeforeConnectContext<z.infer<z.ZodObject<TSchema>>> = {
         input,
         snapshot,
@@ -196,14 +212,14 @@ export function defineEdgeTool<
         events,
         sourceNode,
         targetNode,
-        sourceHandle: input.sourceHandle,
-        targetHandle: input.targetHandle,
+        sourceHandle: normalizedSourceHandle,
+        targetHandle: normalizedTargetHandle,
       };
 
       let effectiveSourceNodeId: string = input.sourceNodeId;
       let effectiveTargetNodeId: string = input.targetNodeId;
-      let effectiveSourceHandle: string | undefined = input.sourceHandle;
-      let effectiveTargetHandle: string | undefined = input.targetHandle;
+      let effectiveSourceHandle: string | undefined = normalizedSourceHandle;
+      let effectiveTargetHandle: string | undefined = normalizedTargetHandle;
       let extraEdgeData = config.extractEdgeData?.(input, ctx);
       let extraLabel = typeof input.label === "string" ? input.label : undefined;
       let extraNodePatches:

@@ -214,6 +214,7 @@ export function generateEventComponent(
       pathParamBindings: effectivePathParamBindings,
       queryParamBindings: effectiveQueryParamBindings,
       hasEndpointLink: Boolean(endpointLink),
+      endpoint,
       secondaryApiCalls,
       hookSetterTypes,
     });
@@ -238,6 +239,7 @@ export function generateEventComponent(
     pathParamBindings: effectivePathParamBindings,
     queryParamBindings: effectiveQueryParamBindings,
     hasEndpointLink: Boolean(endpointLink),
+    endpoint,
     eventHandlerConfig: eventItem?.eventHandlerConfig,
     secondaryApiCalls,
     hookSetterTypes,

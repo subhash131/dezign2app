@@ -1,4 +1,4 @@
-import { FrontendActionStepDraft, StoreActionBinding } from "@workspace/canvas/types";
+import { Endpoint, FrontendActionStepDraft, StoreActionBinding } from "@workspace/canvas/types";
 import { resolveBaseUrlInfo } from "./paramUtils";
 import { resolveApiRequestBindings } from "./transformerStepResolver";
 import type { SecondaryApiCallMeta } from "./types";
@@ -121,12 +121,93 @@ function isSingleItemCollectionAction(storeActionName: string): boolean {
   );
 }
 
+const SCALAR_PRIMITIVE_TYPES = new Set([
+  "string",
+  "text",
+  "number",
+  "int",
+  "integer",
+  "float",
+  "boolean",
+  "bool",
+]);
+
+function isKnownScalarExtractedSource(
+  binding: StoreActionBinding,
+  valuePath: string,
+  actionSteps?: FrontendActionStepDraft[],
+  endpoint?: Endpoint,
+  hasApiUrl?: boolean,
+): boolean {
+  const topSegment = valuePath.split(".")[0]?.trim();
+  if (!topSegment) return false;
+
+  const matchedStep = Array.isArray(actionSteps)
+    ? actionSteps.find(
+        (s) =>
+          s.type === "state_mutation" &&
+          s.stateValueSource?.kind === "prev_response" &&
+          ((binding.targetFieldId && s.stateTargetFieldId === binding.targetFieldId) ||
+            (binding.targetFieldName && s.stateKey === binding.targetFieldName) ||
+            s.id === binding.actionId ||
+            (binding.id && binding.id.endsWith(`-${s.id}`))),
+      )
+    : undefined;
+
+  const srcStepId =
+    matchedStep?.stateValueSource?.kind === "prev_response"
+      ? matchedStep.stateValueSource.stepId
+      : undefined;
+
+  if (Array.isArray(actionSteps)) {
+    const transformSteps = actionSteps.filter((s) => s.type === "transform");
+    const targetTransform = srcStepId
+      ? transformSteps.find(
+          (s) =>
+            s.id === srcStepId ||
+            s.name === srcStepId ||
+            s.outputVariable === srcStepId ||
+            s.transformerName === srcStepId ||
+            s.transformerNodeId === srcStepId,
+        )
+      : !hasApiUrl
+        ? transformSteps[transformSteps.length - 1]
+        : undefined;
+
+    if (targetTransform?.functionRef?.returnSchema) {
+      const field = targetTransform.functionRef.returnSchema.find(
+        (f) => f.name?.trim() === topSegment,
+      );
+      if (field?.type && !valuePath.includes(".")) {
+        return SCALAR_PRIMITIVE_TYPES.has(field.type.trim().toLowerCase());
+      }
+      if (field && !field.type && !valuePath.includes(".")) {
+        return true;
+      }
+    }
+  }
+
+  if (hasApiUrl && endpoint) {
+    const resFields = [
+      ...(endpoint.responseBody?.fields || []),
+      ...(endpoint.responseFields || []),
+    ];
+    const field = resFields.find((f) => f.name?.trim() === topSegment);
+    if (field?.type && !valuePath.includes(".")) {
+      return SCALAR_PRIMITIVE_TYPES.has(field.type.trim().toLowerCase());
+    }
+  }
+
+  return false;
+}
+
 function formatTypedValueExpr(
   valueVar: string,
   targetFieldType: string | undefined,
   targetFieldName: string | undefined,
   storeActionName: string,
   extractedMode: boolean,
+  knownScalarSource: boolean = false,
 ): string {
   const isArrayTarget = isArrayTargetField(targetFieldType, targetFieldName, storeActionName);
   const isNumberTarget = isNumberTargetField(targetFieldType, targetFieldName);
@@ -158,6 +239,9 @@ function formatTypedValueExpr(
       !isObjectTarget &&
       targetFieldType?.toLowerCase().trim() === "string"
     ) {
+      if (knownScalarSource) {
+        return `typeof ${valueVar} === "string" ? ${valueVar} : (${valueVar} !== null && ${valueVar} !== undefined ? String(${valueVar}) : "")`;
+      }
       return `typeof ${valueVar} === "string" ? ${valueVar} : (typeof ${valueVar} === "object" && ${valueVar} !== null && "id" in ${valueVar} && typeof ${valueVar}.id === "string" ? ${valueVar}.id : (${valueVar} !== null && ${valueVar} !== undefined ? String(${valueVar}) : ""))`;
     }
     return valueVar;
@@ -177,6 +261,7 @@ export function generateStoreUpdatesCode({
   hasPayload = false,
   actionSteps,
   stepResponseVarMap,
+  endpoint,
 }: {
   bindings: StoreActionBinding[];
   hasApiUrl: boolean;
@@ -185,6 +270,7 @@ export function generateStoreUpdatesCode({
   hasPayload?: boolean;
   actionSteps?: FrontendActionStepDraft[];
   stepResponseVarMap?: Map<string, string>;
+  endpoint?: Endpoint;
 }): { preTrigger: string; postTrigger: string } {
   let preTrigger = "";
   let postTrigger = "";
@@ -300,12 +386,20 @@ export function generateStoreUpdatesCode({
         .map((k) => `?.[${JSON.stringify(k)}]`)
         .join("");
       const extractionExpr = `${targetResponseVar}${chain}`;
+      const knownScalarSource = isKnownScalarExtractedSource(
+        b,
+        vPath,
+        actionSteps,
+        endpoint,
+        hasApiUrl,
+      );
       const passedExpr = formatTypedValueExpr(
         "extracted",
         b.targetFieldType,
         b.targetFieldName,
         storeActionName,
         true,
+        knownScalarSource,
       );
 
       if (isArrayTargetField(b.targetFieldType, b.targetFieldName, storeActionName) && isSingleItemCollectionAction(storeActionName)) {

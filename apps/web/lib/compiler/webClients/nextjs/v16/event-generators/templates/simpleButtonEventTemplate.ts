@@ -1,4 +1,5 @@
 import {
+  Endpoint,
   StoreActionBinding,
   FrontendActionStepDraft,
   NavigationPathParamBinding,
@@ -83,6 +84,7 @@ export function generateSimpleButtonEventTemplate({
   pathParamBindings,
   queryParamBindings,
   hasEndpointLink = false,
+  endpoint,
   secondaryApiCalls,
   hookSetterTypes,
 }: {
@@ -102,6 +104,7 @@ export function generateSimpleButtonEventTemplate({
   pathParamBindings?: NavigationPathParamBinding[];
   queryParamBindings?: NavigationQueryParamBinding[];
   hasEndpointLink?: boolean;
+  endpoint?: Endpoint;
   secondaryApiCalls?: SecondaryApiCallMeta[];
   hookSetterTypes?: HookSetterValueTypeMap;
 }): string {
@@ -327,6 +330,7 @@ export function generateSimpleButtonEventTemplate({
     lastTransformerOutputVar,
     actionSteps,
     stepResponseVarMap: secondaryApiResult.stepResponseVarMap,
+    endpoint,
   });
   const secondaryTypeImports =
     secondaryApiResult.typeImportLines.length > 0
