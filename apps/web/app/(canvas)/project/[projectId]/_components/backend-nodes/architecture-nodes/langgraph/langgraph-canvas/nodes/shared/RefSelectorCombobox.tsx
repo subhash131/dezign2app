@@ -44,7 +44,7 @@ export const RefSelectorCombobox: React.FC<RefSelectorComboboxProps> = ({
 
   return (
     <div
-      className="flex-1 min-w-[120px] nodrag nowheel nopan"
+      className="flex-1 min-w-[120px] nodrag nopan"
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}

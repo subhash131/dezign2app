@@ -187,7 +187,7 @@ export const LangGraphCanvasStateNode = ({
           </Button>
         </div>
 
-        <div className="max-h-[260px] overflow-y-auto overflow-x-hidden nowheel p-2.5 flex flex-col gap-1.5">
+        <div className="max-h-[260px] overflow-y-auto overflow-x-hidden p-2.5 flex flex-col gap-1.5">
           {channels.length === 0 ? (
             <div className="text-[10px] text-muted-foreground italic text-center py-2">
               No state fields. Click + to add.

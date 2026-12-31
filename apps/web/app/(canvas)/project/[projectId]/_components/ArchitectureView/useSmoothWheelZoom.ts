@@ -13,6 +13,24 @@ export interface UseSmoothWheelZoomOptions {
   ) => void;
 }
 
+const PREVENT_ZOOM_OVERLAY_SELECTOR = [
+  "[data-prevent-zoom]",
+  "[role='dialog']",
+  "[role='menu']",
+  "[role='listbox']",
+  "[data-inspector]",
+  ".inspector-sidebar",
+].join(",");
+
+/**
+ * Checks whether the event target is inside an overlay, sidebar, or explicit
+ * `[data-prevent-zoom]` boundary where canvas zoom should never activate.
+ */
+function isInsidePreventZoomOverlay(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(target.closest(PREVENT_ZOOM_OVERLAY_SELECTOR));
+}
+
 /**
  * Checks whether an element or any of its scrollable parents
  * should consume wheel scroll events natively.
@@ -23,17 +41,7 @@ function isInsideScrollable(
 ): boolean {
   if (!(target instanceof Element)) return false;
 
-  const selector = [
-    ".nowheel",
-    "[data-prevent-zoom]",
-    "[role='dialog']",
-    "[role='menu']",
-    "[role='listbox']",
-    "[data-inspector]",
-    ".inspector-sidebar",
-  ].join(",");
-
-  if (target.closest(selector)) {
+  if (isInsidePreventZoomOverlay(target) || target.closest(".nowheel")) {
     return true;
   }
 
@@ -179,6 +187,12 @@ export function useSmoothWheelZoom({
   const panMoveEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const panGestureTravelRef = useRef<number>(0);
   const lastPanEventTimeRef = useRef<number>(0);
+  const touchPinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    graphX: number;
+    graphY: number;
+  } | null>(null);
 
   // Stop any active zoom animation frame
   const stopAnimation = useCallback(() => {
@@ -212,8 +226,14 @@ export function useSmoothWheelZoom({
     if (!container || !enabled) return;
 
     const handleWheel = (event: WheelEvent) => {
-      // Allow internal scrollable elements (e.g. code editors, menus) to scroll natively
-      if (isInsideScrollable(event.target, container)) {
+      const isPinchOrCtrlZoom = event.ctrlKey || event.metaKey;
+      // Allow internal scrollable elements (e.g. code editors, menus) to scroll natively,
+      // while letting pinch-to-zoom / Ctrl+wheel zoom pass through on canvas nodes.
+      if (
+        isPinchOrCtrlZoom
+          ? isInsidePreventZoomOverlay(event.target)
+          : isInsideScrollable(event.target, container)
+      ) {
         return;
       }
 
@@ -384,17 +404,112 @@ export function useSmoothWheelZoom({
       stopPan();
     };
 
+    const getTouchMetrics = (touches: TouchList) => {
+      const t0 = touches[0]!;
+      const t1 = touches[1]!;
+      const rect = container.getBoundingClientRect();
+      const midX = (t0.clientX + t1.clientX) / 2 - rect.left;
+      const midY = (t0.clientY + t1.clientY) / 2 - rect.top;
+      const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      return { midX, midY, dist };
+    };
+
+    const startTouchPinch = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return false;
+      if (isInsidePreventZoomOverlay(event.target)) return false;
+      const { midX, midY, dist } = getTouchMetrics(event.touches);
+      if (dist < 1) return false;
+      stopAnimation();
+      stopPan();
+      const vp = getViewport();
+      touchPinchRef.current = {
+        startDist: dist,
+        startZoom: vp.zoom,
+        graphX: (midX - vp.x) / vp.zoom,
+        graphY: (midY - vp.y) / vp.zoom,
+      };
+      return true;
+    };
+
+    const handleTouchStart = (event: TouchEvent) => {
+      if (event.touches.length === 2 && startTouchPinch(event)) {
+        event.preventDefault();
+      }
+    };
+
+    const handleTouchMove = (event: TouchEvent) => {
+      if (event.touches.length !== 2) {
+        if (touchPinchRef.current) {
+          touchPinchRef.current = null;
+          onMoveEnd?.(null, getViewport());
+        }
+        return;
+      }
+
+      if (!touchPinchRef.current && !startTouchPinch(event)) {
+        return;
+      }
+
+      const pinch = touchPinchRef.current;
+      if (!pinch) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const { midX, midY, dist } = getTouchMetrics(event.touches);
+      if (dist < 1) return;
+
+      const nextZoom = Math.max(
+        minZoom,
+        Math.min(maxZoom, pinch.startZoom * (dist / pinch.startDist)),
+      );
+      const nextX = midX - pinch.graphX * nextZoom;
+      const nextY = midY - pinch.graphY * nextZoom;
+      targetZoomRef.current = nextZoom;
+      setViewport({ x: nextX, y: nextY, zoom: nextZoom });
+    };
+
+    const handleTouchEnd = (event: TouchEvent) => {
+      if (touchPinchRef.current && event.touches.length < 2) {
+        touchPinchRef.current = null;
+        onMoveEnd?.(null, getViewport());
+      }
+    };
+
     container.addEventListener("wheel", handleWheel, { passive: false });
     container.addEventListener("pointerdown", handlePointerDown, { capture: true });
+    container.addEventListener("touchstart", handleTouchStart, {
+      passive: false,
+      capture: true,
+    });
+    container.addEventListener("touchmove", handleTouchMove, {
+      passive: false,
+      capture: true,
+    });
+    container.addEventListener("touchend", handleTouchEnd, { capture: true });
+    container.addEventListener("touchcancel", handleTouchEnd, { capture: true });
 
     return () => {
       container.removeEventListener("wheel", handleWheel);
       container.removeEventListener("pointerdown", handlePointerDown, { capture: true });
+      container.removeEventListener("touchstart", handleTouchStart, {
+        capture: true,
+      });
+      container.removeEventListener("touchmove", handleTouchMove, {
+        capture: true,
+      });
+      container.removeEventListener("touchend", handleTouchEnd, {
+        capture: true,
+      });
+      container.removeEventListener("touchcancel", handleTouchEnd, {
+        capture: true,
+      });
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
       isAnimatingRef.current = false;
+      touchPinchRef.current = null;
       stopPan();
       gestureRef.current = null;
     };
