@@ -518,15 +518,18 @@ export const REDUCER_CODE_PRESETS = {
 }`,
   number: `(prev, next) => {
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
-  const action = next?.action;
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
 
   // Extract payload object ({ action, payload: { value, amount } } with flat fallback)
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const rawValue = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
-    ? payloadObj.value
-    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const rawValue =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
   const numValue = Number(rawValue);
   const isValidNum = !Number.isNaN(numValue) && rawValue !== undefined && rawValue !== null;
 
@@ -545,14 +548,14 @@ export const REDUCER_CODE_PRESETS = {
   // 3. Action: increment - adds amount (default 1)
   // e.g. dispatch { count: { action: "increment", payload: { amount: 1 } } }
   if (action === "increment" || action === "add") {
-    const step = isValidNum ? numValue : (typeof payloadObj === "object" && payloadObj !== null && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
+    const step = isValidNum ? numValue : (payloadObj && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
     return current + step;
   }
 
   // 4. Action: decrement - subtracts amount (default 1)
   // e.g. dispatch { count: { action: "decrement", payload: { amount: 1 } } }
   if (action === "decrement" || action === "subtract") {
-    const step = isValidNum ? numValue : (typeof payloadObj === "object" && payloadObj !== null && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
+    const step = isValidNum ? numValue : (payloadObj && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
     return current - step;
   }
 
@@ -566,14 +569,17 @@ export const REDUCER_CODE_PRESETS = {
 }`,
   counterActions: `(prev, next) => {
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
-  const action = next?.action;
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
 
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const rawValue = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
-    ? payloadObj.value
-    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const rawValue =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
   const numValue = Number(rawValue);
   const isValidNum = !Number.isNaN(numValue) && rawValue !== undefined && rawValue !== null;
 
@@ -589,13 +595,13 @@ export const REDUCER_CODE_PRESETS = {
 
   // 3. Action: increment
   if (action === "increment" || action === "add") {
-    const step = isValidNum ? numValue : (typeof payloadObj === "object" && payloadObj !== null && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
+    const step = isValidNum ? numValue : (payloadObj && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
     return current + step;
   }
 
   // 4. Action: decrement
   if (action === "decrement" || action === "subtract") {
-    const step = isValidNum ? numValue : (typeof payloadObj === "object" && payloadObj !== null && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
+    const step = isValidNum ? numValue : (payloadObj && "amount" in payloadObj ? Number(payloadObj.amount) || 1 : 1);
     return current - step;
   }
 
@@ -608,15 +614,18 @@ export const REDUCER_CODE_PRESETS = {
 }`,
   string: `(prev, next) => {
   const current = typeof prev === "string" ? prev : "";
-  const action = next?.action;
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
 
   // Extract payload object ({ action, payload: { value, separator } } with flat fallback)
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const rawValue = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
-    ? payloadObj.value
-    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const rawValue =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
   const incoming = rawValue !== undefined && rawValue !== null ? String(rawValue) : "";
 
   // 1. Action: replace / set - explicitly replaces current string
@@ -628,14 +637,14 @@ export const REDUCER_CODE_PRESETS = {
   // 2. Action: append / concat - appends incoming text (supports optional separator)
   // e.g. dispatch { notes: { action: "append", payload: { value: "world" } } }
   if (action === "append" || action === "concat") {
-    const sep = typeof payloadObj === "object" && payloadObj !== null && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : "";
+    const sep = payloadObj && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : "";
     return current ? \`\${current}\${sep}\${incoming}\` : incoming;
   }
 
   // 3. Action: prepend - adds incoming text before the current string
   // e.g. dispatch { notes: { action: "prepend", payload: { value: "[INFO] " } } }
   if (action === "prepend") {
-    const sep = typeof payloadObj === "object" && payloadObj !== null && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : "";
+    const sep = payloadObj && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : "";
     return current ? \`\${incoming}\${sep}\${current}\` : incoming;
   }
 
@@ -648,7 +657,7 @@ export const REDUCER_CODE_PRESETS = {
   // 5. Default update: concats incoming text directly (with optional separator)
   // e.g. dispatch { message: " second" }
   if (!action || action === "" || action === "default") {
-    const sep = typeof payloadObj === "object" && payloadObj !== null && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : "";
+    const sep = payloadObj && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : "";
     return current ? \`\${current}\${sep}\${incoming}\` : incoming;
   }
 
@@ -656,13 +665,16 @@ export const REDUCER_CODE_PRESETS = {
 }`,
   boolean: `(prev, next) => {
   const current = Boolean(prev);
-  const action = next?.action;
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const val = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
-    ? payloadObj.value
-    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const val =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
 
   // 1. Default update: when action is undefined, "", or "default"
   // e.g. dispatch { is_active: true }

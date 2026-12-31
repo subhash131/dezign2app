@@ -461,14 +461,17 @@ export function ChannelReducerConfig({
                   onClick={() =>
                     handleApplyPreset(`(prev, next) => {
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
-  const action = next?.action;
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
 
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
-    ? payloadObj.value
-    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const rawValue =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
   const numValue = Number(rawValue);
   const isValidNum = !Number.isNaN(numValue) && rawValue !== undefined && rawValue !== null;
 
@@ -500,14 +503,17 @@ export function ChannelReducerConfig({
                   onClick={() =>
                     handleApplyPreset(`(prev, next) => {
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
-  const action = next?.action;
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
 
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
-    ? payloadObj.value
-    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const rawValue =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
   const numValue = Number(rawValue);
   const isValidNum = !Number.isNaN(numValue) && rawValue !== undefined && rawValue !== null;
 
@@ -570,14 +576,17 @@ export function ChannelReducerConfig({
                   type="button"
                   onClick={() =>
                     handleApplyPreset(`(prev, next) => {
-  const action = next?.action;
   const prevArr = Array.isArray(prev) ? prev : [];
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const incoming = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
-    ? payloadObj.value
-    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const incoming =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
 
   // 1. Default update: append items
   if (!action || action === "" || action === "default") {
@@ -640,13 +649,16 @@ export function ChannelReducerConfig({
                       onClick={() =>
                         handleApplyPreset(`(prev, next) => {
   const current = (prev && typeof prev === "object" && !Array.isArray(prev)) ? prev : {};
-  const action = next?.action;
-  const payloadObj = (next && typeof next === "object" && next.payload && typeof next.payload === "object")
-    ? next.payload
-    : next;
-  const incoming = (payloadObj && typeof payloadObj === "object" && "value" in payloadObj && typeof payloadObj.value === "object" && payloadObj.value !== null)
-    ? payloadObj.value
-    : (payloadObj && typeof payloadObj === "object" ? payloadObj : {});
+  if (typeof next !== "object" || next === null || Array.isArray(next)) return current;
+  const action = "action" in next ? next.action : undefined;
+  const payloadObj =
+    "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : next;
+  const incoming =
+    "value" in payloadObj && typeof payloadObj.value === "object" && payloadObj.value !== null && !Array.isArray(payloadObj.value)
+      ? payloadObj.value
+      : payloadObj;
 
   if (!action || action === "" || action === "default") {
     return { ...current, ...incoming };
@@ -684,18 +696,21 @@ export function ChannelReducerConfig({
                   onClick={() =>
                     handleApplyPreset(`(prev, next) => {
   const current = typeof prev === "string" ? prev : "";
-  const action = next?.action;
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
-    ? payloadObj.value
-    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const rawValue =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
   const incoming = rawValue !== undefined && rawValue !== null ? String(rawValue) : "";
 
   // 1. Default update: concat with separator
   if (!action || action === "" || action === "default") {
-    const sep = payloadObj !== null && typeof payloadObj === "object" && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : " ";
+    const sep = payloadObj && "separator" in payloadObj && payloadObj.separator !== undefined ? String(payloadObj.separator) : " ";
     return current ? \`\${current}\${sep}\${incoming}\` : incoming;
   }
 
@@ -721,13 +736,16 @@ export function ChannelReducerConfig({
                   type="button"
                   onClick={() =>
                     handleApplyPreset(`(prev, next) => {
-  const action = next?.action;
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const rawValue = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
-    ? payloadObj.value
-    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const rawValue =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
   const incoming = rawValue !== undefined && rawValue !== null ? String(rawValue) : "";
 
   // Overwrite current value with incoming
