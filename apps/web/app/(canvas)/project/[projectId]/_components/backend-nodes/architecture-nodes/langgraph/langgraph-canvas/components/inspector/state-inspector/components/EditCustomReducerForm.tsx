@@ -4,6 +4,7 @@ import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
 import { Label } from "@workspace/ui/components/label";
 import { LocalInput, LocalTextarea } from "../../../../../../common";
+import { ReducerTsDiagnosticsBanner } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/components/TsDiagnosticsBanner";
 import { TargetVariableCombobox } from "./TargetVariableCombobox";
 import {
   REDUCER_CODE_PRESETS,
@@ -136,6 +137,13 @@ export function EditCustomReducerForm({
           value={editReducerCode}
           onChange={(e) => onReducerCodeChange(e.target.value)}
           debounceMs={150}
+        />
+
+        <ReducerTsDiagnosticsBanner
+          modelKey={`lg-edit-reducer-${editReducerName || "draft"}`}
+          reducerName={editReducerName || "customReducer"}
+          code={editReducerCode}
+          fieldType={stateChannels.find((c) => c.key === editTargetField)?.type}
         />
 
         {/* ── Auto-Detected Actions Live Validation Box ── */}

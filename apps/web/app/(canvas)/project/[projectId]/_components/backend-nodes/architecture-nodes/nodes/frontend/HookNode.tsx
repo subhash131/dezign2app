@@ -27,6 +27,8 @@ import {
   useSimulationNodeState,
   getSimulationNodeBorderClass,
 } from "../../common";
+import { buildHookFileContent } from "@/lib/utils/tsDiagnosticsService";
+import { useNodeCodeDiagnostics } from "../../../../shared/business-logic-block/hooks/useTypeScriptDiagnostics";
 
 export const HookNode = ({
   id,
@@ -151,6 +153,29 @@ export const HookNode = ({
 
   const title = data.label || (scope === "app" ? "App Hooks" : "Zone Hooks");
 
+  const hookSnippets = useMemo(
+    () =>
+      hooks
+        .filter((h) => h.logicMode === "code" && typeof h.code === "string" && h.code.trim().length > 0)
+        .map((h) => {
+          const built = buildHookFileContent({
+            hookName: h.name,
+            code: h.code || "",
+            inputParams: h.inputParams,
+          });
+          return {
+            key: `hook-${h.id}`,
+            ...built,
+          };
+        }),
+    [hooks],
+  );
+  const hookDiagnostics = useNodeCodeDiagnostics({
+    nodeId: id,
+    snippets: hookSnippets,
+  });
+  const hasTypeError = hookDiagnostics.length > 0;
+
   return (
     <div
       className={cn(
@@ -158,6 +183,7 @@ export const HookNode = ({
         selected
           ? "border-primary/70 ring-2 ring-primary/15 shadow-md"
           : "border-border hover:border-primary/40 hover:shadow-md",
+        hasTypeError && "border-destructive/80 ring-1 ring-destructive/30",
         borderClass,
       )}
       onDoubleClick={(e) => handleOpenNodeConfig(e)}
@@ -185,6 +211,18 @@ export const HookNode = ({
               <Badge variant="secondary" className="h-4 px-1.5 text-[9px] font-mono tabular-nums shrink-0">
                 {hooks.length}
               </Badge>
+              {hasTypeError && (
+                <Badge
+                  variant="destructive"
+                  className="h-4 px-1.5 text-[8px] font-mono shrink-0"
+                  title={hookDiagnostics
+                    .slice(0, 3)
+                    .map((d) => `TS${d.code} (L${d.bodyLine}): ${d.message}`)
+                    .join("\n")}
+                >
+                  TS Error ({hookDiagnostics.length})
+                </Badge>
+              )}
             </div>
             <span className="text-xs font-medium text-foreground truncate leading-tight" title={title}>
               {title}

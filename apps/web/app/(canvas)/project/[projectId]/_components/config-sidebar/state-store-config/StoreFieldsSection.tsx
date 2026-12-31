@@ -53,6 +53,7 @@ import {
 import { TypeCombobox } from "../TypeCombobox";
 import { LocalInput, LocalTextarea } from "../../backend-nodes/architecture-nodes/shared";
 import { cn } from "@workspace/ui/lib/utils";
+import { ReducerTsDiagnosticsBanner } from "../../shared/business-logic-block/components/TsDiagnosticsBanner";
 import {
   getSuggestedReducerCodeForChannelType,
   extractActionsFromReducerCode,
@@ -985,6 +986,14 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                   spellCheck={false}
                 />
 
+                <ReducerTsDiagnosticsBanner
+                  modelKey={`state-field-${field.id || field.name}`}
+                  reducerName={`${field.name || "field"}Reducer`}
+                  code={currentCode}
+                  fieldType={field.type}
+                  isArray={isArray}
+                />
+
                 <div className="text-[9.5px] font-mono text-muted-foreground/75 flex items-center justify-between px-0.5 pt-0.5">
                   <span className="flex items-center gap-1">
                     <span className="text-muted-foreground/60">Signature:</span>
@@ -1161,6 +1170,14 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                         spellCheck={false}
                       />
                     </div>
+
+                    <ReducerTsDiagnosticsBanner
+                      modelKey={`state-field-dialog-${field.id || field.name}`}
+                      reducerName={`${field.name || "field"}Reducer`}
+                      code={currentCode}
+                      fieldType={field.type}
+                      isArray={isArray}
+                    />
 
                     {/* Dialog Footer Actions Info */}
                     <div className="flex items-center justify-between text-xs pt-1 border-t border-border/40 font-mono shrink-0">

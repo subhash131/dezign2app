@@ -24,6 +24,7 @@ import {
   AUTH_DB_HOOK_OPERATIONS,
 } from "@workspace/canvas";
 import { AuthConfigSectionProps } from "./types";
+import { AuthHookTsDiagnosticsBanner } from "../../shared/business-logic-block/components/TsDiagnosticsBanner";
 
 const COMMON_ENDPOINTS = [
   { value: "/sign-up", label: "/sign-up" },
@@ -441,14 +442,21 @@ export const AuthHooksSection: React.FC<AuthConfigSectionProps> = ({
                           }
                         />
                       ) : (
-                        <LocalTextarea
-                          className="min-h-[90px] text-xs font-mono bg-muted/90 text-foreground leading-relaxed"
-                          placeholder={`if (ctx.path === "${hook.event}") {\n  // custom code\n}`}
-                          value={hook.code || ""}
-                          onChange={(e) =>
-                            handleUpdateHook(globalIdx, { code: e.target.value })
-                          }
-                        />
+                        <div className="flex flex-col gap-1.5">
+                          <LocalTextarea
+                            className="min-h-[90px] text-xs font-mono bg-muted/90 text-foreground leading-relaxed"
+                            placeholder={`if (ctx.path === "${hook.event}") {\n  // custom code\n}`}
+                            value={hook.code || ""}
+                            onChange={(e) =>
+                              handleUpdateHook(globalIdx, { code: e.target.value })
+                            }
+                          />
+                          <AuthHookTsDiagnosticsBanner
+                            modelKey={`auth-ep-hook-${globalIdx}`}
+                            kind="endpoint"
+                            code={hook.code || ""}
+                          />
+                        </div>
                       )}
                     </div>
                   </div>
@@ -691,14 +699,22 @@ export const AuthHooksSection: React.FC<AuthConfigSectionProps> = ({
                           }
                         />
                       ) : (
-                        <LocalTextarea
-                          className="min-h-[90px] text-xs font-mono bg-muted/90 text-foreground leading-relaxed"
-                          placeholder={`async (${hook.model}, ctx) => {\n  // logic\n}`}
-                          value={hook.code || ""}
-                          onChange={(e) =>
-                            handleUpdateHook(globalIdx, { code: e.target.value })
-                          }
-                        />
+                        <div className="flex flex-col gap-1.5">
+                          <LocalTextarea
+                            className="min-h-[90px] text-xs font-mono bg-muted/90 text-foreground leading-relaxed"
+                            placeholder={`async (${hook.model}, ctx) => {\n  // logic\n}`}
+                            value={hook.code || ""}
+                            onChange={(e) =>
+                              handleUpdateHook(globalIdx, { code: e.target.value })
+                            }
+                          />
+                          <AuthHookTsDiagnosticsBanner
+                            modelKey={`auth-db-hook-${globalIdx}`}
+                            kind="db"
+                            code={hook.code || ""}
+                            model={hook.model}
+                          />
+                        </div>
                       )}
                     </div>
                   </div>

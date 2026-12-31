@@ -49,6 +49,8 @@ import {
   StudioNodeHeader,
   useStudioInspector,
 } from "./shared/StudioNodePrimitives";
+import { buildReducerFileContent } from "@/lib/utils/tsDiagnosticsService";
+import { useNodeCodeDiagnostics } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/hooks/useTypeScriptDiagnostics";
 
 export const LangGraphCanvasStateNode = ({
   id,
@@ -119,11 +121,39 @@ export const LangGraphCanvasStateNode = ({
     }
   };
 
+  const reducerSnippets = useMemo(
+    () =>
+      channels
+        .filter(
+          (ch) =>
+            (ch.reducer === "custom" || Boolean(ch.customReducerCode?.trim())) &&
+            typeof ch.customReducerCode === "string" &&
+            ch.customReducerCode.trim().length > 0,
+        )
+        .map((ch) => {
+          const built = buildReducerFileContent({
+            reducerName: `${ch.key || "channel"}Reducer`,
+            reducerCode: ch.customReducerCode || "",
+            fieldType: ch.type,
+          });
+          return {
+            key: `channel-${ch.key}`,
+            ...built,
+          };
+        }),
+    [channels],
+  );
+  const reducerDiagnostics = useNodeCodeDiagnostics({
+    nodeId: id,
+    snippets: reducerSnippets,
+  });
+  const hasTypeError = reducerDiagnostics.length > 0;
+
   return (
     <StudioNodeCard
       accent="blue"
       selected={selected}
-      className="w-[300px]"
+      className={hasTypeError ? "w-[300px] border-destructive/80 ring-1 ring-destructive/30" : "w-[300px]"}
     >
       {/* Node Header */}
       <StudioNodeHeader
@@ -132,9 +162,22 @@ export const LangGraphCanvasStateNode = ({
         eyebrow="Global State"
         label={data.label || "Global Graph State"}
         badges={
-          <span className="text-[8px] font-mono px-1.5 py-0.2 rounded font-semibold uppercase bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/25">
-            {channels.length} {channels.length === 1 ? "field" : "fields"}
-          </span>
+          <div className="flex items-center gap-1">
+            <span className="text-[8px] font-mono px-1.5 py-0.2 rounded font-semibold uppercase bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/25">
+              {channels.length} {channels.length === 1 ? "field" : "fields"}
+            </span>
+            {hasTypeError && (
+              <span
+                className="text-[8px] font-mono px-1.5 py-0.2 rounded font-semibold bg-destructive/15 text-destructive border border-destructive/30"
+                title={reducerDiagnostics
+                  .slice(0, 3)
+                  .map((d) => `TS${d.code} (L${d.bodyLine}): ${d.message}`)
+                  .join("\n")}
+              >
+                TS Error ({reducerDiagnostics.length})
+              </span>
+            )}
+          </div>
         }
         onConfigure={() => {
           if (data.onOpenStateTab) {

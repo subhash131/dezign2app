@@ -18,6 +18,9 @@ import {
 } from "../../common";
 import { useNodePipelineError } from "@/lib/utils/pipelineValidation";
 import { toVarName } from "@/lib/compiler/utils";
+import { useTransformerDiagnosticsStore } from "@/lib/stores/transformerDiagnosticsStore";
+import { buildTransformerFileContent } from "@/lib/utils/tsDiagnosticsService";
+import { useTypeScriptDiagnostics } from "../../../../shared/business-logic-block/hooks/useTypeScriptDiagnostics";
 import { toast } from "sonner";
 
 export const TransformerNode = ({
@@ -163,6 +166,46 @@ export const TransformerNode = ({
     .filter((pkg) => pkg && !pkg.startsWith("@workspace/") && !installedPkgNames.has(pkg));
   const hasMissingPackage = missingPackages.length > 0;
 
+  const transformerFnName =
+    toVarName(data.functionName || data.label || "") || "transformer";
+
+  const { fullFileContent, headerLineCount } = React.useMemo(() => {
+    if (data.logicMode !== "code" || !data.code?.trim()) {
+      return { fullFileContent: "", headerLineCount: 0 };
+    }
+    return buildTransformerFileContent({
+      functionName: transformerFnName,
+      code: data.code,
+      isAsync: data.isAsync,
+      inputSchema: data.inputSchema,
+      returnSchema: data.returnSchema,
+      packageImports: data.packageImports,
+    });
+  }, [
+    data.logicMode,
+    data.code,
+    data.isAsync,
+    data.inputSchema,
+    data.returnSchema,
+    data.packageImports,
+    transformerFnName,
+  ]);
+
+  useTypeScriptDiagnostics({
+    enabled: data.logicMode === "code" && Boolean(data.code?.trim()),
+    modelKey: id,
+    fullFileContent,
+    headerLineCount,
+    nodeId: id,
+    packageImports: data.packageImports,
+    debounceMs: 800,
+  });
+
+  const typeDiagnostics = useTransformerDiagnosticsStore(
+    (s) => s.diagnosticsByNodeId[id],
+  );
+  const hasTypeError = Boolean(typeDiagnostics && typeDiagnostics.length > 0);
+
   return (
     <div
       className={cn(
@@ -170,7 +213,7 @@ export const TransformerNode = ({
         selected
           ? "border-purple-500 shadow-purple-500/15 ring-1 ring-purple-500/20"
           : "border-border/80 hover:border-purple-500/50 hover:shadow-lg",
-        (hasPipelineError || isDuplicateName || hasMissingPackage) &&
+        (hasPipelineError || isDuplicateName || hasMissingPackage || hasTypeError) &&
           "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
         borderClass,
       )}
@@ -258,6 +301,18 @@ export const TransformerNode = ({
                   Missing Pkg
                 </span>
               )}
+              {hasTypeError && (
+                <span
+                  className="text-[7px] font-medium px-1 py-0.2 rounded bg-destructive/15 text-destructive border border-destructive/30 flex items-center gap-0.5 shrink-0"
+                  title={typeDiagnostics
+                    ?.slice(0, 3)
+                    .map((d) => `TS${d.code} (L${d.bodyLine}): ${d.message}`)
+                    .join("\n")}
+                >
+                  <AlertTriangle size={8} />
+                  TS Error ({typeDiagnostics?.length})
+                </span>
+              )}
             </div>
 
             {isEditing ? (
@@ -338,6 +393,16 @@ export const TransformerNode = ({
         <div className="flex items-center gap-1 px-1.5 py-1 rounded bg-destructive/10 border border-destructive/20 text-[10px] text-destructive leading-tight">
           <AlertTriangle size={11} className="shrink-0" />
           <span className="font-medium">Missing required input mapping</span>
+        </div>
+      )}
+
+      {hasTypeError && typeDiagnostics && typeDiagnostics[0] && (
+        <div className="flex items-center gap-1 px-1.5 py-1 rounded bg-destructive/10 border border-destructive/20 text-[10px] text-destructive leading-tight">
+          <AlertTriangle size={11} className="shrink-0" />
+          <span className="font-medium truncate">
+            {typeDiagnostics.length} TS error{typeDiagnostics.length > 1 ? "s" : ""}: TS
+            {typeDiagnostics[0].code} (L{typeDiagnostics[0].bodyLine})
+          </span>
         </div>
       )}
 
