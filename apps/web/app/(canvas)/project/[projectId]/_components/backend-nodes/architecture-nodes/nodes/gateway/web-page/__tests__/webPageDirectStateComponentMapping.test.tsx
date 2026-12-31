@@ -300,4 +300,81 @@ describe("WebPageNode direct StateStore -> UI component mapping", () => {
       screen.getByText(/Type mismatch \(1\): Action "handleChatSubmit" state mutation "display" references field "calculatorDisplay"/),
     ).toBeTruthy();
   });
+
+  it("surfaces Studio tree repeat/binding residues referencing deleted StateStore fields on WebPageNode", () => {
+    const storeNode: BackendNode = {
+      id: "store-app",
+      type: "state_store",
+      fractionalIndex: "a0",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "useAppStore",
+        storeName: "useAppStore",
+        fields: [
+          { id: "fld-disp", name: "display", type: "string", defaultValue: "0" },
+        ],
+      },
+    };
+    const pageNode: BackendNode = {
+      id: "page-home",
+      type: "webPage",
+      fractionalIndex: "a1",
+      position: { x: 200, y: 0 },
+      data: {
+        label: "/",
+        route: "/",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            renderMode: "client",
+            stateObjects: [],
+            actions: [],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+
+    useBackendCanvasStore
+      .getState()
+      .setNodesAndEdges([storeNode, pageNode], [], [], [], [], "proj-studio-residue");
+    useBackendCanvasStore.getState().setStudioRootsByPageId({
+      "page-home": {
+        id: "root-page-home",
+        nodeType: "frame",
+        name: "/",
+        layout: { position: "relative", widthMode: "fill", heightMode: "fill" },
+        frameLayout: { display: "stack-v", gap: 16 },
+        children: [
+          {
+            id: "chat-messages-list",
+            nodeType: "frame",
+            name: "Messages List",
+            layout: { position: "relative", widthMode: "fill", heightMode: "hug" },
+            frameLayout: { display: "stack-v", gap: 8 },
+            repeat: {
+              enabled: true,
+              arrayStateName: "messages",
+              itemAlias: "msg",
+              storeName: "useAppStore",
+            },
+            children: [],
+          },
+        ],
+      },
+    });
+
+    render(
+      <WebPageNode
+        id="page-home"
+        data={pageNode.data}
+        selected={false}
+      />,
+    );
+
+    expect(
+      screen.getByText(/Type mismatch \(1\): Studio frame "Messages List" \(repeat\) references missing field "messages" on StateStore "useAppStore"\./),
+    ).toBeTruthy();
+  });
 });

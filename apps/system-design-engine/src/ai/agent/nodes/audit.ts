@@ -9,6 +9,7 @@ import {
   getMissingAuthRedirectRoutes,
   getSectionHookInHandle,
   getStepValidationIssues,
+  getStudioTreeMismatches,
   getWebPageActionOutHandle,
   hasAuthEmailNodeConnection,
   isClientOnlyHook,
@@ -19,6 +20,7 @@ import {
   type HookItem,
   type PipelineStepDraft,
   type RedirectsConfig,
+  type StudioFrameNode,
   type WebSocketEmitterItem,
   type WebSocketListenerItem,
 } from "@workspace/canvas";
@@ -859,6 +861,19 @@ export function auditCanvasInvariants(
           warnings.push(
             `WebPage "${n.id}" page-level localHook "${ph.name}" (${ph.hookType}) is not allowed at page scope.`,
           );
+        }
+      }
+
+      if (n.data?.studioRoot) {
+        for (const m of getStudioTreeMismatches(
+          n.data.studioRoot as StudioFrameNode,
+          n.data.sections ?? [],
+          nodes,
+          Array.isArray(n.data?.localHooks)
+            ? (n.data.localHooks as HookItem[])
+            : undefined,
+        )) {
+          warnings.push(`WebPage "${n.id}": ${m.message}`);
         }
       }
 

@@ -210,8 +210,14 @@ export const StudioComponentInspectorSection: React.FC<StudioComponentInspectorS
 
   const endpoints = useBackendCanvasStore((s) => s.endpoints);
   const pageTypeMismatches: SectionTypeMismatch[] = useMemo(
-    () => getWebPageTypeMismatches(activeSections, effectiveAllNodes, undefined, { endpoints }),
-    [activeSections, effectiveAllNodes, endpoints],
+    () =>
+      getWebPageTypeMismatches(
+        activeSections,
+        effectiveAllNodes,
+        effectivePageNode?.data?.localHooks,
+        { endpoints, studioRoot },
+      ),
+    [activeSections, effectiveAllNodes, effectivePageNode?.data?.localHooks, endpoints, studioRoot],
   );
 
   const startRename = (node: StudioNode, e?: React.MouseEvent) => {

@@ -408,6 +408,19 @@ export function WebpageStudioWorkspace({
         onReplayMotion={() => preview.setMotionReplayKey((k) => k + 1)}
         isSyncing={compilerSync.isSyncing}
         isRemoving={compilerSync.isRemoving}
+        typeMismatches={pageTypeMismatches}
+        onSelectMismatch={(m) => {
+          const targetStudioId = m.studioNodeId || m.itemId;
+          if (targetStudioId && findStudioNodeById(studioRoot, targetStudioId)) {
+            setSelectedNodeIds([targetStudioId]);
+            setRightSidebarMode("inspector");
+            setRightSidebarCollapsed(false);
+            setRequestedInspectorTab((prev) => ({
+              tab: "data",
+              version: (prev?.version ?? 0) + 1,
+            }));
+          }
+        }}
         onRemoveGeneratedFiles={compilerSync.handleRemoveGeneratedFiles}
         onCompileAndSyncToDisk={compilerSync.handleCompileAndSyncToDisk}
       />
@@ -461,6 +474,7 @@ export function WebpageStudioWorkspace({
             layoutNodeLabel={
               directLayoutNode ? `Layout: ${directLayoutNode.data?.label || "layout"}` : null
             }
+            typeMismatches={pageTypeMismatches}
             activeDrag={activeDrag}
             onActiveDragChange={setActiveDrag}
             onSelectTargetNode={(targetId) => setActiveTargetNodeId(targetId)}

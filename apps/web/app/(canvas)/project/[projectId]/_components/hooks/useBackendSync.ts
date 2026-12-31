@@ -49,7 +49,12 @@ import {
   identityProviderSchema,
   nodeDataSchemas,
 } from "@workspace/canvas/schemas";
-import { healEndpointPipelineStepImportPaths } from "@workspace/canvas";
+import { healEndpointPipelineStepImportPaths, type StudioFrameNode } from "@workspace/canvas";
+import {
+  buildStudioDocsMap,
+  type StudioDocumentRecord,
+  type StudioNodeRowLike,
+} from "@/lib/compiler/mergeStudioIntoNodes";
 
 type CanvasNodeDoc = Doc<"canvas_architecture_nodes"> | Doc<"canvas_schema_nodes">;
 type CanvasEdgeDoc = Doc<"canvas_architecture_edges"> | Doc<"canvas_schema_edges">;
@@ -201,6 +206,35 @@ export function useBackendSync(
     projectId: projectId as Id<"projects">,
     view,
   });
+
+  const dbStudioDocs = useQuery(
+    api.canvas.getStudioDocumentsByProject,
+    !isPreviewMode && projectId && view === "architecture"
+      ? { projectId: projectId as Id<"projects"> }
+      : "skip",
+  );
+  const dbStudioNodes = useQuery(
+    api.canvas.getStudioNodesByProject,
+    !isPreviewMode && projectId && view === "architecture"
+      ? { projectId: projectId as Id<"projects"> }
+      : "skip",
+  );
+
+  useEffect(() => {
+    if (isPreviewMode || view !== "architecture") return;
+    if (dbStudioDocs === undefined && dbStudioNodes === undefined) return;
+    const docsMap = buildStudioDocsMap(
+      dbStudioDocs as StudioDocumentRecord[] | undefined,
+      dbStudioNodes as StudioNodeRowLike[] | undefined,
+    );
+    const nextRoots: Record<string, StudioFrameNode> = {};
+    for (const [pageId, doc] of Object.entries(docsMap)) {
+      if (doc.studioRoot) {
+        nextRoots[pageId] = doc.studioRoot;
+      }
+    }
+    useBackendCanvasStore.getState().setStudioRootsByPageId(nextRoots);
+  }, [dbStudioDocs, dbStudioNodes, isPreviewMode, view]);
 
   useEffect(() => {
     if (initialElements === undefined) {
