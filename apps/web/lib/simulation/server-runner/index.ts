@@ -412,10 +412,9 @@ export async function executeServerLangGraph(
           nodes,
           edges,
           Array.isArray(agentData?.tools) ? agentData.tools : undefined,
-        ).map(({ id, name, source }) => ({
+        ).map(({ id, name }) => ({
           id,
           name,
-          ...(source !== undefined ? { source } : {}),
         }));
 
         const connectedMiddleware = edges

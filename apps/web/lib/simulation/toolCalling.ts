@@ -20,7 +20,6 @@ export interface LLMToolDefinition {
   llmName: string;
   description: string;
   parameters: Record<string, unknown>;
-  source?: string;
   node?: ToolNode;
 }
 
@@ -133,17 +132,6 @@ function parameterFieldsToJsonSchema(fields: Parameter[]): Record<string, unknow
   };
 }
 
-function inferPropTypeFromBody(prop: string, rawBody: string): string {
-  const escaped = prop.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (new RegExp(`\\bNumber\\(\\s*input\\.${escaped}\\s*\\)`).test(rawBody)) {
-    return "number";
-  }
-  if (new RegExp(`\\bBoolean\\(\\s*input\\.${escaped}\\s*\\)`).test(rawBody)) {
-    return "boolean";
-  }
-  return "string";
-}
-
 /**
  * Builds an OpenAI/Anthropic-compatible JSON Schema for a LangGraph Tool node.
  */
@@ -182,29 +170,6 @@ export function buildToolJsonSchema(toolData?: ToolNodeData): Record<string, unk
     return parameterFieldsToJsonSchema(toolData.inputFields);
   }
 
-  const rawBody = toolData.functionBody?.trim() || "";
-  if (rawBody) {
-    const inferredProps = new Set<string>();
-    const inputPropRegex = /\binput\.([a-zA-Z_$][a-zA-Z0-9_$]*)\b/g;
-    let match: RegExpExecArray | null;
-    while ((match = inputPropRegex.exec(rawBody)) !== null) {
-      if (match[1]) inferredProps.add(match[1]);
-    }
-    if (inferredProps.size > 0) {
-      const properties: Record<string, unknown> = {};
-      const required: string[] = [];
-      for (const prop of inferredProps) {
-        properties[prop] = { type: inferPropTypeFromBody(prop, rawBody) };
-        required.push(prop);
-      }
-      return {
-        type: "object",
-        properties,
-        required,
-      };
-    }
-  }
-
   return { type: "object", properties: {} };
 }
 
@@ -220,7 +185,6 @@ export function buildLLMToolDefinitions(
   connectedTools: Array<{
     id: string;
     name: string;
-    source?: string;
     node?: ToolNode;
   }>,
 ): LLMToolDefinition[] {
@@ -243,10 +207,8 @@ export function buildLLMToolDefinitions(
       llmName,
       description:
         toolData?.description?.trim() ||
-        toolData?.prompt?.trim() ||
         `Execute tool ${displayName}`,
       parameters: buildToolJsonSchema(toolData),
-      source: t.source ?? toolData?.source,
       node: t.node,
     });
   }
@@ -455,32 +417,10 @@ export async function executeConnectedToolCall(params: {
   try {
     let result: unknown;
 
-    if (toolData?.source === "api_endpoint") {
-      if (!toolData.endpointUrl) {
-        throw new Error(`Tool "${def.name}" has no endpoint URL configured.`);
-      }
-      const res = await fetch(toolData.endpointUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(parsedArgs),
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-      }
-      const contentType = res.headers.get("content-type") || "";
-      result = contentType.includes("application/json")
-        ? await res.json()
-        : await res.text();
-    } else if (toolData?.source === "mcp_server") {
-      throw new Error(
-        `Tool "${def.name}" is an MCP server tool (${toolData.mcpConnectionId || "remote"}) and requires a backend MCP bridge.`,
-      );
-    } else if (
-      (toolData?.source || "inline") === "inline" &&
+    if (
       !toolData?.headless &&
       Array.isArray(toolData?.pipelineSteps) &&
-      toolData.pipelineSteps.length > 0 &&
-      (toolData.implementationMode === "pipeline" || !toolData.functionBody?.trim())
+      toolData.pipelineSteps.length > 0
     ) {
       const stepOutputs = new Map<string, StepStateValue>();
       const canvasNodes = params.nodes ?? [];
@@ -591,9 +531,6 @@ export async function executeConnectedToolCall(params: {
       } else {
         result = hasExecutedStep ? lastVal : { success: true };
       }
-    } else if (toolData?.functionBody?.trim()) {
-      const fn = new AsyncFunction("input", "state", "clone", toolData.functionBody);
-      result = await fn(parsedArgs, state, cloneFn);
     } else {
       result = "Tool execution success";
     }

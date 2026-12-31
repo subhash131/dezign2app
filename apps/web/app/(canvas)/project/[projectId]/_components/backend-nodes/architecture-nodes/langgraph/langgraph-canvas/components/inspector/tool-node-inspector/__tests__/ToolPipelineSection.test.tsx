@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import type { BackendEdge, BackendNode, ToolNodeData } from "@workspace/canvas";
 import { ToolAddStepToolbar } from "../ToolAddStepToolbar";
+import { ToolCoreConfigSection } from "../ToolCoreConfigSection";
 import { ToolPipelineSection } from "../ToolPipelineSection";
 import { ToolTestCasesSection } from "../ToolTestCasesSection";
 import { ToolNodeInspector } from "../../ToolNodeInspector";
@@ -147,9 +148,70 @@ describe("toolStepTypes, ToolPipelineSection, ToolTestCasesSection & ToolNodeIns
 
     expect(onUpdateTool).toHaveBeenCalledTimes(1);
     const updateArg = onUpdateTool.mock.calls[0]?.[0];
-    expect(updateArg?.implementationMode).toBe("pipeline");
+    expect(updateArg?.implementationMode).toBeUndefined();
     expect(updateArg?.pipelineSteps).toHaveLength(1);
     expect(updateArg?.pipelineSteps?.[0]?.type).toBe("external_call");
+  });
+
+  it("renders ToolCoreConfigSection without legacy Source, Endpoint URL, or MCP fields", () => {
+    const onUpdateTool = vi.fn<(changes: Partial<ToolNodeData>) => void>();
+    render(
+      <ToolCoreConfigSection
+        selectedToolData={{
+          label: "Order Tool",
+          toolId: "tool_order",
+          name: "order_tool",
+          description: "Orders",
+        }}
+        onUpdateTool={onUpdateTool}
+        nodes={[]}
+      />,
+    );
+
+    expect(screen.getByText("Name (snake_case)")).toBeDefined();
+    expect(screen.getByText("Description")).toBeDefined();
+    expect(screen.queryByText("Source")).toBeNull();
+    expect(screen.queryByText("Inline Code")).toBeNull();
+    expect(screen.queryByText("MCP Server")).toBeNull();
+    expect(screen.queryByText("API Endpoint")).toBeNull();
+    expect(screen.queryByText("Endpoint URL")).toBeNull();
+    expect(screen.queryByText("MCP Connection ID")).toBeNull();
+    expect(screen.queryByText("Remote Tool Name")).toBeNull();
+  });
+
+  it("displays Unconfigured Inputs warning banner when a tool pipeline step is missing required inputs", () => {
+    const onUpdateTool = vi.fn<(changes: Partial<ToolNodeData>) => void>();
+    const toolData: ToolNodeData = {
+      label: "DB Tool",
+      toolId: "tool_db",
+      name: "db_tool",
+      description: "Queries DB",
+      pipelineSteps: [
+        {
+          id: "step_db_unconfigured",
+          type: "db_operation",
+          label: "dbOperation1",
+          name: "dbOperation1",
+          outputVariable: "dbResult1",
+          inputBindings: [],
+        },
+      ],
+    };
+
+    render(
+      <ToolPipelineSection
+        selectedToolData={toolData}
+        onUpdateTool={onUpdateTool}
+        stateChannels={[]}
+      />,
+    );
+
+    expect(screen.getByText("Unconfigured Inputs")).toBeDefined();
+    expect(
+      screen.getByText(
+        "Pipeline has steps with unconfigured input variables. Map all required inputs below.",
+      ),
+    ).toBeDefined();
   });
 
   it("renders sequential flow: Input Schema -> Pipeline Steps -> Output -> Test Cases", () => {

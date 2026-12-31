@@ -24,8 +24,6 @@ describe("langgraph Convex validators", () => {
       label: "Lookup Order",
       name: "lookup_order",
       description: "Fetch order details",
-      source: "inline" as const,
-      implementationMode: "pipeline" as const,
       inputFields: [
         { id: "f1", name: "orderId", type: "string", required: true },
       ],

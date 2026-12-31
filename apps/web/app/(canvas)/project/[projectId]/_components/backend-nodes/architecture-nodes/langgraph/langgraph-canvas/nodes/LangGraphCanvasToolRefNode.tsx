@@ -30,9 +30,9 @@ import {
   LANGGRAPH_CANVAS_NODE_TOOL_REF,
   HANDLE_TOOL_IN,
   HANDLE_TOOL_OUT,
-  TOOL_SOURCE_INLINE,
   getToolRefIds,
 } from "../constants";
+import { resolveToolSchemaFields } from "../components/inspector/tool-node-inspector/toolStepTypes";
 import { toast } from "sonner";
 import { useStudioInspector } from "./shared/StudioNodePrimitives";
 import {
@@ -75,11 +75,23 @@ export const LangGraphCanvasToolRefNode = ({
 
   const allToolOptions = useMemo<RefSelectorComboboxOption[]>(() => {
     return availableMasterTools
-      .map((master) => ({
-        value: master.id,
-        label: String(master.data?.name || master.data?.label || master.id),
-        hint: `${String(master.data?.source || "inline")} - ${String(master.data?.returnType || "string")}`,
-      }))
+      .map((master) => {
+        const argCount = resolveToolSchemaFields(
+          master.data?.inputFields,
+          master.data?.inputSchema,
+        ).length;
+        const stepCount = Array.isArray(master.data?.pipelineSteps)
+          ? master.data.pipelineSteps.filter((s) => s.enabled !== false).length
+          : 0;
+        const modeHint = master.data?.headless
+          ? "headless"
+          : `${argCount} ${argCount === 1 ? "arg" : "args"} · ${stepCount} ${stepCount === 1 ? "step" : "steps"}`;
+        return {
+          value: master.id,
+          label: String(master.data?.name || master.data?.label || master.id),
+          hint: `${modeHint} · ${String(master.data?.returnType || "string")}`,
+        };
+      })
       .sort((a, b) =>
         a.label.localeCompare(b.label, undefined, {
           numeric: true,
@@ -252,8 +264,6 @@ export const LangGraphCanvasToolRefNode = ({
         toolId,
         name: toolName,
         description: "Description of the tool",
-        source: TOOL_SOURCE_INLINE,
-        executionMode: "sandboxed_vm",
         returnType: "string",
         onDeleteTool: () => {
           setNodes((nodes) =>

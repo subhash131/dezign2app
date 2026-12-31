@@ -20,8 +20,8 @@ export function resolveConnectedToolsForNode(
   nodes: readonly (LangGraphCanvasNode | BackendNode)[],
   edges: readonly LangGraphCanvasEdge[],
   fallbackTools?: unknown[],
-): Array<{ id: string; name: string; source?: string; node?: ToolNode }> {
-  const result: Array<{ id: string; name: string; source?: string; node?: ToolNode }> = [];
+): Array<{ id: string; name: string; node?: ToolNode }> {
+  const result: Array<{ id: string; name: string; node?: ToolNode }> = [];
   const seenIds = new Set<string>();
 
   const pushToolId = (rawId: string, fallbackName?: string) => {
@@ -37,7 +37,6 @@ export function resolveConnectedToolsForNode(
         result.push({
           id: masterId,
           name: master?.data?.name || master?.data?.label || masterId,
-          source: master?.data?.source,
           node: master,
         });
       }
@@ -50,7 +49,6 @@ export function resolveConnectedToolsForNode(
       result.push({
         id: candidate.id,
         name: candidate.data?.name || candidate.data?.label || "Tool",
-        source: candidate.data?.source,
         node: candidate,
       });
     } else {

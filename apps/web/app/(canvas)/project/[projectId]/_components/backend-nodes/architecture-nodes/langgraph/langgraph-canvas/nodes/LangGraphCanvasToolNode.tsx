@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   NodeProps,
   Handle,
@@ -26,8 +26,6 @@ import {
   LANGGRAPH_CANVAS_NODE_TOOL_REF,
   HANDLE_TOOL_IN,
   HANDLE_TOOL_OUT,
-  TOOL_SOURCE_MCP_SERVER,
-  TOOL_SOURCE_API_ENDPOINT,
   getToolRefIds,
 } from "../constants";
 import { LocalInput } from "../../../common";
@@ -36,6 +34,9 @@ import {
   isDuplicateToolName,
   removeToolIdFromToolRefNodes,
 } from "../hooks/utils/toolRefHelpers";
+import { resolveToolSchemaFields } from "../components/inspector/tool-node-inspector/toolStepTypes";
+
+const DEFAULT_TOOL_DESCRIPTION = "Description of the tool";
 
 export const LangGraphCanvasToolNode = ({
   id,
@@ -44,7 +45,6 @@ export const LangGraphCanvasToolNode = ({
 }: NodeProps<ToolNode>) => {
   const openInspector = useStudioInspector();
   const { setNodes, getNodes, setEdges } = useReactFlow<LangGraphCanvasNode>();
-  const storeNodes = useStore((s) => s.nodes) as LangGraphCanvasNode[];
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(data.name || "my_tool");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -71,68 +71,66 @@ export const LangGraphCanvasToolNode = ({
     }
   }, [isEditingName]);
 
-  const updateToolData = (changes: Partial<typeof data>) => {
-    setNodes((nds) =>
-      nds.map((n) =>
-        n.id === id && n.type === LANGGRAPH_CANVAS_NODE_TOOL
-          ? { ...n, data: { ...n.data, ...changes } }
-          : n,
-      ),
-    );
-  };
-
-  const handleNameSave = (rawValue?: string) => {
-    setIsEditingName(false);
-    let trimmed = (rawValue ?? inputRef.current?.value ?? nameValue)
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_]/g, "_");
-    if (!trimmed) trimmed = "my_tool";
-    setNameValue(trimmed);
-    if (trimmed !== data.name || trimmed !== data.label) {
-      updateToolData({ name: trimmed, label: trimmed });
-    }
-  };
-
-  const handleOpenConfig = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (data.onOpenInspector) {
-      data.onOpenInspector();
-    } else {
-      openInspector(id);
-    }
-  };
-
-  const handleDelete = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (data.onDeleteTool) {
-      data.onDeleteTool();
-    } else {
+  const updateToolData = useCallback(
+    (changes: Partial<typeof data>) => {
       setNodes((nds) =>
-        removeToolIdFromToolRefNodes(
-          nds.filter((n) => n.id !== id),
-          id,
+        nds.map((n) =>
+          n.id === id && n.type === LANGGRAPH_CANVAS_NODE_TOOL
+            ? { ...n, data: { ...n.data, ...changes } }
+            : n,
         ),
       );
-      setEdges((eds) => eds.filter((edge) => edge.source !== id && edge.target !== id));
-    }
-  };
+    },
+    [id, setNodes],
+  );
 
-  const sourceBadge =
-    data.source === TOOL_SOURCE_MCP_SERVER
-      ? {
-          label: "MCP",
-          cls: "bg-orange-500/15 text-orange-600 dark:text-orange-400",
-        }
-      : data.source === TOOL_SOURCE_API_ENDPOINT
-        ? {
-            label: "API",
-            cls: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-          }
-        : {
-            label: "INLINE",
-            cls: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-          };
+  const handleNameSave = useCallback(
+    (rawValue?: string) => {
+      setIsEditingName(false);
+      let trimmed = (rawValue ?? inputRef.current?.value ?? nameValue)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_]/g, "_");
+      if (!trimmed) trimmed = "my_tool";
+      setNameValue(trimmed);
+      if (trimmed !== data.name || trimmed !== data.label) {
+        updateToolData({ name: trimmed, label: trimmed });
+      }
+    },
+    [data.label, data.name, nameValue, updateToolData],
+  );
+
+  const handleOpenConfig = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (data.onOpenInspector) {
+        data.onOpenInspector();
+      } else {
+        openInspector(id);
+      }
+    },
+    [data, id, openInspector],
+  );
+
+  const handleDelete = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (data.onDeleteTool) {
+        data.onDeleteTool();
+      } else {
+        setNodes((nds) =>
+          removeToolIdFromToolRefNodes(
+            nds.filter((n) => n.id !== id),
+            id,
+          ),
+        );
+        setEdges((eds) =>
+          eds.filter((edge) => edge.source !== id && edge.target !== id),
+        );
+      }
+    },
+    [data, id, setEdges, setNodes],
+  );
 
   const returnType = data.returnType || "string";
   const displayName = data.name || "my_tool";
@@ -142,18 +140,34 @@ export const LangGraphCanvasToolNode = ({
         .toLowerCase()
         .replace(/[^a-z0-9_]/g, "_") || "my_tool"
     : displayName;
-  const isDuplicateName = isDuplicateToolName(activeName, storeNodes, id);
-  const activeStepCount =
-    (data.source || "inline") === "inline" &&
-    !data.headless &&
-    Array.isArray(data.pipelineSteps)
-      ? data.pipelineSteps.filter((s) => s.enabled !== false).length
-      : 0;
+
+  const isDuplicateName = useStore(
+    useCallback(
+      (s) => isDuplicateToolName(activeName, s.nodes as LangGraphCanvasNode[], id),
+      [activeName, id],
+    ),
+  );
+
+  const inputArgNames = useMemo(() => {
+    return resolveToolSchemaFields(data.inputFields, data.inputSchema)
+      .map((f) => f.name?.trim())
+      .filter((name): name is string => Boolean(name));
+  }, [data.inputFields, data.inputSchema]);
+
+  const activeStepCount = useMemo(() => {
+    if (data.headless || !Array.isArray(data.pipelineSteps)) return 0;
+    return data.pipelineSteps.filter((s) => s.enabled !== false).length;
+  }, [data.headless, data.pipelineSteps]);
+
+  const trimmedDescription = (data.description || "").trim();
+  const hasCustomDescription =
+    Boolean(trimmedDescription) &&
+    trimmedDescription !== DEFAULT_TOOL_DESCRIPTION;
 
   return (
     <div
       className={cn(
-        "group relative flex flex-col rounded-xl bg-card/95 backdrop-blur border-2 min-w-[220px] max-w-[280px] shadow-md transition-all duration-150 cursor-pointer select-none",
+        "group relative flex flex-col rounded-xl bg-card/95 backdrop-blur border-2 min-w-[230px] max-w-[290px] shadow-md transition-all duration-150 cursor-pointer select-none",
         isDuplicateName
           ? "border-destructive ring-2 ring-destructive/30 shadow-destructive/10"
           : selected
@@ -182,7 +196,7 @@ export const LangGraphCanvasToolNode = ({
             </div>
 
             <div className="flex flex-col min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="flex items-center gap-1 flex-wrap">
                 <span
                   className={cn(
                     "text-[8px] uppercase font-bold tracking-wider",
@@ -199,22 +213,25 @@ export const LangGraphCanvasToolNode = ({
                     DUPLICATE NAME
                   </span>
                 )}
-                <span
-                  className={cn(
-                    "text-[7px] font-mono px-1 py-0.2 rounded font-medium uppercase",
-                    sourceBadge.cls,
-                  )}
-                >
-                  {sourceBadge.label}
-                </span>
-                <span className="text-[7px] font-mono px-1 py-0.2 rounded font-medium bg-secondary text-muted-foreground border border-border/50">
-                  {returnType}
-                </span>
+                {data.headless && (
+                  <span className="text-[7px] font-mono px-1 py-0.2 rounded font-medium bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/20 uppercase">
+                    HEADLESS
+                  </span>
+                )}
+                {inputArgNames.length > 0 && (
+                  <span className="text-[7px] font-mono px-1 py-0.2 rounded font-medium bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20">
+                    {inputArgNames.length}{" "}
+                    {inputArgNames.length === 1 ? "ARG" : "ARGS"}
+                  </span>
+                )}
                 {activeStepCount > 0 && (
                   <span className="text-[7px] font-mono px-1 py-0.2 rounded font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                     {activeStepCount} {activeStepCount === 1 ? "STEP" : "STEPS"}
                   </span>
                 )}
+                <span className="text-[7px] font-mono px-1 py-0.2 rounded font-medium bg-secondary text-muted-foreground border border-border/50">
+                  {returnType}
+                </span>
                 {data.returnDirect && (
                   <span
                     className="text-[7px] font-mono px-1 py-0.2 rounded font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 flex items-center gap-0.5"
@@ -222,11 +239,6 @@ export const LangGraphCanvasToolNode = ({
                   >
                     <Zap size={7} />
                     DIRECT
-                  </span>
-                )}
-                {data.headless && (
-                  <span className="text-[7px] font-mono px-1 py-0.2 rounded font-medium bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/20 uppercase">
-                    HEADLESS
                   </span>
                 )}
               </div>
@@ -319,6 +331,37 @@ export const LangGraphCanvasToolNode = ({
             </button>
           </div>
         </div>
+
+        {(hasCustomDescription || inputArgNames.length > 0) && (
+          <div className="flex flex-col gap-1 pt-1 border-t border-border/40">
+            {hasCustomDescription && (
+              <p
+                className="text-[10px] text-muted-foreground/85 truncate leading-tight"
+                title={trimmedDescription}
+              >
+                {trimmedDescription}
+              </p>
+            )}
+            {inputArgNames.length > 0 && (
+              <div className="flex items-center gap-1 flex-wrap">
+                {inputArgNames.slice(0, 3).map((argName) => (
+                  <span
+                    key={argName}
+                    className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-secondary/70 text-foreground/80 border border-border/50 truncate max-w-[90px]"
+                    title={argName}
+                  >
+                    {argName}
+                  </span>
+                ))}
+                {inputArgNames.length > 3 && (
+                  <span className="text-[9px] font-mono text-muted-foreground">
+                    +{inputArgNames.length - 3}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {isDuplicateName && (
           <div

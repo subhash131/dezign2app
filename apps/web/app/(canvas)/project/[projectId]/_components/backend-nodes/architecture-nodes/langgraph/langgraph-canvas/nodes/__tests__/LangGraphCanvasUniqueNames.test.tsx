@@ -125,7 +125,6 @@ describe("Unique name validation errors for Tool and Middleware nodes", () => {
             name: "my_tool",
             label: "my_tool",
             description: "",
-            source: "inline",
           },
           selected: false,
         } as React.ComponentProps<typeof LangGraphCanvasToolNode>)}
@@ -149,7 +148,6 @@ describe("Unique name validation errors for Tool and Middleware nodes", () => {
             name: "fetch_api",
             label: "fetch_api",
             description: "",
-            source: "inline",
           },
           selected: false,
         } as React.ComponentProps<typeof LangGraphCanvasToolNode>)}
@@ -274,7 +272,6 @@ describe("Unique name validation errors for Tool and Middleware nodes", () => {
           name: "my_tool",
           label: "my_tool",
           description: "",
-          source: "inline",
         },
       },
       {
@@ -286,7 +283,6 @@ describe("Unique name validation errors for Tool and Middleware nodes", () => {
           name: "my_tool",
           label: "my_tool",
           description: "",
-          source: "inline",
         },
       },
       {
@@ -321,7 +317,6 @@ describe("Unique name validation errors for Tool and Middleware nodes", () => {
           name: "my_tool",
           label: "my_tool",
           description: "",
-          source: "inline",
         }}
         onUpdateTool={onUpdateTool}
         nodes={canvasNodes}

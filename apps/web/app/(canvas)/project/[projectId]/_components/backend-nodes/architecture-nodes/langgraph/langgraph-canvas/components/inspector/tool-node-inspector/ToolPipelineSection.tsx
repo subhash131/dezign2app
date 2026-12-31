@@ -1,11 +1,10 @@
 import React, { useMemo, useState, useCallback } from "react";
 import { DragDropContext, Droppable, type DropResult } from "@hello-pangea/dnd";
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
-  Globe,
-  Server,
   Workflow,
 } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
@@ -15,14 +14,14 @@ import type {
   LangGraphNodeStepType,
   LangGraphStateChannel,
   LangGraphCanvasNode,
+  ValidationNodeLike,
 } from "@workspace/canvas";
-import {
-  TOOL_SOURCE_API_ENDPOINT,
-  TOOL_SOURCE_MCP_SERVER,
-} from "../../../constants";
+import { isStepInputUnconfigured } from "@workspace/canvas";
+import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import {
   buildToolExtraSources,
   createDefaultToolStep,
+  toPipelineStepDrafts,
 } from "./toolStepTypes";
 import { ToolStepCard } from "./ToolStepCard";
 import { ToolAddStepToolbar } from "./ToolAddStepToolbar";
@@ -41,6 +40,7 @@ export function ToolPipelineSection({
   nodes = [],
 }: ToolPipelineSectionProps) {
   const [pipelineExpanded, setPipelineExpanded] = useState(true);
+  const backendNodes = useBackendCanvasStore((s) => s.nodes) || [];
   const steps = useMemo<LangGraphNodePipelineStep[]>(
     () => selectedToolData.pipelineSteps || [],
     [selectedToolData.pipelineSteps],
@@ -64,6 +64,43 @@ export function ToolPipelineSection({
         stateChannels,
       ),
     [selectedToolData.inputFields, selectedToolData.inputSchema, stateChannels],
+  );
+
+  const validationNodes = useMemo<ValidationNodeLike[]>(
+    () => [
+      ...(backendNodes as unknown as ValidationNodeLike[]),
+      ...(nodes as unknown as ValidationNodeLike[]),
+    ],
+    [backendNodes, nodes],
+  );
+
+  const unconfiguredByStepId = useMemo(() => {
+    const map = new Map<string, boolean>();
+    const drafts = toPipelineStepDrafts(steps);
+    let draftIdx = 0;
+    for (const step of steps) {
+      if (step.enabled === false) {
+        map.set(step.id, false);
+        continue;
+      }
+      if (step.type === "transformer" || step.type === "transform" || drafts[draftIdx]?.id === step.id) {
+        const draft =
+          drafts.find((d) => d.id === step.id) ??
+          (step.type === "transformer" ? { ...step, type: "transform" as const } : undefined);
+        if (draft) {
+          map.set(step.id, isStepInputUnconfigured(draft, validationNodes));
+          draftIdx++;
+          continue;
+        }
+      }
+      map.set(step.id, false);
+    }
+    return map;
+  }, [steps, validationNodes]);
+
+  const hasUnconfiguredInputs = useMemo(
+    () => Array.from(unconfiguredByStepId.values()).some(Boolean),
+    [unconfiguredByStepId],
   );
 
   const toggleStep = useCallback((stepId: string) => {
@@ -90,10 +127,7 @@ export function ToolPipelineSection({
     const nextSteps = [...steps, nextStep];
     setPipelineExpanded(true);
     setExpandedSteps((prev) => ({ ...prev, [nextStep.id]: true }));
-    onUpdateTool({
-      implementationMode: "pipeline",
-      pipelineSteps: nextSteps,
-    });
+    onUpdateTool({ pipelineSteps: nextSteps });
   };
 
   const handleUpdateStep = (
@@ -102,13 +136,13 @@ export function ToolPipelineSection({
   ) => {
     const nextSteps = [...steps];
     nextSteps[index] = updated;
-    onUpdateTool({ implementationMode: "pipeline", pipelineSteps: nextSteps });
+    onUpdateTool({ pipelineSteps: nextSteps });
   };
 
   const handleDeleteStep = (index: number) => {
     const nextSteps = [...steps];
     nextSteps.splice(index, 1);
-    onUpdateTool({ implementationMode: "pipeline", pipelineSteps: nextSteps });
+    onUpdateTool({ pipelineSteps: nextSteps });
   };
 
   const handleMoveStep = (fromIndex: number, toIndex: number) => {
@@ -117,7 +151,7 @@ export function ToolPipelineSection({
     const [moved] = nextSteps.splice(fromIndex, 1);
     if (!moved) return;
     nextSteps.splice(toIndex, 0, moved);
-    onUpdateTool({ implementationMode: "pipeline", pipelineSteps: nextSteps });
+    onUpdateTool({ pipelineSteps: nextSteps });
   };
 
   const handleDragEnd = (result: DropResult) => {
@@ -126,50 +160,12 @@ export function ToolPipelineSection({
     handleMoveStep(result.source.index, result.destination.index);
   };
 
-  // External HTTP / MCP Server tools delegate execution externally (matching EndpointConfig external contract view)
-  if (selectedToolData.source === TOOL_SOURCE_API_ENDPOINT) {
-    return (
-      <div className="p-4 rounded-xl border border-dashed border-border/80 bg-muted/20 text-xs text-muted-foreground flex flex-col gap-1.5">
-        <span className="font-semibold text-foreground text-xs flex items-center gap-1.5">
-          <Globe size={14} className="text-blue-400" />
-          External API Endpoint Tool
-        </span>
-        <span className="text-[11px] leading-relaxed">
-          Requests are sent directly to{" "}
-          <code className="font-mono text-foreground">
-            {selectedToolData.endpointUrl || "https://api.example.com"}
-          </code>{" "}
-          with the validated input payload. Switch source to{" "}
-          <strong>Inline Code</strong> to configure multi-step Pipeline Steps.
-        </span>
-      </div>
-    );
-  }
-
-  if (selectedToolData.source === TOOL_SOURCE_MCP_SERVER) {
-    return (
-      <div className="p-4 rounded-xl border border-dashed border-border/80 bg-muted/20 text-xs text-muted-foreground flex flex-col gap-1.5">
-        <span className="font-semibold text-foreground text-xs flex items-center gap-1.5">
-          <Server size={14} className="text-orange-400" />
-          Remote MCP Server Tool
-        </span>
-        <span className="text-[11px] leading-relaxed">
-          Executed on MCP connection{" "}
-          <code className="font-mono text-foreground">
-            {selectedToolData.mcpConnectionId || "unassigned"}
-          </code>{" "}
-          via remote tool{" "}
-          <code className="font-mono text-foreground">
-            {selectedToolData.remoteToolName || "unnamed"}
-          </code>
-          .
-        </span>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex flex-col gap-2 border border-border/50 rounded-xl overflow-hidden bg-secondary/10">
+    <div
+      className={`flex flex-col gap-2 border rounded-xl overflow-hidden bg-secondary/10 transition-colors ${
+        hasUnconfiguredInputs ? "border-destructive/50" : "border-border/50"
+      }`}
+    >
       {/* Collapsible header matching EndpointConfig */}
       <button
         type="button"
@@ -183,6 +179,12 @@ export function ToolPipelineSection({
             {steps.length > 0 && (
               <span className="text-[9px] text-emerald-400 font-mono bg-emerald-500/10 px-1.5 py-0.5 rounded-full lowercase">
                 {steps.length} step{steps.length !== 1 ? "s" : ""}
+              </span>
+            )}
+            {hasUnconfiguredInputs && (
+              <span className="text-[9px] font-bold text-destructive font-mono bg-destructive/15 border border-destructive/30 px-1.5 py-0.5 rounded-full flex items-center gap-1 normal-case">
+                <AlertTriangle className="w-2.5 h-2.5" />
+                Unconfigured Inputs
               </span>
             )}
           </p>
@@ -200,6 +202,15 @@ export function ToolPipelineSection({
 
       {pipelineExpanded && (
         <div className="px-3 pb-3 flex flex-col gap-3">
+          {hasUnconfiguredInputs && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-destructive/40 bg-destructive/10 text-destructive text-xs">
+              <AlertTriangle size={14} className="shrink-0 text-destructive" />
+              <span className="font-medium text-[11px] leading-tight">
+                Pipeline has steps with unconfigured input variables. Map all required inputs below.
+              </span>
+            </div>
+          )}
+
           {steps.length > 0 ? (
             <>
               <div className="flex items-center justify-end">
@@ -233,6 +244,7 @@ export function ToolPipelineSection({
                           isFirst={idx === 0}
                           isLast={idx === steps.length - 1}
                           isExpanded={expandedSteps[step.id] ?? true}
+                          isUnconfigured={Boolean(unconfiguredByStepId.get(step.id))}
                           priorSteps={steps.slice(0, idx)}
                           allSteps={steps}
                           stateChannels={stateChannels}

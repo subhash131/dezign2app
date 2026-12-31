@@ -10,9 +10,7 @@ export type McpServerConnection = {
   authRef?: string;
 };
 
-export type ToolSource = "inline" | "mcp_server" | "api_endpoint";
 export type ToolReturnType = "string" | "object" | "content_blocks" | "command";
-export type ToolImplementationMode = "pipeline" | "natural_language" | "code";
 
 export interface ToolTestCase {
   id: string;
@@ -58,11 +56,6 @@ export type LangGraphToolDefinition = {
   inputSchema?: string;
   inputFields?: Parameter[];
 
-  source: ToolSource;
-  endpointUrl?: string;
-  mcpConnectionId?: string;
-  remoteToolName?: string;
-
   returnDirect?: boolean;
   returnType?: ToolReturnType;
   outputSchema?: string;
@@ -76,11 +69,7 @@ export type LangGraphToolDefinition = {
     }[];
   };
 
-  functionBody?: string;
-  implementationMode?: ToolImplementationMode;
-  prompt?: string;
   pipelineSteps?: LangGraphNodePipelineStep[];
-  executionMode?: "sandboxed_vm" | "disabled";
   headless?: boolean;
 
   contextAccess?: { enabled?: boolean; fields?: string[] };

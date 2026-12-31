@@ -261,11 +261,6 @@ export function buildLangGraphData(input: BuildLangGraphDataInput) {
     ...t,
     id: (t.id as string | undefined) || generateCanvasId("lgtool"),
     description: typeof t.description === "string" ? t.description : "",
-    source:
-      typeof t.source === "string" &&
-      ["inline", "mcp_server", "canvas_edge", "api_endpoint"].includes(t.source)
-        ? t.source
-        : "inline",
   }));
   const resolvedMiddleware = (input.middlewareDefinitions || []).map((m) => {
     const rawType = typeof m.type === "string" ? m.type : "";

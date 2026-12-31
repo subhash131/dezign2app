@@ -22,7 +22,6 @@ describe("langgraphBundle split & merge helpers", () => {
       label: "Lookup",
       name: "lookupTicket",
       description: "Fetches ticket",
-      source: "inline",
       inputFields: [{ id: "param_1", name: "ticketId", type: "string", required: true }],
     };
     const middlewareDef: LangGraphMiddlewareDefinition = {

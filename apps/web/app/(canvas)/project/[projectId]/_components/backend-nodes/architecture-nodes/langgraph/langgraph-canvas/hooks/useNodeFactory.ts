@@ -269,8 +269,6 @@ export function useNodeFactory({
               toolId,
               name: "my_tool",
               description: "Description of the tool",
-              source: "inline",
-              executionMode: "sandboxed_vm",
               returnType: "string",
               onDeleteTool: () => {
                 setNodes((nodes) =>
