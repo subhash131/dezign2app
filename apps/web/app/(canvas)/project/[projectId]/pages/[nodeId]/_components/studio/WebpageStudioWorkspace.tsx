@@ -642,6 +642,7 @@ export function WebpageStudioWorkspace({
                 sections={activeSections}
                 appRouterEntries={appRouterEntries}
                 catalog={studioCatalog}
+                customComponents={customComponents}
                 realtimeConnections={activeTargetNode.data?.realtimeConnections || []}
                 typeMismatches={pageTypeMismatches}
                 previewStateValues={preview.previewStateValues}
@@ -657,6 +658,7 @@ export function WebpageStudioWorkspace({
                 onEnsureStateSubscribed={handleEnsureStateSubscribed}
                 onSelectNode={handleSelectNode}
                 onUpdateNode={treeMutations.handleUpdateNode}
+                onChangeComponentType={treeMutations.handleChangeNodeComponent}
                 onDeleteNode={treeMutations.handleDeleteNode}
                 onDeleteSelection={treeMutations.handleDeleteSelection}
                 onDuplicateNode={treeMutations.handleDuplicateNode}

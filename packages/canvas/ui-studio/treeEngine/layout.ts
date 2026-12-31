@@ -4,10 +4,12 @@ import type {
   StudioBreakpoint,
   StudioComponentNode,
   StudioFrameLayout,
+  StudioFrameNode,
   StudioNode,
   StudioNodeLayoutPatch,
   StudioSizingMode,
 } from "../../types/studio";
+import { getLegoComponentSpec } from "../registry";
 
 export const DEFAULT_BOX_LAYOUT: StudioBoxLayout = {
   position: "relative",
@@ -24,6 +26,103 @@ export const DEFAULT_FRAME_LAYOUT: StudioFrameLayout = {
   alignItems: "stretch",
   justifyContent: "start",
 };
+
+export const DEFAULT_CONTAINER_FRAME_LAYOUT: StudioFrameLayout = {
+  display: "stack-v",
+  gap: 0,
+  wrap: false,
+  padding: { top: 0, right: 0, bottom: 0, left: 0 },
+  alignItems: "stretch",
+  justifyContent: "start",
+};
+
+/**
+ * Returns true for any StudioNode that acts as a div/container element and
+ * exposes Stack/Grid/Free layout controls in the inspector.
+ */
+export function supportsFrameLayout(node: StudioNode | null | undefined): boolean {
+  if (!node) return false;
+  if (node.nodeType === "frame" || node.nodeType === "children-slot") return true;
+  if (node.nodeType === "component") {
+    if (node.frameLayout) return true;
+    const spec = getLegoComponentSpec(node.componentType);
+    return Boolean(spec?.isContainer || (node.slots && Object.keys(node.slots).length > 0));
+  }
+  return false;
+}
+
+/**
+ * Returns the sole `content` slot frame when a component wraps a single
+ * primary content slot (e.g. `chat`, `chat-header`, `chat-input`, `card-content`).
+ */
+export function getSingleContentSlotFrame(
+  node: StudioNode | null | undefined,
+): StudioFrameNode | undefined {
+  if (!node || node.nodeType !== "component" || !node.slots) return undefined;
+  const keys = Object.keys(node.slots);
+  if (keys.length === 1 && keys[0] === "content") {
+    return node.slots.content;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves the base desktop frameLayout for any container/div StudioNode.
+ */
+export function resolveBaseFrameLayout(
+  node: StudioNode,
+): StudioFrameLayout | undefined {
+  if (node.nodeType === "frame") {
+    return { ...node.frameLayout };
+  }
+  if (!supportsFrameLayout(node)) {
+    return undefined;
+  }
+  if (node.frameLayout) {
+    return { ...node.frameLayout };
+  }
+  const singleContentSlot = getSingleContentSlotFrame(node);
+  if (singleContentSlot) {
+    return {
+      ...singleContentSlot.frameLayout,
+      padding: { top: 0, right: 0, bottom: 0, left: 0 },
+    };
+  }
+  return { ...DEFAULT_CONTAINER_FRAME_LAYOUT };
+}
+
+/**
+ * Returns true if the node has an explicit frameLayout or breakpoint override
+ * that should be applied as CSS/inline frame styles on the rendered wrapper.
+ */
+export function hasExplicitFrameLayoutForBreakpoint(
+  node: StudioNode,
+  breakpoint: StudioBreakpoint = "desktop",
+): boolean {
+  if (node.nodeType === "frame") return true;
+  if (node.frameLayout) return true;
+  const hasFramePatchKeys = (p?: StudioNodeLayoutPatch): boolean =>
+    Boolean(
+      p &&
+        (p.display !== undefined ||
+          p.gap !== undefined ||
+          p.wrap !== undefined ||
+          p.padding !== undefined ||
+          p.alignItems !== undefined ||
+          p.justifyContent !== undefined ||
+          p.gridColumns !== undefined),
+    );
+  if (breakpoint === "tablet") {
+    return hasFramePatchKeys(node.responsive?.tablet);
+  }
+  if (breakpoint === "mobile") {
+    return (
+      hasFramePatchKeys(node.responsive?.tablet) ||
+      hasFramePatchKeys(node.responsive?.mobile)
+    );
+  }
+  return false;
+}
 
 export function isSidebarStudioNode(
   node: StudioNode | null | undefined,
@@ -146,8 +245,10 @@ export function resolveNodeEffectiveLayout(
     ? applyFrozenSidebarPosition(rawBox)
     : rawBox;
 
-  let frameLayout: StudioFrameLayout | undefined =
-    node.nodeType === "frame" ? { ...node.frameLayout } : undefined;
+  const baseFrameLayout = resolveBaseFrameLayout(node);
+  const frameLayout: StudioFrameLayout | undefined = baseFrameLayout
+    ? { ...baseFrameLayout }
+    : undefined;
   if (frameLayout) {
     if (patch.display !== undefined) frameLayout.display = patch.display;
     if (patch.gap !== undefined) frameLayout.gap = patch.gap;

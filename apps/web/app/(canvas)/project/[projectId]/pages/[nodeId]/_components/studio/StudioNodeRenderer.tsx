@@ -14,6 +14,7 @@ import {
   evaluateVisibilityRule,
   formatVisibilityRuleBadge,
   getDefaultUnitForSizingMode,
+  hasExplicitFrameLayoutForBreakpoint,
   isDescendantOf,
   isSidebarStudioNode,
   resolveNodeEffectiveLayout,
@@ -490,7 +491,10 @@ export function StudioNodeRenderer(props: StudioNodeRendererProps) {
   }
 
   const frameStyle: React.CSSProperties = {};
-  if (node.nodeType === "frame" && effective.frameLayout) {
+  if (
+    effective.frameLayout &&
+    hasExplicitFrameLayoutForBreakpoint(node, viewport)
+  ) {
     const fl = effective.frameLayout;
     if (fl.display === "grid") {
       frameStyle.display = "grid";
@@ -509,6 +513,15 @@ export function StudioNodeRenderer(props: StudioNodeRendererProps) {
     }
     if (fl.padding) {
       frameStyle.padding = `${fl.padding.top}px ${fl.padding.right}px ${fl.padding.bottom}px ${fl.padding.left}px`;
+    }
+    if (
+      node.nodeType === "children-slot" &&
+      renderChildrenSlot &&
+      effective.box.heightMode === "fill" &&
+      effective.box.overflow &&
+      effective.box.overflow !== "visible"
+    ) {
+      frameStyle.minHeight = 0;
     }
   } else if (node.nodeType === "children-slot" && renderChildrenSlot) {
     frameStyle.display = "flex";

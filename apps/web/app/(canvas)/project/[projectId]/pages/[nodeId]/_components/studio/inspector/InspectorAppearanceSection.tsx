@@ -1,7 +1,11 @@
 "use client";
 
 import React from "react";
-import type { DesignStyleConfig, StudioNode } from "@workspace/canvas";
+import {
+  supportsFrameLayout,
+  type DesignStyleConfig,
+  type StudioNode,
+} from "@workspace/canvas";
 import { LocalInput } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/common/LocalInput";
 import { Label } from "@workspace/ui/components/label";
 import {
@@ -39,7 +43,7 @@ export function InspectorAppearanceSection({
 }: InspectorAppearanceSectionProps) {
   const rawRadius = style.borderRadius;
   const isCustomRadius = Boolean(rawRadius && !RADIUS_PRESETS.has(rawRadius));
-  const isFrame = selectedNode.nodeType === "frame";
+  const hasFrameLayout = supportsFrameLayout(selectedNode);
   const isSeparator =
     selectedNode.nodeType === "component" &&
     selectedNode.componentType === "separator";
@@ -190,7 +194,7 @@ export function InspectorAppearanceSection({
         </div>
       </div>
 
-      {!isSeparator && !isFrame && (
+      {!isSeparator && !hasFrameLayout && (
         <InspectorPaddingInputs
           value={parseCssPaddingToSides(style.padding)}
           onChange={(nextSides) =>

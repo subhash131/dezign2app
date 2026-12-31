@@ -142,11 +142,13 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
     const classAttr = buildNodeClassAttr(safeId, node.style?.customClassName);
     let innerJsx: string;
     if (node.nodeType === "children-slot") {
+      const tag = motionExpr ? "motion.div" : node.htmlTag || "div";
+      const motionAttr = motionExpr ? ` ${motionExpr}` : "";
       if (node.suspenseFallback?.trim()) {
         ctx.reactImports.add("Suspense");
-        innerJsx = `<div ${classAttr}>\n${pad}  <Suspense fallback={<div>${node.suspenseFallback}</div>}>\n${pad}    {children}\n${pad}  </Suspense>\n${pad}</div>`;
+        innerJsx = `<${tag} ${classAttr}${motionAttr}>\n${pad}  <Suspense fallback={<div>${node.suspenseFallback}</div>}>\n${pad}    {children}\n${pad}  </Suspense>\n${pad}</${tag}>`;
       } else {
-        innerJsx = `<div ${classAttr}>{children}</div>`;
+        innerJsx = `<${tag} ${classAttr}${motionAttr}>{children}</${tag}>`;
       }
     } else if (node.nodeType === "frame") {
       const tag = motionExpr ? "motion.div" : node.htmlTag || "div";
@@ -160,7 +162,7 @@ export function generateStudioUiTsx(params: GenerateStudioUiTsxParams): Compiled
         ? `<${tag} ${classAttr}${datasetAttr}${motionAttr}${frameEventAttr}>\n${childrenJsx}\n${pad}</${tag}>`
         : `<${tag} ${classAttr}${datasetAttr}${motionAttr}${frameEventAttr} />`;
     } else {
-      const tag = motionExpr ? "motion.div" : "div";
+      const tag = motionExpr ? "motion.div" : node.htmlTag || "div";
       const motionAttr = motionExpr ? ` ${motionExpr}` : "";
       const datasetAttr =
         node.componentType !== "button" ? buildDatasetAttrString(node.dataset) : "";

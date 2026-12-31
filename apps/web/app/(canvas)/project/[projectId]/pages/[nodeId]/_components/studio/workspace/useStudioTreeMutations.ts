@@ -11,6 +11,7 @@ import {
   StudioNode,
   buildDefaultStudioNode,
   containsSectionContainerFrame,
+  convertStudioNodeComponentType,
   countChildrenSlots,
   deleteStudioNode,
   duplicateStudioNode,
@@ -365,6 +366,37 @@ export function useStudioTreeMutations({
     [studioRoot, handleUpdateNode],
   );
 
+  const handleChangeNodeComponent = useCallback(
+    (
+      nodeId: string,
+      componentType: ComponentBindingType,
+      customComp?: CustomStudioComponent,
+    ) => {
+      if (nodeId === studioRoot.id) return;
+      const target = findStudioNodeById(studioRoot, nodeId);
+      if (!target) return;
+      if (isSectionContainerFrame(target)) {
+        toast.info("WebPageNode section containers cannot be converted.");
+        return;
+      }
+      if (target.nodeType === "frame" && Boolean(target.slotKey)) {
+        toast.info("Component slot containers cannot be converted.");
+        return;
+      }
+      const next = updateStudioNodeById(studioRoot, nodeId, (node) =>
+        convertStudioNodeComponentType(node, componentType, {
+          customComponentId: customComp?.id,
+          customComponentName: customComp?.name,
+        }),
+      );
+      if (next !== studioRoot) {
+        persistStudioRoot(next);
+        setSelectedNodeId(nodeId);
+      }
+    },
+    [studioRoot, persistStudioRoot, setSelectedNodeId],
+  );
+
   return {
     handleUpdateNode,
     handleInsertIntoFrame,
@@ -378,5 +410,6 @@ export function useStudioTreeMutations({
     handleUnwrapFrame,
     handleToggleNodeHidden,
     handleToggleNodeLocked,
+    handleChangeNodeComponent,
   };
 }
