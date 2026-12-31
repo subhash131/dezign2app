@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { checkTransformersWithTsc } from "../transformerTypeCheck";
+import {
+  checkTransformersWithTsc,
+  checkNodeReducersAndHooksWithTsc,
+} from "../transformerTypeCheck";
 
 describe("checkTransformersWithTsc", () => {
   it("detects TS2345 (noUncheckedIndexedAccess) on array indexing inside transformer code", async () => {
@@ -61,5 +64,77 @@ describe("checkTransformersWithTsc", () => {
 
     const diagnostics = await checkTransformersWithTsc(nodes, nodes, []);
     expect(diagnostics["tr_valid"]).toBeUndefined();
+  });
+});
+
+describe("checkNodeReducersAndHooksWithTsc", () => {
+  it("passes state_store string reducer using next.payload without failing on canonical actions list", async () => {
+    const nodes = [
+      {
+        nodeId: "store_1",
+        type: "state_store",
+        data: {
+          fields: [
+            {
+              id: "f_display",
+              name: "display",
+              type: "string",
+              actions: ["set", "append", "prepend", "reset"],
+              customReducerCode: `(prev, next) => {
+  const current = typeof prev === "string" ? prev : "";
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const rawValue =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
+  const incoming = rawValue !== undefined && rawValue !== null ? String(rawValue) : "";
+  if (action === "replace" || action === "set") return incoming;
+  if (action === "append" || action === "concat") return current + incoming;
+  if (action === "reset" || action === "clear") return "";
+  return current;
+}`,
+            },
+          ],
+        },
+      },
+    ];
+
+    const diagnostics = await checkNodeReducersAndHooksWithTsc(nodes);
+    expect(diagnostics["store_1"]).toBeUndefined();
+  });
+
+  it("reports TS2367 when explicit reducerActions omits an action branch checked in code", async () => {
+    const nodes = [
+      {
+        nodeId: "store_restricted",
+        type: "state_store",
+        data: {
+          fields: [
+            {
+              id: "f_display",
+              name: "display",
+              type: "string",
+              reducerActions: ["set", "reset"],
+              customReducerCode: `(prev, next) => {
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
+  if (action === "replace") return "";
+  if (action === "reset") return "";
+  return typeof prev === "string" ? prev : "";
+}`,
+            },
+          ],
+        },
+      },
+    ];
+
+    const diagnostics = await checkNodeReducersAndHooksWithTsc(nodes);
+    expect(diagnostics["store_restricted"]).toBeDefined();
+    expect(diagnostics["store_restricted"]!.some((d) => d.code === 2367)).toBe(true);
   });
 });
