@@ -4,6 +4,7 @@ import {
   applyFrozenSidebarPosition,
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
+  convertStudioNodeComponentType,
   countChildrenSlots,
   deleteStudioNode,
   duplicateStudioNode,
@@ -21,6 +22,7 @@ import {
   normalizeStudioSelectionIds,
   resolveNodeEffectiveLayout,
   sanitizeSidebarStudioNode,
+  supportsFrameLayout,
   unwrapStudioFrame,
   wrapStudioNodeInFrame,
 } from "../treeEngine";
@@ -421,5 +423,117 @@ describe("Studio treeEngine", () => {
     expect(getDefaultUnitForSizingMode("relative", "width")).toBe("%");
     expect(getDefaultUnitForSizingMode("viewport", "width")).toBe("vw");
     expect(getDefaultUnitForSizingMode("viewport", "height")).toBe("vh");
+  });
+
+  it("supports frameLayout, htmlTag, and renderMode on container components and children-slot nodes", () => {
+    const chatNode = buildDefaultStudioNode({
+      id: "chat-container",
+      name: "AI Chat",
+      componentType: "chat",
+    }) as StudioComponentNode;
+    const btnNode = buildDefaultStudioNode({
+      id: "leaf-btn",
+      name: "Send",
+      componentType: "button",
+    }) as StudioComponentNode;
+    const childrenSlot = buildDefaultStudioNode({
+      id: "slot-children",
+      name: "{children}",
+      componentType: "children-slot",
+    });
+
+    expect(supportsFrameLayout(chatNode)).toBe(true);
+    expect(supportsFrameLayout(childrenSlot)).toBe(true);
+    expect(supportsFrameLayout(btnNode)).toBe(false);
+
+    chatNode.frameLayout = {
+      display: "stack-h",
+      gap: 12,
+      wrap: true,
+      padding: { top: 8, right: 12, bottom: 8, left: 12 },
+      alignItems: "center",
+      justifyContent: "between",
+    };
+    chatNode.htmlTag = "section";
+    chatNode.renderMode = "client";
+
+    if (childrenSlot.nodeType === "children-slot") {
+      childrenSlot.frameLayout = {
+        display: "grid",
+        gap: 16,
+        gridColumns: 2,
+        padding: { top: 24, right: 24, bottom: 24, left: 24 },
+        alignItems: "stretch",
+        justifyContent: "start",
+      };
+      childrenSlot.htmlTag = "main";
+      childrenSlot.renderMode = "server";
+    }
+
+    let root = buildDefaultPageStudioRoot("StackContainers", true);
+    root = insertStudioNode(root, root.id, chatNode);
+    root = insertStudioNode(root, root.id, childrenSlot);
+
+    const records = flattenStudioTreeToRecords("page-stack-1", root);
+    const hydrated = hydrateStudioTreeFromRecords(records);
+    expect(hydrated).not.toBeNull();
+    const hydratedChat = findStudioNodeById(hydrated!, "chat-container");
+    const hydratedSlot = findStudioNodeById(hydrated!, "slot-children");
+    expect(hydratedChat?.nodeType === "component" && hydratedChat.frameLayout).toEqual(
+      chatNode.frameLayout,
+    );
+    expect(hydratedChat?.nodeType === "component" && hydratedChat.htmlTag).toBe("section");
+    expect(hydratedChat?.nodeType === "component" && hydratedChat.renderMode).toBe("client");
+    expect(hydratedSlot?.nodeType === "children-slot" && hydratedSlot.frameLayout).toEqual(
+      childrenSlot.nodeType === "children-slot" ? childrenSlot.frameLayout : undefined,
+    );
+    expect(hydratedSlot?.nodeType === "children-slot" && hydratedSlot.htmlTag).toBe("main");
+    expect(hydratedSlot?.nodeType === "children-slot" && hydratedSlot.renderMode).toBe("server");
+
+    const effChat = resolveNodeEffectiveLayout(chatNode, "desktop");
+    expect(effChat.frameLayout).toEqual(chatNode.frameLayout);
+  });
+
+  it("converts between component types and frames while preserving styles, labels, and children", () => {
+    const btn = buildDefaultStudioNode({
+      id: "btn-convert",
+      name: "Save Changes",
+      componentType: "button",
+    }) as StudioComponentNode;
+    btn.style = { background: "#4f46e5", borderRadius: "lg" };
+    btn.actionId = "act-save";
+
+    const asBadge = convertStudioNodeComponentType(btn, "badge") as StudioComponentNode;
+    expect(asBadge.id).toBe("btn-convert");
+    expect(asBadge.componentType).toBe("badge");
+    expect(asBadge.label).toBe("Save Changes");
+    expect(asBadge.style).toEqual(btn.style);
+    expect(asBadge.actionId).toBe("act-save");
+
+    const divFrame = buildDefaultStudioNode({
+      id: "div-convert",
+      name: "Div",
+      componentType: "div",
+    });
+    if (divFrame.nodeType !== "frame") throw new Error("Expected frame");
+    const childText = buildDefaultStudioNode({
+      id: "child-txt",
+      name: "Hello",
+      componentType: "text",
+    });
+    divFrame.children = [childText];
+
+    const asCard = convertStudioNodeComponentType(divFrame, "card") as StudioComponentNode;
+    expect(asCard.nodeType).toBe("component");
+    expect(asCard.componentType).toBe("card");
+    expect(asCard.label).toBe("Card");
+    expect(asCard.slots?.content?.children.map((c) => c.id)).toEqual(["child-txt"]);
+
+    const backToDiv = convertStudioNodeComponentType(asCard, "div");
+    expect(backToDiv.nodeType).toBe("frame");
+    if (backToDiv.nodeType === "frame") {
+      expect(backToDiv.htmlTag).toBe("div");
+      expect(backToDiv.children.map((c) => c.id)).toEqual(["child-txt"]);
+    }
   });
 });

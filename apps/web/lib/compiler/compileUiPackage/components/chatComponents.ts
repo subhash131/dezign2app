@@ -320,9 +320,7 @@ export const Chat = React.forwardRef<HTMLDivElement, ChatProps>(
                               <Bubble
                                 align={msg.isUser ? "end" : "start"}
                                 variant={msg.isUser ? "muted" : "default"}
-                              >
-                                <BubbleContent>{msg.content}</BubbleContent>
-                              </Bubble>
+                              ><BubbleContent>{msg.content}</BubbleContent></Bubble>
                             </MessageContent>
                           </Message>
                         </MessageScrollerItem>

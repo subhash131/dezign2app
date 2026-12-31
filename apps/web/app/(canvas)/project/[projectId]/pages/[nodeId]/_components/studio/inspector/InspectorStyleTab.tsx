@@ -2,6 +2,8 @@
 
 import React from "react";
 import {
+  ComponentBindingType,
+  CustomStudioComponent,
   DesignStyleConfig,
   PageStateObject,
   SectionComponentBinding,
@@ -11,6 +13,7 @@ import {
   StudioFrameLayout,
   StudioNode,
   StudioNodeLayoutPatch,
+  convertStudioNodeComponentType,
   getLegoComponentSpec,
   isSectionContainerFrame,
 } from "@workspace/canvas";
@@ -38,6 +41,7 @@ import { InspectorPositionSizeSection } from "./InspectorPositionSizeSection";
 import { InspectorFrameLayoutSection } from "./InspectorFrameLayoutSection";
 import { InspectorAppearanceSection } from "./InspectorAppearanceSection";
 import { InspectorCustomStylesSection } from "./InspectorCustomStylesSection";
+import { InspectorComponentSwitcher } from "./InspectorComponentSwitcher";
 
 interface InspectorStyleTabProps {
   selectedNode: StudioNode;
@@ -48,8 +52,14 @@ interface InspectorStyleTabProps {
   style: DesignStyleConfig;
   allStateObjects: PageStateObject[];
   appRouterEntries: AppRouterTreeEntry[];
+  customComponents?: CustomStudioComponent[];
   onSwitchToDataTab: () => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
+  onChangeComponentType?: (
+    nodeId: string,
+    componentType: ComponentBindingType,
+    customComponent?: CustomStudioComponent,
+  ) => void;
   onPatchLayout: (patch: StudioNodeLayoutPatch) => void;
   onPatchStyle: (patch: Partial<DesignStyleConfig>) => void;
   onWrapInFrame: (nodeId: string, display?: StudioFrameDisplay) => void;
@@ -63,6 +73,20 @@ const LINKABLE_COMPONENT_TYPES = new Set<string>([
   "link",
   "badge",
   "card",
+  "card-header",
+  "card-content",
+  "card-footer",
+  "item",
+  "item-group",
+  "alert",
+  "empty",
+  "scroll-area",
+  "aspect-ratio",
+  "div",
+  "container",
+  "frame",
+  "stack-v",
+  "stack-h",
   "avatar",
   "image",
   "icon",
@@ -79,8 +103,10 @@ export function InspectorStyleTab({
   style,
   allStateObjects,
   appRouterEntries,
+  customComponents = [],
   onSwitchToDataTab,
   onUpdateNode,
+  onChangeComponentType,
   onPatchLayout,
   onPatchStyle,
   onWrapInFrame,
@@ -96,6 +122,15 @@ export function InspectorStyleTab({
   const isOverlayComponent =
     selectedNode.nodeType === "component" &&
     selectedNode.interactionKind === "overlay";
+
+  const canSwitchComponent =
+    !isRootNode &&
+    selectedNode.nodeType !== "children-slot" &&
+    !isSectionContainerFrame(selectedNode) &&
+    !(
+      selectedNode.nodeType === "frame" &&
+      (Boolean(selectedNode.slotKey) || selectedNode.id.includes("-slot-"))
+    );
 
   return (
     <div className="space-y-4">
@@ -134,6 +169,28 @@ export function InspectorStyleTab({
           className="h-7 text-xs"
         />
       </div>
+
+      {canSwitchComponent && (
+        <InspectorComponentSwitcher
+          selectedNode={selectedNode}
+          customComponents={customComponents}
+          onSelectComponent={(targetType, customComp) => {
+            if (onChangeComponentType) {
+              onChangeComponentType(selectedNode.id, targetType, customComp);
+              return;
+            }
+            const converted = convertStudioNodeComponentType(
+              selectedNode,
+              targetType,
+              {
+                customComponentId: customComp?.id,
+                customComponentName: customComp?.name,
+              },
+            );
+            onUpdateNode(selectedNode.id, converted as Partial<StudioNode>);
+          }}
+        />
+      )}
 
       <InspectorCustomStylesSection
         selectedNode={selectedNode}
@@ -1122,7 +1179,7 @@ export function InspectorStyleTab({
       )}
 
       {/* Frame Auto-Layout (Stack / Grid) */}
-      {selectedNode.nodeType === "frame" && effectiveFrameLayout && (
+      {effectiveFrameLayout && (
         <InspectorFrameLayoutSection
           selectedNode={selectedNode}
           frameLayout={effectiveFrameLayout}

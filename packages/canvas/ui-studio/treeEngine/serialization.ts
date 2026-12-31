@@ -202,6 +202,9 @@ export function flattenStudioTreeToRecords(
         ...(node.animateRouteTransitions !== undefined
           ? { animateRouteTransitions: node.animateRouteTransitions }
           : {}),
+        ...(node.frameLayout !== undefined ? { frameLayout: node.frameLayout } : {}),
+        ...(node.renderMode !== undefined ? { renderMode: node.renderMode } : {}),
+        ...(node.htmlTag !== undefined ? { htmlTag: node.htmlTag } : {}),
       };
       records.push(record);
       return;
@@ -214,6 +217,9 @@ export function flattenStudioTreeToRecords(
       nodeType: "component",
       componentType: node.componentType,
       ...(slotChildrenIds.length > 0 ? { childrenIds: slotChildrenIds } : {}),
+      ...(node.frameLayout !== undefined ? { frameLayout: node.frameLayout } : {}),
+      ...(node.renderMode !== undefined ? { renderMode: node.renderMode } : {}),
+      ...(node.htmlTag !== undefined ? { htmlTag: node.htmlTag } : {}),
       ...(node.variant !== undefined ? { variant: node.variant } : {}),
       ...(node.placeholder !== undefined ? { placeholder: node.placeholder } : {}),
       ...(node.description !== undefined ? { description: node.description } : {}),
@@ -341,6 +347,9 @@ export function hydrateStudioTreeFromRecords(
         ...(rec.animateRouteTransitions !== undefined
           ? { animateRouteTransitions: rec.animateRouteTransitions }
           : {}),
+        ...(rec.frameLayout !== undefined ? { frameLayout: rec.frameLayout } : {}),
+        ...(rec.renderMode !== undefined ? { renderMode: rec.renderMode } : {}),
+        ...(rec.htmlTag !== undefined ? { htmlTag: rec.htmlTag } : {}),
       };
       return slotNode;
     }
@@ -358,6 +367,9 @@ export function hydrateStudioTreeFromRecords(
       nodeType: "component",
       componentType: rec.componentType,
       ...(Object.keys(slots).length > 0 ? { slots } : {}),
+      ...(rec.frameLayout !== undefined ? { frameLayout: rec.frameLayout } : {}),
+      ...(rec.renderMode !== undefined ? { renderMode: rec.renderMode } : {}),
+      ...(rec.htmlTag !== undefined ? { htmlTag: rec.htmlTag } : {}),
       ...(rec.variant !== undefined ? { variant: rec.variant } : {}),
       ...(rec.placeholder !== undefined ? { placeholder: rec.placeholder } : {}),
       ...(rec.description !== undefined ? { description: rec.description } : {}),

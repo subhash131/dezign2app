@@ -376,8 +376,15 @@ export function generateStudioCssModule(
       node.nodeType === "frame"
         ? buildFrameCssDeclarations(node.frameLayout)
         : node.nodeType === "children-slot"
-          ? [`  display: flex;`, `  flex-direction: column;`, `  min-height: 0;`]
-          : [];
+          ? node.frameLayout
+            ? [
+                ...buildFrameCssDeclarations(node.frameLayout),
+                ...(node.layout.heightMode === "fill" ? [`  min-height: 0;`] : []),
+              ]
+            : [`  display: flex;`, `  flex-direction: column;`, `  min-height: 0;`]
+          : node.frameLayout
+            ? buildFrameCssDeclarations(node.frameLayout)
+            : [];
     const styleDecls = buildStyleTokenCssDeclarations(node.style);
     if (
       node.nodeType === "component" &&

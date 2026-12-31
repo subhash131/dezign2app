@@ -2,6 +2,8 @@
 
 import React, { useState } from "react";
 import {
+  ComponentBindingType,
+  CustomStudioComponent,
   DesignStyleConfig,
   PageSection,
   RealtimeConnection,
@@ -45,6 +47,7 @@ export interface StudioRightInspectorProps {
   sections: PageSection[];
   appRouterEntries?: AppRouterTreeEntry[];
   catalog?: StudioDataAndFunctionCatalog;
+  customComponents?: CustomStudioComponent[];
   realtimeConnections?: RealtimeConnection[];
   typeMismatches?: SectionTypeMismatch[];
   previewStateValues?: Record<string, unknown>;
@@ -52,6 +55,11 @@ export interface StudioRightInspectorProps {
   onEnsureStateSubscribed?: (opt: StudioCatalogDataOption) => void;
   onSelectNode?: (nodeId: string, options?: { toggle?: boolean }) => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
+  onChangeComponentType?: (
+    nodeId: string,
+    componentType: ComponentBindingType,
+    customComponent?: CustomStudioComponent,
+  ) => void;
   onDeleteNode: (nodeId: string) => void;
   onDeleteSelection?: (nodeIds: string[]) => void;
   onDuplicateNode: (nodeId: string) => void;
@@ -73,6 +81,7 @@ export function StudioRightInspector({
   sections,
   appRouterEntries = [],
   catalog,
+  customComponents = [],
   realtimeConnections = [],
   typeMismatches = [],
   previewStateValues,
@@ -80,6 +89,7 @@ export function StudioRightInspector({
   onEnsureStateSubscribed,
   onSelectNode,
   onUpdateNode,
+  onChangeComponentType,
   onDeleteNode,
   onDeleteSelection,
   onDuplicateNode,
@@ -212,7 +222,7 @@ export function StudioRightInspector({
         onResetViewportOverrides={handleResetViewportOverrides}
       />
 
-      {selectedNode.nodeType === "frame" && effective.frameLayout && (
+      {effective.frameLayout && (
         <InspectorAlignmentStrip
           frameLayout={effective.frameLayout}
           onPatchLayout={handlePatchLayout}
@@ -231,8 +241,10 @@ export function StudioRightInspector({
               style={style}
               allStateObjects={allStateObjects}
               appRouterEntries={appRouterEntries}
+              customComponents={customComponents}
               onSwitchToDataTab={() => setTab("data")}
               onUpdateNode={onUpdateNode}
+              onChangeComponentType={onChangeComponentType}
               onPatchLayout={handlePatchLayout}
               onPatchStyle={handlePatchStyle}
               onWrapInFrame={onWrapInFrame}
