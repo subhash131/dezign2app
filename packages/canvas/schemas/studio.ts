@@ -329,6 +329,9 @@ export const studioChildrenSlotNodeSchema: z.ZodType<StudioChildrenSlotNode> =
     nodeType: z.literal("children-slot"),
     suspenseFallback: z.string().optional(),
     animateRouteTransitions: z.boolean().optional(),
+    frameLayout: studioFrameLayoutSchema.optional(),
+    renderMode: z.enum(["server", "client"]).optional(),
+    htmlTag: studioHtmlTagSchema.optional(),
   });
 
 export const studioComponentNodeSchema: z.ZodType<StudioComponentNode> = z.lazy(
@@ -340,6 +343,9 @@ export const studioComponentNodeSchema: z.ZodType<StudioComponentNode> = z.lazy(
       variant: z.string().optional(),
       placeholder: z.string().optional(),
       description: z.string().optional(),
+      frameLayout: studioFrameLayoutSchema.optional(),
+      renderMode: z.enum(["server", "client"]).optional(),
+      htmlTag: studioHtmlTagSchema.optional(),
       valueStateName: z.string().optional(),
       valueStateId: z.string().optional(),
       valueSourceType: z.enum(["store", "local"]).optional(),

@@ -1,14 +1,19 @@
 export {
   DEFAULT_BOX_LAYOUT,
+  DEFAULT_CONTAINER_FRAME_LAYOUT,
   DEFAULT_FRAME_LAYOUT,
   applyFrozenSidebarPosition,
   getDefaultBoxForComponentType,
   getDefaultUnitForSizingMode,
+  getSingleContentSlotFrame,
+  hasExplicitFrameLayoutForBreakpoint,
   isSidebarStudioNode,
   normalizeCssLength,
+  resolveBaseFrameLayout,
   resolveNodeEffectiveLayout,
   sanitizeSidebarStudioNode,
   stripSidebarFrozenPositionFromPatch,
+  supportsFrameLayout,
   type EffectiveNodeLayout,
 } from "./treeEngine/layout";
 
@@ -56,6 +61,7 @@ export {
 export {
   buildDefaultPageStudioRoot,
   buildDefaultStudioNode,
+  convertStudioNodeComponentType,
 } from "./treeEngine/nodeBuilders";
 
 export {

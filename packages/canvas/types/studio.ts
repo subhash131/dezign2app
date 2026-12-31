@@ -216,6 +216,9 @@ export interface StudioChildrenSlotNode extends StudioNodeBase {
   suspenseFallback?: string;
   /** Whether route transitions inside this layout emit template/AnimatePresence support */
   animateRouteTransitions?: boolean;
+  frameLayout?: StudioFrameLayout;
+  renderMode?: "server" | "client";
+  htmlTag?: "div" | "section" | "header" | "main" | "aside" | "footer" | "nav";
 }
 
 export interface StudioComponentNode extends StudioNodeBase {
@@ -224,6 +227,9 @@ export interface StudioComponentNode extends StudioNodeBase {
   variant?: string;
   placeholder?: string;
   description?: string;
+  frameLayout?: StudioFrameLayout;
+  renderMode?: "server" | "client";
+  htmlTag?: "div" | "section" | "header" | "main" | "aside" | "footer" | "nav";
 
   // State variable mappings
   valueStateName?: string;
@@ -301,6 +307,9 @@ export interface StudioChildrenSlotRecord extends StudioNodeRecordBase {
   nodeType: "children-slot";
   suspenseFallback?: string;
   animateRouteTransitions?: boolean;
+  frameLayout?: StudioFrameLayout;
+  renderMode?: "server" | "client";
+  htmlTag?: "div" | "section" | "header" | "main" | "aside" | "footer" | "nav";
 }
 
 export interface StudioComponentRecord extends StudioNodeRecordBase {
@@ -309,6 +318,9 @@ export interface StudioComponentRecord extends StudioNodeRecordBase {
   variant?: string;
   placeholder?: string;
   description?: string;
+  frameLayout?: StudioFrameLayout;
+  renderMode?: "server" | "client";
+  htmlTag?: "div" | "section" | "header" | "main" | "aside" | "footer" | "nav";
   valueStateName?: string;
   valueStateId?: string;
   valueSourceType?: "store" | "local";

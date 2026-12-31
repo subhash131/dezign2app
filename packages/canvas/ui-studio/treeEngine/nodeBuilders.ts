@@ -6,7 +6,12 @@ import type {
   StudioNode,
 } from "../../types/studio";
 import { getLegoComponentSpec } from "../registry";
-import { getDefaultBoxForComponentType } from "./layout";
+import {
+  getDefaultBoxForComponentType,
+  isSidebarStudioNode,
+  sanitizeSidebarStudioNode,
+  supportsFrameLayout,
+} from "./layout";
 import {
   buildDefaultSidebarHeaderRow,
   createDefaultChatSlots,
@@ -2986,4 +2991,269 @@ export function buildDefaultPageStudioRoot(
     },
     children,
   };
+}
+
+const FRAME_LIKE_COMPONENT_TYPES = new Set<ComponentBindingType>([
+  "frame",
+  "stack-v",
+  "stack-h",
+  "container",
+  "div",
+]);
+
+const STRUCTURED_SLOT_COMPONENT_TYPES = new Set<ComponentBindingType>([
+  "chat",
+  "table",
+  "sidebar",
+  "tabs",
+  "accordion",
+  "model-selector",
+  "reasoning",
+  "questionnaire",
+  "menubar",
+  "select",
+  "combobox",
+  "input-group",
+  "input-otp",
+]);
+
+function getDefaultLabelForComponentType(
+  componentType: ComponentBindingType,
+  customComponentName?: string,
+): string {
+  if (customComponentName) return customComponentName;
+  switch (componentType) {
+    case "stack-v":
+      return "Stack";
+    case "stack-h":
+      return "Row Stack";
+    case "div":
+      return "Div";
+    case "frame":
+      return "Frame";
+    case "container":
+      return "Box";
+    case "children-slot":
+      return "{children}";
+    default: {
+      const spec = getLegoComponentSpec(componentType);
+      return spec?.label || componentType;
+    }
+  }
+}
+
+function isGenericNodeLabel(node: StudioNode): boolean {
+  const raw = (node.label || node.name || "").trim().toLowerCase();
+  if (!raw) return true;
+  if (node.nodeType === "frame") {
+    return (
+      raw === "stack" ||
+      raw === "row stack" ||
+      raw === "div" ||
+      raw === "frame" ||
+      raw === "box" ||
+      raw === "group" ||
+      raw === "container"
+    );
+  }
+  if (node.nodeType === "component") {
+    const spec = getLegoComponentSpec(node.componentType);
+    return (
+      raw === node.componentType.toLowerCase() ||
+      raw === (spec?.label || "").toLowerCase()
+    );
+  }
+  return false;
+}
+
+/**
+ * Converts an existing StudioNode (frame or component) into a different
+ * componentType (or custom component) while preserving its ID, layout, styles,
+ * conditional/motion rules, compatible bindings, and nested children/slots.
+ */
+export function convertStudioNodeComponentType(
+  node: StudioNode,
+  targetType: ComponentBindingType,
+  options?: {
+    customComponentId?: string;
+    customComponentName?: string;
+  },
+): StudioNode {
+  if (node.nodeType === "children-slot" || targetType === "children-slot") {
+    return node;
+  }
+
+  const nextDefaultLabel = getDefaultLabelForComponentType(
+    targetType,
+    options?.customComponentName,
+  );
+  const preserveUserLabel = !isGenericNodeLabel(node);
+  const nextName = preserveUserLabel ? node.name : nextDefaultLabel;
+  const nextLabel = preserveUserLabel ? node.label || node.name : nextDefaultLabel;
+
+  const baseLayout =
+    isSidebarStudioNode(node) && targetType !== "sidebar"
+      ? {
+          ...node.layout,
+          position: "relative" as const,
+          pins: undefined,
+        }
+      : node.layout;
+
+  const preservedBase = {
+    ...(node.locked !== undefined ? { locked: node.locked } : {}),
+    ...(node.hidden !== undefined ? { hidden: node.hidden } : {}),
+    ...(node.linkTo !== undefined ? { linkTo: node.linkTo } : {}),
+    ...(node.repeat !== undefined ? { repeat: node.repeat } : {}),
+    layout: baseLayout,
+    ...(node.responsive !== undefined ? { responsive: node.responsive } : {}),
+    ...(node.style !== undefined ? { style: node.style } : {}),
+    ...(node.motionPreset !== undefined ? { motionPreset: node.motionPreset } : {}),
+    ...(node.visibilityRule !== undefined ? { visibilityRule: node.visibilityRule } : {}),
+    ...(node.stackTier !== undefined ? { stackTier: node.stackTier } : {}),
+    ...(node.zOrder !== undefined ? { zOrder: node.zOrder } : {}),
+    ...(node.dataset !== undefined ? { dataset: node.dataset } : {}),
+    ...(node.renderMode !== undefined ? { renderMode: node.renderMode } : {}),
+    ...(node.htmlTag !== undefined ? { htmlTag: node.htmlTag } : {}),
+    ...(node.eventBindings !== undefined ? { eventBindings: node.eventBindings } : {}),
+  };
+
+  if (FRAME_LIKE_COMPONENT_TYPES.has(targetType)) {
+    const displayOverride: Partial<StudioFrameNode["frameLayout"]> =
+      targetType === "stack-h"
+        ? { display: "stack-h" }
+        : targetType === "stack-v"
+          ? { display: "stack-v" }
+          : {};
+
+    if (node.nodeType === "frame") {
+      return {
+        ...node,
+        name: nextName,
+        label: nextLabel,
+        ...(targetType === "div" ? { htmlTag: "div" as const } : {}),
+        frameLayout: {
+          ...node.frameLayout,
+          ...displayOverride,
+        },
+      };
+    }
+
+    const freshFrame = buildDefaultStudioNode({
+      id: node.id,
+      name: nextName,
+      componentType: targetType,
+    }) as StudioFrameNode;
+
+    const liftedChildren: StudioNode[] = node.slots?.content
+      ? [...node.slots.content.children]
+      : node.slots
+        ? Object.values(node.slots).flatMap((slotFrame) => slotFrame.children)
+        : [];
+
+    return {
+      ...freshFrame,
+      ...preservedBase,
+      name: nextName,
+      label: nextLabel,
+      ...(targetType === "div" ? { htmlTag: "div" as const } : {}),
+      frameLayout: node.frameLayout
+        ? { ...node.frameLayout, ...displayOverride }
+        : freshFrame.frameLayout,
+      children: liftedChildren,
+    };
+  }
+
+  if (
+    node.nodeType === "component" &&
+    node.componentType === targetType &&
+    node.customComponentId === options?.customComponentId
+  ) {
+    return node;
+  }
+
+  const freshComp = buildDefaultStudioNode({
+    id: node.id,
+    name: nextName,
+    componentType: targetType,
+    customComponentId: options?.customComponentId,
+  }) as StudioComponentNode;
+
+  let nextSlots = freshComp.slots;
+  if (nextSlots) {
+    const incomingChildren: StudioNode[] =
+      node.nodeType === "frame"
+        ? [...node.children]
+        : node.slots?.content?.children.length
+          ? [...node.slots.content.children]
+          : [];
+    if (incomingChildren.length > 0) {
+      if (nextSlots.content && !STRUCTURED_SLOT_COMPONENT_TYPES.has(targetType)) {
+        nextSlots = {
+          ...nextSlots,
+          content: {
+            ...nextSlots.content,
+            children: incomingChildren,
+          },
+        };
+      } else if (nextSlots.overlay && nextSlots.overlay.children.length === 0) {
+        nextSlots = {
+          ...nextSlots,
+          overlay: {
+            ...nextSlots.overlay,
+            children: incomingChildren,
+          },
+        };
+      }
+    }
+  }
+
+  const nextComp: StudioComponentNode = {
+    ...freshComp,
+    ...preservedBase,
+    name: nextName,
+    label: nextLabel,
+    ...(nextSlots ? { slots: nextSlots } : {}),
+    ...(supportsFrameLayout(freshComp) && node.frameLayout
+      ? { frameLayout: node.frameLayout }
+      : {}),
+    ...(node.nodeType === "component"
+      ? {
+          ...(node.placeholder !== undefined ? { placeholder: node.placeholder } : {}),
+          ...(node.description !== undefined ? { description: node.description } : {}),
+          ...(node.valueStateName !== undefined ? { valueStateName: node.valueStateName } : {}),
+          ...(node.valueStateId !== undefined ? { valueStateId: node.valueStateId } : {}),
+          ...(node.valueSourceType !== undefined ? { valueSourceType: node.valueSourceType } : {}),
+          ...(node.valueStoreName !== undefined ? { valueStoreName: node.valueStoreName } : {}),
+          ...(node.disabledStateName !== undefined
+            ? { disabledStateName: node.disabledStateName }
+            : {}),
+          ...(node.disabledStoreName !== undefined
+            ? { disabledStoreName: node.disabledStoreName }
+            : {}),
+          ...(node.loadingStateName !== undefined
+            ? { loadingStateName: node.loadingStateName }
+            : {}),
+          ...(node.loadingStoreName !== undefined
+            ? { loadingStoreName: node.loadingStoreName }
+            : {}),
+          ...(node.triggerEvent !== undefined ? { triggerEvent: node.triggerEvent } : {}),
+          ...(node.actionId !== undefined ? { actionId: node.actionId } : {}),
+          ...(node.actionName !== undefined ? { actionName: node.actionName } : {}),
+          ...(node.href !== undefined ? { href: node.href } : {}),
+          ...(node.src !== undefined ? { src: node.src } : {}),
+          ...(node.alt !== undefined ? { alt: node.alt } : {}),
+          ...(node.bindings || freshComp.bindings
+            ? {
+                bindings: {
+                  ...(freshComp.bindings || {}),
+                  ...(node.bindings || {}),
+                },
+              }
+            : {}),
+        }
+      : {}),
+  };
+
+  return isSidebarStudioNode(nextComp) ? sanitizeSidebarStudioNode(nextComp) : nextComp;
 }

@@ -17,16 +17,20 @@ import { Switch } from "@workspace/ui/components/switch";
 import { ArrowLeftRight, ArrowUpDown } from "lucide-react";
 import { cn } from "@workspace/ui/lib/utils";
 import { InspectorSelect } from "./InspectorSelect";
-import { InspectorPaddingInputs } from "./InspectorPaddingInputs";
+import {
+  InspectorPaddingInputs,
+  parseCssPaddingToSides,
+} from "./InspectorPaddingInputs";
 
 interface InspectorFrameLayoutSectionProps {
-  selectedNode: StudioFrameNode;
+  selectedNode: StudioNode;
   frameLayout: StudioFrameLayout;
   onPatchLayout: (patch: StudioNodeLayoutPatch) => void;
   onUpdateNode: (nodeId: string, patch: Partial<StudioNode>) => void;
 }
 
 const DEFAULT_PADDING = { top: 16, right: 16, bottom: 16, left: 16 };
+const ZERO_PADDING = { top: 0, right: 0, bottom: 0, left: 0 };
 
 export function InspectorFrameLayoutSection({
   selectedNode,
@@ -34,7 +38,13 @@ export function InspectorFrameLayoutSection({
   onPatchLayout,
   onUpdateNode,
 }: InspectorFrameLayoutSectionProps) {
-  const currentPadding = frameLayout.padding || DEFAULT_PADDING;
+  const currentPadding =
+    frameLayout.padding ||
+    (selectedNode.nodeType === "frame"
+      ? DEFAULT_PADDING
+      : selectedNode.style?.padding
+        ? parseCssPaddingToSides(selectedNode.style.padding)
+        : ZERO_PADDING);
   const isStack = frameLayout.display === "stack-h" || frameLayout.display === "stack-v";
 
   return (
