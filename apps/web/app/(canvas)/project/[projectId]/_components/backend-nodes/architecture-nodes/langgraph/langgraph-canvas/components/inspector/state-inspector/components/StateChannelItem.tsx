@@ -210,11 +210,7 @@ export function StateChannelItem({
   return (
     <div
       className={`flex flex-col gap-3 p-3.5 rounded-xl border border-border/70 bg-card/70 shadow-xs backdrop-blur-sm text-xs transition-all ${
-        isBuiltin
-          ? "border-blue-500/30 bg-blue-500/[0.03]"
-          : isCustom
-            ? "border-purple-500/30 bg-purple-500/[0.02]"
-            : ""
+        isBuiltin ? "border-blue-500/30 bg-blue-500/[0.03]" : ""
       }`}
     >
       {/* ── State Var Header: Key & Actions ── */}
@@ -419,7 +415,7 @@ export function StateChannelItem({
           <span className="text-[10px] text-muted-foreground font-mono">Reducer:</span>
           <Badge
             variant="secondary"
-            className="text-[9px] h-5 px-1.5 font-mono bg-purple-500/20 text-purple-300 border border-purple-500/30"
+            className="text-[9px] h-5 px-1.5 font-mono bg-secondary/60 text-foreground border border-border/60"
           >
             {getChannelReducerName(ch.key)}
           </Badge>
@@ -434,13 +430,13 @@ export function StateChannelItem({
             onClick={() => setIsExpanded((prev) => !prev)}
             className="flex items-center gap-1.5 text-left transition-colors cursor-pointer group py-0.5"
           >
-            <Code2 className="w-3.5 h-3.5 text-purple-400 group-hover:text-purple-300 transition-colors" />
+            <Code2 className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
             <span className="text-[11px] font-bold uppercase tracking-wider text-foreground group-hover:text-primary transition-colors">
               Reducer Function
             </span>
             <Badge
               variant="outline"
-              className="text-[8px] h-3.5 px-1 py-0 uppercase font-mono text-purple-300 border-purple-500/40"
+              className="text-[8px] h-3.5 px-1 py-0 uppercase font-mono text-muted-foreground border-border/60"
             >
               (prev, next) =&gt; merged
             </Badge>

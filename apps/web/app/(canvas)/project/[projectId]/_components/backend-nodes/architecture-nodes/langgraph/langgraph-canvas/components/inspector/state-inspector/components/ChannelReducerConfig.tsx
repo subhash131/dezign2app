@@ -413,11 +413,11 @@ export function ChannelReducerConfig({
       )}
 
       {/* ── Reducer Function Name (Derived automatically as <statevar>Reducer) ── */}
-      <div className="flex items-center justify-between py-1 px-2.5 rounded-lg bg-purple-500/10 border border-purple-500/20 text-xs">
+      <div className="flex items-center justify-between py-1 px-2.5 rounded-lg bg-secondary/20 border border-border/60 text-xs">
         <span className="text-[10px] text-muted-foreground font-mono">Reducer:</span>
         <Badge
           variant="secondary"
-          className="text-[10px] h-5 px-2 font-mono font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30"
+          className="text-[10px] h-5 px-2 font-mono font-semibold bg-secondary/60 text-foreground border border-border/60"
         >
           {reducerName}
         </Badge>
@@ -442,7 +442,7 @@ export function ChannelReducerConfig({
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between flex-wrap gap-1">
           <Label className="text-[9px] text-muted-foreground font-mono flex items-center gap-1">
-            <Wand2 className="w-2.5 h-2.5 text-purple-400" />
+            <Wand2 className="w-2.5 h-2.5 text-muted-foreground" />
             Action Templates for {ch.customTypeName || activeSchema?.name || ch.type || "variable"}
           </Label>
           <div className="flex items-center gap-1 flex-wrap">
@@ -451,7 +451,7 @@ export function ChannelReducerConfig({
                 <button
                   type="button"
                   onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.number)}
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                   title="Supports next.action: replace, increment, decrement, reset, default"
                 >
                   ⚡ Actions (inc/dec/reset/replace)
@@ -490,7 +490,7 @@ export function ChannelReducerConfig({
   return current;
 }`)
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                   title="Sum incoming numbers with action === replace support"
                 >
                   ⚡ Sum (prev + next)
@@ -521,7 +521,7 @@ export function ChannelReducerConfig({
   return current;
 }`)
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                   title="Last value overwrites previous"
                 >
                   ⚡ Replace Only
@@ -561,7 +561,7 @@ export function ChannelReducerConfig({
                           : REDUCER_CODE_PRESETS.array,
                     )
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                   title="Supports next.action: replace, clear/reset, default append"
                 >
                   ⚡ Actions (append/replace/clear)
@@ -592,7 +592,7 @@ export function ChannelReducerConfig({
   return prevArr;
 }`)
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                   title="Append items with action === replace support"
                 >
                   ⚡ Append Only
@@ -619,7 +619,7 @@ export function ChannelReducerConfig({
                     <button
                       type="button"
                       onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.object)}
-                      className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                      className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                       title="Untyped generic dictionary merge fallback"
                     >
                       ⚡ Generic Object
@@ -630,7 +630,7 @@ export function ChannelReducerConfig({
                     <button
                       type="button"
                       onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.object)}
-                      className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
+                      className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                       title="Supports next.action: replace, reset/clear, default merge"
                     >
                       ⚡ Actions (merge/replace/reset)
@@ -659,7 +659,7 @@ export function ChannelReducerConfig({
   return current;
 }`)
                       }
-                      className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                      className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                       title="Shallow merge dictionary keys"
                     >
                       ⚡ Shallow Merge
@@ -674,7 +674,7 @@ export function ChannelReducerConfig({
                 <button
                   type="button"
                   onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.string)}
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                   title="Supports next.action: concat/append (default), prepend, replace/set, reset/clear"
                 >
                   ⚡ Actions (concat/prepend/replace/clear)
@@ -712,7 +712,7 @@ export function ChannelReducerConfig({
   return current;
 }`)
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                   title="Concatenate strings with custom separator (defaults to space)"
                 >
                   ⚡ Concat (with separator)
@@ -740,7 +740,7 @@ export function ChannelReducerConfig({
   return typeof prev === "string" ? prev : "";
 }`)
                   }
-                  className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 font-mono transition-colors cursor-pointer border border-purple-500/30"
+                  className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                   title="Last value overwrites previous string (no concatenation)"
                 >
                   ⚡ Replace Only
@@ -752,7 +752,7 @@ export function ChannelReducerConfig({
               <button
                 type="button"
                 onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.boolean)}
-                className="text-[8px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-mono transition-colors cursor-pointer border border-purple-500/40 font-semibold"
+                className="text-[8px] px-1.5 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                 title="Supports next.action: replace, toggle, reset, default"
               >
                 ⚡ Actions (toggle/replace/reset)
@@ -816,10 +816,10 @@ export function ChannelReducerConfig({
         />
 
         {/* ── Auto-Detected Actions Live Validation Box ── */}
-        <div className="flex flex-col gap-1.5 p-2.5 rounded-lg bg-purple-500/[0.07] border border-purple-500/25 text-xs">
+        <div className="flex flex-col gap-1.5 p-2.5 rounded-lg bg-secondary/15 border border-border/60 text-xs">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-purple-300 font-mono text-[10px] font-semibold">
-              <Sparkles className="w-3 h-3 text-purple-400 shrink-0" />
+            <div className="flex items-center gap-1.5 text-foreground font-mono text-[10px] font-semibold">
+              <Sparkles className="w-3 h-3 text-muted-foreground shrink-0" />
               <span>Auto-Detected Actions ({detectedActions.length})</span>
             </div>
             <span className="text-[9px] text-muted-foreground font-mono">
@@ -831,7 +831,7 @@ export function ChannelReducerConfig({
             {/* Always display default / direct update badge first */}
             <Badge
               variant="outline"
-              className="text-[9px] font-mono px-2 py-0.5 border border-purple-500/40 bg-purple-500/10 text-purple-200"
+              className="text-[9px] font-mono px-2 py-0.5 border border-border/60 bg-secondary/40 text-foreground"
               title="Default update: passes value directly when action is empty or default"
             >
               <span className="font-semibold">default</span>
@@ -863,31 +863,31 @@ export function ChannelReducerConfig({
       </div>
 
       {/* ── Explanation Banner: How Nodes Dispatch ── */}
-      <div className="flex flex-col gap-1 p-2 rounded-lg bg-purple-500/[0.05] border border-purple-500/20 text-xs">
-        <div className="flex items-center gap-1.5 text-purple-300 font-mono text-[10px] font-semibold">
-          <Info className="w-3 h-3 text-purple-400 shrink-0" />
+      <div className="flex flex-col gap-1 p-2 rounded-lg bg-secondary/15 border border-border/60 text-xs">
+        <div className="flex items-center gap-1.5 text-foreground font-mono text-[10px] font-semibold">
+          <Info className="w-3 h-3 text-muted-foreground shrink-0" />
           <span>How graph nodes update this state variable:</span>
         </div>
         <div className="grid grid-cols-1 gap-1 text-[9px] font-mono text-muted-foreground pt-0.5">
           <div className="flex items-start gap-1">
-            <span className="text-purple-400 shrink-0">•</span>
+            <span className="text-muted-foreground shrink-0">•</span>
             <span>
               <strong className="text-foreground">Default update:</strong> Node returns{" "}
-              <code className="text-purple-300 bg-background/60 px-1 py-0.5 rounded">
+              <code className="text-foreground bg-background/60 border border-border/40 px-1 py-0.5 rounded">
                 {"{"} {ch.key || "var"}: {ch.type === "number" ? 1 : ch.type === "messages" ? "[newMsg]" : "value"} {"}"}
               </code>{" "}
-              (executes <code className="text-purple-300">!action || action === &quot;default&quot;</code>)
+              (executes <code className="text-foreground">!action || action === &quot;default&quot;</code>)
             </span>
           </div>
           <div className="flex items-start gap-1">
-            <span className="text-purple-400 shrink-0">•</span>
+            <span className="text-muted-foreground shrink-0">•</span>
             <span>
               <strong className="text-foreground">Action dispatch:</strong> Node returns{" "}
-              <code className="text-purple-300 bg-background/60 px-1 py-0.5 rounded">
+              <code className="text-foreground bg-background/60 border border-border/40 px-1 py-0.5 rounded">
                 {"{"} {ch.key || "var"}: {"{"} action: &quot;replace&quot;, payload: {"{"} value: ... {"}"} {"}"} {"}"}
               </code>{" "}
               or{" "}
-              <code className="text-purple-300 bg-background/60 px-1 py-0.5 rounded">
+              <code className="text-foreground bg-background/60 border border-border/40 px-1 py-0.5 rounded">
                 {"{"} {ch.key || "var"}: {"{"} action: &quot;{ch.type === "number" ? "increment" : ch.type === "messages" ? "clear" : "reset"}&quot;{"}"} {"}"}
               </code>
             </span>

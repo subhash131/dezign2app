@@ -379,7 +379,7 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
           <div className="flex items-center justify-between px-3 py-1.5 bg-muted/40 border-b border-border/40 font-mono text-[10px] text-muted-foreground select-none">
             <span>src/reducers/{safeReducerName}.ts (Generated TypeScript File)</span>
           </div>
-          <pre className="p-3 text-[11px] font-mono leading-relaxed text-foreground/90 overflow-x-auto whitespace-pre bg-background/50 selection:bg-purple-500/20 max-h-[380px] overflow-y-auto">
+          <pre className="p-3 text-[11px] font-mono leading-relaxed text-foreground/90 overflow-x-auto whitespace-pre bg-background/50 selection:bg-primary/20 max-h-[380px] overflow-y-auto">
             {fullFilePreview}
           </pre>
         </div>
@@ -388,7 +388,7 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
           className={`flex flex-col rounded-lg border ${
             diagnostics.length > 0
               ? "border-destructive/60"
-              : "border-purple-500/30"
+              : "border-border/60"
           } bg-secondary/15 overflow-hidden shadow-inner`}
         >
           {/* Top Typed Signature Bar */}
