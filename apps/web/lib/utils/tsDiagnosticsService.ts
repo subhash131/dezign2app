@@ -384,7 +384,9 @@ export function buildTransformerFileContent(params: {
 
 function mapSimpleFieldTypeToTs(fieldType?: string, isArray?: boolean): string {
   const raw = (fieldType || "string").trim();
-  const lower = raw.toLowerCase();
+  const rawIsArray = raw.endsWith("[]");
+  const baseRaw = rawIsArray ? raw.slice(0, -2).trim() : raw;
+  const lower = baseRaw.toLowerCase();
   let base = "string";
   if (lower === "number" || lower === "int" || lower === "float") base = "number";
   else if (lower === "boolean" || lower === "bool") base = "boolean";
@@ -393,11 +395,11 @@ function mapSimpleFieldTypeToTs(fieldType?: string, isArray?: boolean): string {
     base = "Record<string, string>";
   } else if (lower === "array") {
     base = "string[]";
-  } else if (raw && lower !== "string") {
+  } else if (baseRaw && lower !== "string") {
     // Custom type or explicit TS type
-    base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(raw) ? "Record<string, string>" : raw;
+    base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(baseRaw) ? "Record<string, string>" : baseRaw;
   }
-  if (isArray && !base.endsWith("[]")) {
+  if ((isArray || rawIsArray) && !base.endsWith("[]")) {
     return `${base}[]`;
   }
   return base;
@@ -452,6 +454,7 @@ export function buildReducerFileContent(params: {
   );
   const usesAction =
     /\baction\b/.test(trimmed) ||
+    /\bpayload\b/.test(trimmed) ||
     customInputFields.length > 0 ||
     validActions.length > 0;
   const extraFields =

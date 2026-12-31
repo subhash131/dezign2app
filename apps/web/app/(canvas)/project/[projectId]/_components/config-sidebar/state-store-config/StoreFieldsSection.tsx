@@ -12,18 +12,12 @@ import {
   Type,
   GitMerge,
   ChevronDown,
-  ChevronRight,
   ArrowLeft,
   Code2,
   RotateCcw,
   Sparkles,
   Braces,
   Play,
-  Zap,
-  Maximize2,
-  Minimize2,
-  Copy,
-  Check,
   Expand,
 } from "lucide-react";
 import {
@@ -51,9 +45,9 @@ import {
   SelectValue,
 } from "@workspace/ui/components/select";
 import { TypeCombobox } from "../TypeCombobox";
-import { LocalInput, LocalTextarea } from "../../backend-nodes/architecture-nodes/shared";
+import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 import { cn } from "@workspace/ui/lib/utils";
-import { ReducerTsDiagnosticsBanner } from "../../shared/business-logic-block/components/TsDiagnosticsBanner";
+import { ReducerCodeEditor } from "../../shared/business-logic-block/components/ReducerCodeEditor";
 import { ReducerInputFieldsSection } from "../../shared/business-logic-block/components/ReducerInputFieldsSection";
 import {
   getSuggestedReducerCodeForChannelType,
@@ -73,50 +67,34 @@ import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 export const STRING_REDUCER_PRESETS = {
   standard: REDUCER_CODE_PRESETS.string,
   replace: `(prev, next) => {
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const raw = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
-    ? payloadObj.value
-    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
-  return raw !== undefined ? String(raw) : (prev ?? "");
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const raw =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
+  return raw !== undefined && raw !== null ? String(raw) : (prev ?? "");
 }`,
 };
 
 export const BOOLEAN_REDUCER_PRESETS = {
-  standard: `(prev, next) => {
-  const current = typeof prev === "boolean" ? prev : false;
-  const action = next?.action;
-
-  // 1. Action: toggle
-  if (action === "toggle") {
-    return !current;
-  }
-
-  // 2. Action: reset
-  if (action === "reset") {
-    return false;
-  }
-
-  // 3. Default: set / replace
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const raw = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
-    ? payloadObj.value
-    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
+  standard: REDUCER_CODE_PRESETS.boolean,
+  replace: `(prev, next) => {
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const raw =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
   if (typeof raw === "boolean") return raw;
   if (raw === "true") return true;
   if (raw === "false") return false;
-  return Boolean(raw);
-}`,
-  replace: `(prev, next) => {
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const raw = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
-    ? payloadObj.value
-    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   return Boolean(raw);
 }`,
 };
@@ -125,13 +103,16 @@ export const NUMBER_REDUCER_PRESETS = {
   standard: REDUCER_CODE_PRESETS.number,
   sum: `(prev, next) => {
   const current = typeof prev === "number" && !Number.isNaN(prev) ? prev : 0;
-  const action = next?.action;
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const raw = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
-    ? payloadObj.value
-    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = hasObjNext && "action" in next ? next.action : undefined;
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const raw =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
   const num = Number(raw);
   const isValid = !Number.isNaN(num) && raw !== undefined && raw !== null;
 
@@ -147,14 +128,17 @@ export const NUMBER_REDUCER_PRESETS = {
   return current;
 }`,
   replace: `(prev, next) => {
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
-    : next;
-  const raw = payloadObj !== null && typeof payloadObj === "object" && "value" in payloadObj
-    ? payloadObj.value
-    : (next !== null && typeof next === "object" && "payload" in next ? undefined : next);
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const raw =
+    payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+      ? payloadObj.value
+      : (hasObjNext && "payload" in next ? undefined : next);
   const num = Number(raw);
-  return !Number.isNaN(num) && raw !== undefined ? num : (prev ?? 0);
+  return !Number.isNaN(num) && raw !== undefined && raw !== null ? num : (prev ?? 0);
 }`,
 };
 
@@ -162,23 +146,31 @@ export const ARRAY_REDUCER_PRESETS = {
   standard: REDUCER_CODE_PRESETS.array,
   appendOnly: `(prev, next) => {
   const prevArr = Array.isArray(prev) ? prev : [];
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const incoming = hasObjNext
+    ? (payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+        ? payloadObj.value
+        : ("value" in next && next.value !== undefined ? next.value : undefined))
     : next;
-  const incoming = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
-    ? payloadObj.value
-    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   const items = Array.isArray(incoming) ? incoming : (incoming != null ? [incoming] : []);
   return items.length === 0 ? prevArr : [...prevArr, ...items];
 }`,
   replace: `(prev, next) => {
   const prevArr = Array.isArray(prev) ? prev : [];
-  const payloadObj = typeof next === "object" && next !== null && typeof next.payload === "object" && next.payload !== null
-    ? next.payload
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const raw = hasObjNext
+    ? (payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+        ? payloadObj.value
+        : ("value" in next && next.value !== undefined ? next.value : undefined))
     : next;
-  const raw = typeof payloadObj === "object" && payloadObj !== null && "value" in payloadObj
-    ? payloadObj.value
-    : (typeof next === "object" && next !== null && "payload" in next ? undefined : next);
   const nextArr = Array.isArray(raw) ? raw : (raw != null ? [raw] : []);
   return nextArr.length === prevArr.length && nextArr.every((it, i) => Object.is(it, prevArr[i])) ? prevArr : nextArr;
 }`,
@@ -221,10 +213,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
 }: StoreVariableCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [isExpanded, setIsExpanded] = useState<boolean>(true);
-  const [showCodeEditor, setShowCodeEditor] = useState<boolean>(true);
-  const [isTallEditor, setIsTallEditor] = useState<boolean>(false);
   const [isDialogOpen, setIsDialogOpen] = useState<boolean>(false);
-  const [copied, setCopied] = useState<boolean>(false);
 
   useEffect(() => {
     if (isSelected && cardRef.current) {
@@ -252,18 +241,6 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
   }, [field.type, matchedCustomType, isArray]);
 
   const currentCode = field.customReducerCode || recommendedCode;
-
-  const lineCount = useMemo(
-    () => (currentCode ? currentCode.split("\n").length : 0),
-    [currentCode],
-  );
-
-  const handleCopyCode = useCallback(() => {
-    if (!currentCode) return;
-    navigator.clipboard.writeText(currentCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-  }, [currentCode]);
 
   // Auto-migrate legacy, empty, or type-mismatched reducer code to the dynamically generated template
   const prevTypeRef = useRef(field.type);
@@ -369,6 +346,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
         type: newType,
         isArray: targetIsArray,
         actions: newActions,
+        reducerActions: undefined,
         customReducerCode: newSuggestedCode,
         customTypeId: customMatch?.id,
         customTypeGroupId: undefined,
@@ -400,6 +378,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
         isArray: false,
         defaultValue: customMatch ? null : "",
         actions: newActions,
+        reducerActions: undefined,
         customReducerCode: newSuggestedCode,
         customTypeId: customMatch?.id || field.customTypeId,
       });
@@ -417,6 +396,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
         isArray: true,
         defaultValue: [],
         actions: newActions,
+        reducerActions: undefined,
         customReducerCode: newSuggestedCode,
         customTypeId: customMatch?.id || field.customTypeId,
       });
@@ -508,6 +488,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
       onUpdateField(field.id, {
         customReducerCode: code,
         actions: mergedActions,
+        reducerActions: undefined,
       });
     },
     [field.id, field.name, field.type, isArray, matchedCustomType, onUpdateField],
@@ -530,6 +511,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
     onUpdateField(field.id, {
       customReducerCode: recommendedCode,
       actions: getSupportedActionsForType(field.type, isArray, field.name, matchedCustomType),
+      reducerActions: undefined,
     });
   }, [field.id, field.name, field.type, isArray, matchedCustomType, recommendedCode, onUpdateField]);
 
@@ -541,8 +523,8 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
         isDuplicate
           ? "border-destructive/60 bg-destructive/5"
           : isSelected
-            ? "border-indigo-500/70 ring-2 ring-indigo-500/25"
-            : "border-border/70 hover:border-indigo-500/40",
+            ? "border-border ring-1 ring-border"
+            : "border-border/70",
       )}
     >
       {/* ── State Var Header: Index, Key & Fast Actions (LangGraph StateChannelItem style) ── */}
@@ -554,8 +536,8 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
             </span>
             <div className="flex items-center gap-1.5">
               <Badge
-                variant="outline"
-                className="text-[9px] px-1.5 py-0 h-4 border-indigo-500/40 bg-indigo-500/10 text-indigo-400 font-mono font-semibold flex items-center gap-1"
+                variant="secondary"
+                className="text-[9px] px-1.5 py-0 h-4 border border-border/60 bg-secondary/60 text-foreground font-mono font-semibold flex items-center gap-1"
                 title={`1 Reducer: ${reducerName} (${detectedActionGroups.length} actions)`}
               >
                 <GitMerge size={9} />
@@ -679,7 +661,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
         {/* UI Render Binding Component Selector */}
         <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-border/30 text-[11px]">
           <span className="text-[10px] text-muted-foreground font-mono flex items-center gap-1">
-            <Type size={11} className="text-indigo-400" />
+            <Type size={11} className="text-muted-foreground" />
             <span>UI Render Binding:</span>
           </span>
           <Select
@@ -712,20 +694,20 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
         </div>
 
         {/* ── Collapsible 1 Reducer Function & Action Dispatchers (ChannelReducerConfig style) ── */}
-        <div className="flex flex-col gap-2 pt-2 border-t border-indigo-500/20">
+        <div className="flex flex-col gap-2 pt-2 border-t border-border/40">
           <div className="flex items-center justify-between w-full">
             <button
               type="button"
               onClick={() => setIsExpanded((prev) => !prev)}
               className="flex items-center gap-1.5 text-left transition-colors cursor-pointer group py-0.5"
             >
-              <Code2 className="w-3.5 h-3.5 text-indigo-400 group-hover:text-indigo-300 transition-colors" />
+              <Code2 className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
               <span className="text-[11px] font-bold uppercase tracking-wider text-foreground group-hover:text-primary transition-colors font-mono">
                 Reducer Function
               </span>
               <Badge
                 variant="outline"
-                className="text-[8px] h-3.5 px-1 py-0 uppercase font-mono text-indigo-400 border-indigo-500/40"
+                className="text-[8px] h-3.5 px-1 py-0 uppercase font-mono text-muted-foreground border-border/60"
               >
                 (prev, next) =&gt; newState
               </Badge>
@@ -764,23 +746,36 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
           {isExpanded && (
             <div className="animate-in fade-in-50 slide-in-from-top-1 duration-150 pt-1 space-y-2">
               {/* Presets Action Pills (Like LangGraph ChannelReducerConfig) */}
-              <div className="flex flex-col gap-1.5 p-2 rounded-lg bg-indigo-500/5 border border-indigo-500/20">
+              <div className="flex flex-col gap-1.5 p-2 rounded-lg bg-secondary/15 border border-border/60">
                 <div className="flex items-center justify-between text-[10px] text-muted-foreground font-mono">
                   <span className="flex items-center gap-1">
-                    <Sparkles size={11} className="text-amber-400" />
+                    <Sparkles size={11} className="text-muted-foreground" />
                     <span>Action Presets for {field.type}:</span>
                   </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-5 px-1.5 text-[9px] text-muted-foreground hover:text-foreground cursor-pointer"
-                    onClick={handleResetToSuggested}
-                    title="Reset to recommended template"
-                  >
-                    <RotateCcw size={9} className="mr-1 text-indigo-400" />
-                    <span>Reset</span>
-                  </Button>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setIsDialogOpen(true)}
+                      className="h-5 px-1.5 text-[9px] text-muted-foreground hover:text-foreground cursor-pointer gap-1"
+                      title="Open in full modal editor"
+                    >
+                      <Expand size={9} />
+                      <span>Modal</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-5 px-1.5 text-[9px] text-muted-foreground hover:text-foreground cursor-pointer"
+                      onClick={handleResetToSuggested}
+                      title="Reset to recommended template"
+                    >
+                      <RotateCcw size={9} className="mr-1" />
+                      <span>Reset</span>
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5 items-center">
@@ -789,7 +784,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(STRING_REDUCER_PRESETS.standard)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-mono transition-colors cursor-pointer border border-indigo-500/30 font-semibold"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                         title="Supports actions: set, append, prepend, reset"
                       >
                         ⚡ Actions (set/append/prepend/reset)
@@ -797,7 +792,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(STRING_REDUCER_PRESETS.replace)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                         title="Simple last-value-wins replacement"
                       >
                         ⚡ Replace Only
@@ -810,7 +805,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(NUMBER_REDUCER_PRESETS.standard)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-mono transition-colors cursor-pointer border border-indigo-500/30 font-semibold"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                         title="Supports actions: set, increment, decrement, reset"
                       >
                         ⚡ Actions (inc/dec/set/reset)
@@ -818,7 +813,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(NUMBER_REDUCER_PRESETS.sum)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                         title="Sum incoming values"
                       >
                         ⚡ Sum (delta)
@@ -826,7 +821,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(NUMBER_REDUCER_PRESETS.replace)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                         title="Direct replacement"
                       >
                         ⚡ Replace Only
@@ -839,7 +834,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(BOOLEAN_REDUCER_PRESETS.standard)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-mono transition-colors cursor-pointer border border-indigo-500/30 font-semibold"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                         title="Supports actions: set, toggle, reset"
                       >
                         ⚡ Actions (set/toggle/reset)
@@ -847,7 +842,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(BOOLEAN_REDUCER_PRESETS.replace)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                       >
                         ⚡ Replace Only
                       </button>
@@ -870,7 +865,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(ARRAY_REDUCER_PRESETS.standard)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-mono transition-colors cursor-pointer border border-indigo-500/30 font-semibold"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                         title="Supports actions: set, append, pop, remove, reset"
                       >
                         ⚡ Actions (set/append/pop/remove/reset)
@@ -878,7 +873,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(ARRAY_REDUCER_PRESETS.appendOnly)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                         title="Append incoming items"
                       >
                         ⚡ Append Only
@@ -886,7 +881,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(ARRAY_REDUCER_PRESETS.replace)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                       >
                         ⚡ Replace Only
                       </button>
@@ -909,7 +904,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       <button
                         type="button"
                         onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.object)}
-                        className="text-[8.5px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-mono transition-colors cursor-pointer border border-indigo-500/30 font-semibold"
+                        className="text-[8.5px] px-2 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                         title="Generic dictionary merge with reset and replace support"
                       >
                         ⚡ Generic Merge ({baseType})
@@ -919,17 +914,17 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                 </div>
 
                 {/* Dispatches to {N} Actions Badges */}
-                <div className="pt-1.5 border-t border-indigo-500/20 space-y-1">
+                <div className="pt-1.5 border-t border-border/40 space-y-1">
                   <div className="text-[9.5px] text-muted-foreground font-mono flex items-center justify-between">
                     <span>Dispatches to {detectedActionGroups.length} actions:</span>
-                    <span className="text-[8.5px] text-indigo-400 font-semibold">1 Reducer Architecture</span>
+                    <span className="text-[8.5px] text-muted-foreground font-semibold">1 Reducer Architecture</span>
                   </div>
                   <div className="flex items-center gap-1 flex-wrap">
                     {detectedActionGroups.map((act) => (
                       <Badge
                         key={act}
                         variant="outline"
-                        className="text-[9px] px-1.5 py-0.5 h-4.5 border-indigo-500/30 bg-indigo-500/10 text-indigo-300 font-mono font-medium"
+                        className="text-[9px] px-1.5 py-0.5 h-4.5 border-border/60 bg-secondary/40 text-foreground font-mono font-medium"
                       >
                         {act}
                       </Badge>
@@ -938,120 +933,33 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                 </div>
               </div>
 
-              {/* Code Editor */}
-              <div className="space-y-1.5 pt-1">
-                <div className="flex items-center justify-between px-0.5 text-[10px] text-muted-foreground font-mono">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-foreground/85 flex items-center gap-1">
-                      <Code2 size={12} className="text-indigo-400" />
-                      <span>Reducer Implementation</span>
-                    </span>
-                    <Badge
-                      variant="outline"
-                      className="text-[8.5px] px-1.5 py-0 h-4 border-border/60 text-muted-foreground font-mono"
-                    >
-                      {lineCount} lines
-                    </Badge>
-                  </div>
+              {/* Next / Action Input Schema (Next.action + Next.payload) */}
+              <ReducerInputFieldsSection
+                variableType={isArray ? `${field.type || "string"}[]` : field.type || "string"}
+                actions={field.reducerActions ?? extractActionsFromReducerCode(currentCode)}
+                onActionsChange={(nextActions) =>
+                  onUpdateField(field.id, { reducerActions: nextActions })
+                }
+                fields={field.reducerInputFields || []}
+                onChange={(nextFields) =>
+                  onUpdateField(field.id, { reducerInputFields: nextFields })
+                }
+              />
 
-                  <div className="flex items-center gap-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleCopyCode}
-                      className="h-5 px-1.5 text-[9px] text-muted-foreground hover:text-foreground cursor-pointer gap-1"
-                      title="Copy reducer code to clipboard"
-                    >
-                      {copied ? (
-                        <>
-                          <Check size={10} className="text-emerald-400" />
-                          <span className="text-emerald-400 font-semibold">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy size={10} />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </Button>
-                    <div className="h-3 w-px bg-border/50 mx-0.5" />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setIsTallEditor((prev) => !prev)}
-                      className={cn(
-                        "h-5 px-1.5 text-[9px] cursor-pointer gap-1 transition-colors",
-                        isTallEditor
-                          ? "bg-indigo-500/20 text-indigo-300 font-semibold"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                      title={
-                        isTallEditor
-                          ? "Switch to standard height (340px)"
-                          : "Expand height (520px)"
-                      }
-                    >
-                      {isTallEditor ? <Minimize2 size={10} /> : <Maximize2 size={10} />}
-                      <span>{isTallEditor ? "Compact" : "Expand"}</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setIsDialogOpen(true)}
-                      className="h-5 px-1.5 text-[9px] text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10 cursor-pointer gap-1 font-medium"
-                      title="Open in full modal editor"
-                    >
-                      <Expand size={10} />
-                      <span>Modal</span>
-                    </Button>
-                  </div>
-                </div>
-
-                <ReducerInputFieldsSection
-                  variableType={isArray ? `${field.type || "string"}[]` : field.type || "string"}
-                  actions={field.actions || []}
-                  onActionsChange={(nextActions) =>
-                    onUpdateField(field.id, { actions: nextActions })
-                  }
-                  fields={field.reducerInputFields || []}
-                  onChange={(nextFields) =>
-                    onUpdateField(field.id, { reducerInputFields: nextFields })
-                  }
-                />
-
-                <LocalTextarea
-                  value={currentCode}
-                  onChange={(e) => handleCodeChange(e.target.value)}
-                  debounceMs={200}
-                  className={cn(
-                    "font-mono text-xl bg-zinc-950/90 border-border/80 leading-relaxed text-zinc-100 resize-y w-full rounded-md p-3 focus-visible:ring-indigo-500/40 focus-visible:border-indigo-500/60 transition-all shadow-inner",
-                    isTallEditor ? "min-h-[460px] h-[520px]" : "min-h-[280px] h-[340px]",
-                  )}
-                  placeholder="(prev, next) => next"
-                  spellCheck={false}
-                />
-
-                <ReducerTsDiagnosticsBanner
-                  modelKey={`state-field-${field.id || field.name}`}
-                  reducerName={`${field.name || "field"}Reducer`}
-                  code={currentCode}
-                  fieldType={field.type}
-                  isArray={isArray}
-                  reducerActions={field.actions}
-                  reducerInputFields={field.reducerInputFields}
-                />
-
-                <div className="text-[9.5px] font-mono text-muted-foreground/75 flex items-center justify-between px-0.5 pt-0.5">
-                  <span className="flex items-center gap-1">
-                    <span className="text-muted-foreground/60">Signature:</span>
-                    <code className="text-indigo-300 font-semibold">(prev, next) =&gt; newState</code>
-                  </span>
-                  <span>Dispatch <code>&#123; action, value &#125;</code> or direct values</span>
-                </div>
-              </div>
+              {/* Framed TypeScript Reducer Code Editor (matches ChannelReducerConfig & TransformerConfig) */}
+              <ReducerCodeEditor
+                modelKey={`state-field-${field.id || field.name}`}
+                reducerName={`${field.name || "field"}Reducer`}
+                channelKey={field.name || "field"}
+                channelType={field.type || "string"}
+                customTypeName={matchedCustomType?.name}
+                isArray={isArray}
+                code={currentCode}
+                onChange={handleCodeChange}
+                reducerActions={field.reducerActions}
+                reducerInputFields={field.reducerInputFields}
+                placeholder="return next;"
+              />
 
               {/* Fullscreen / Modal Reducer Editor Dialog */}
               <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
@@ -1059,11 +967,11 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                   <DialogHeader className="p-4 pb-3 border-b border-border/50 bg-muted/20 flex flex-row items-center justify-between shrink-0">
                     <div>
                       <DialogTitle className="text-base font-bold font-mono flex items-center gap-2 text-foreground">
-                        <Code2 className="w-4 h-4 text-indigo-400" />
+                        <Code2 className="w-4 h-4 text-muted-foreground" />
                         <span>Reducer Function: {reducerName}</span>
                         <Badge
                           variant="outline"
-                          className="text-[10px] font-mono text-indigo-400 border-indigo-500/40 bg-indigo-500/10"
+                          className="text-[10px] font-mono text-foreground border-border/60 bg-secondary/40"
                         >
                           {field.type}
                         </Badge>
@@ -1074,12 +982,12 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                     </div>
                   </DialogHeader>
 
-                  <div className="flex-1 p-4 flex flex-col gap-3 min-h-0 bg-background/50 overflow-hidden">
+                  <div className="flex-1 p-4 flex flex-col gap-3 min-h-0 bg-background/50 overflow-y-auto">
                     {/* Action Presets in Dialog */}
-                    <div className="flex items-center justify-between p-2 rounded-lg bg-indigo-500/5 border border-indigo-500/20 text-xs shrink-0">
+                    <div className="flex items-center justify-between p-2 rounded-lg bg-secondary/15 border border-border/60 text-xs shrink-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-[11px] text-muted-foreground font-mono flex items-center gap-1">
-                          <Sparkles size={12} className="text-amber-400" />
+                          <Sparkles size={12} className="text-muted-foreground" />
                           <span>Presets for {field.type}:</span>
                         </span>
                         {baseType === "string" && !isArray && (
@@ -1087,14 +995,14 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                             <button
                               type="button"
                               onClick={() => handleApplyPreset(STRING_REDUCER_PRESETS.standard)}
-                              className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-mono transition-colors cursor-pointer border border-indigo-500/30 font-semibold"
+                              className="text-[9px] px-2 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                             >
                               ⚡ Actions (set/append/prepend/reset)
                             </button>
                             <button
                               type="button"
                               onClick={() => handleApplyPreset(STRING_REDUCER_PRESETS.replace)}
-                              className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                              className="text-[9px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                             >
                               ⚡ Replace Only
                             </button>
@@ -1105,21 +1013,21 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                             <button
                               type="button"
                               onClick={() => handleApplyPreset(NUMBER_REDUCER_PRESETS.standard)}
-                              className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-mono transition-colors cursor-pointer border border-indigo-500/30 font-semibold"
+                              className="text-[9px] px-2 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                             >
                               ⚡ Actions (inc/dec/set/reset)
                             </button>
                             <button
                               type="button"
                               onClick={() => handleApplyPreset(NUMBER_REDUCER_PRESETS.sum)}
-                              className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                              className="text-[9px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                             >
                               ⚡ Sum (delta)
                             </button>
                             <button
                               type="button"
                               onClick={() => handleApplyPreset(NUMBER_REDUCER_PRESETS.replace)}
-                              className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                              className="text-[9px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                             >
                               ⚡ Replace Only
                             </button>
@@ -1130,14 +1038,14 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                             <button
                               type="button"
                               onClick={() => handleApplyPreset(BOOLEAN_REDUCER_PRESETS.standard)}
-                              className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-mono transition-colors cursor-pointer border border-indigo-500/30 font-semibold"
+                              className="text-[9px] px-2 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                             >
                               ⚡ Actions (set/toggle/reset)
                             </button>
                             <button
                               type="button"
                               onClick={() => handleApplyPreset(BOOLEAN_REDUCER_PRESETS.replace)}
-                              className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                              className="text-[9px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                             >
                               ⚡ Replace Only
                             </button>
@@ -1159,14 +1067,14 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                             <button
                               type="button"
                               onClick={() => handleApplyPreset(ARRAY_REDUCER_PRESETS.standard)}
-                              className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-mono transition-colors cursor-pointer border border-indigo-500/30 font-semibold"
+                              className="text-[9px] px-2 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                             >
                               ⚡ Actions (set/append/pop/remove/reset)
                             </button>
                             <button
                               type="button"
                               onClick={() => handleApplyPreset(ARRAY_REDUCER_PRESETS.appendOnly)}
-                              className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300/80 font-mono transition-colors cursor-pointer border border-indigo-500/20"
+                              className="text-[9px] px-2 py-0.5 rounded bg-secondary/35 hover:bg-secondary/60 text-muted-foreground hover:text-foreground font-mono transition-colors cursor-pointer border border-border/50"
                             >
                               ⚡ Append Only
                             </button>
@@ -1187,7 +1095,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                             <button
                               type="button"
                               onClick={() => handleApplyPreset(REDUCER_CODE_PRESETS.object)}
-                              className="text-[9px] px-2 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-mono transition-colors cursor-pointer border border-indigo-500/30 font-semibold"
+                              className="text-[9px] px-2 py-0.5 rounded bg-secondary/60 hover:bg-secondary text-foreground font-mono transition-colors cursor-pointer border border-border/70 font-semibold"
                             >
                               ⚡ Generic Merge
                             </button>
@@ -1203,32 +1111,24 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                           className="h-6 px-2 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
                           onClick={handleResetToSuggested}
                         >
-                          <RotateCcw size={10} className="mr-1 text-indigo-400" />
+                          <RotateCcw size={10} className="mr-1" />
                           <span>Reset</span>
                         </Button>
                       </div>
                     </div>
 
-                    {/* Dialog Textarea */}
-                    <div className="flex-1 min-h-0 flex flex-col">
-                      <LocalTextarea
-                        value={currentCode}
-                        onChange={(e) => handleCodeChange(e.target.value)}
-                        debounceMs={150}
-                        className="flex-1 w-full font-mono text-xl bg-zinc-950 text-zinc-100 p-4 leading-relaxed border-border/80 resize-none rounded-md focus-visible:ring-indigo-500/50 shadow-inner"
-                        placeholder="(prev, next) => next"
-                        spellCheck={false}
-                      />
-                    </div>
-
-                    <ReducerTsDiagnosticsBanner
+                    <ReducerCodeEditor
                       modelKey={`state-field-dialog-${field.id || field.name}`}
                       reducerName={`${field.name || "field"}Reducer`}
-                      code={currentCode}
-                      fieldType={field.type}
+                      channelKey={field.name || "field"}
+                      channelType={field.type || "string"}
+                      customTypeName={matchedCustomType?.name}
                       isArray={isArray}
-                      reducerActions={field.actions}
+                      code={currentCode}
+                      onChange={handleCodeChange}
+                      reducerActions={field.reducerActions}
                       reducerInputFields={field.reducerInputFields}
+                      placeholder="return next;"
                     />
 
                     {/* Dialog Footer Actions Info */}
@@ -1239,24 +1139,20 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                           <Badge
                             key={act}
                             variant="outline"
-                            className="text-[9.5px] px-1.5 py-0.5 border-indigo-500/30 bg-indigo-500/10 text-indigo-300"
+                            className="text-[9.5px] px-1.5 py-0.5 border-border/60 bg-secondary/40 text-foreground"
                           >
                             {act}
                           </Badge>
                         ))}
                       </div>
-                      <span className="text-[10px] text-muted-foreground">{lineCount} lines</span>
                     </div>
                   </div>
 
-                  <DialogFooter className="p-3 border-t border-border/50 bg-muted/20 flex items-center justify-between sm:justify-between shrink-0">
-                    <span className="text-[10px] text-muted-foreground font-mono">
-                      Signature: <code>(prev: {field.type}, next: {field.type}) =&gt; {field.type}</code>
-                    </span>
+                  <DialogFooter className="p-3 border-t border-border/50 bg-muted/20 flex items-center justify-end shrink-0">
                     <Button
                       type="button"
                       size="sm"
-                      className="h-8 px-4 text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                      className="h-8 px-4 text-xs font-medium bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer"
                       onClick={() => setIsDialogOpen(false)}
                     >
                       Done

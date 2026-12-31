@@ -78,8 +78,8 @@ function parseReducerShape(code: string): ParsedReducerShape {
 function mapInputFieldTsType(rawType?: string): string {
   const t = (rawType || "string").trim();
   const lower = t.toLowerCase();
-  if (lower === "array") return "unknown[]";
-  if (lower === "object" || lower === "json") return "Record<string, unknown>";
+  if (lower === "array") return "string[]";
+  if (lower === "object" || lower === "json") return "Record<string, string>";
   return t;
 }
 
@@ -112,6 +112,8 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
   const { prevType, updateType, usesAction } = useMemo(() => {
     const cleanType = (channelType || "string").trim();
     const isTargetArray = Boolean(isArray || cleanType === "array" || cleanType.endsWith("[]"));
+    const baseCleanType = cleanType.replace(/\[\]$/, "").trim();
+    const baseLower = baseCleanType.toLowerCase();
 
     let resolvedPrev = "string";
     if (cleanType === "messages") {
@@ -122,13 +124,16 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
           ? customTypeName
           : `${customTypeName}[]`
         : customTypeName;
-    } else if (cleanType === "number") {
-      resolvedPrev = "number";
-    } else if (cleanType === "boolean") {
-      resolvedPrev = "boolean";
+    } else if (baseLower === "number" || baseLower === "int" || baseLower === "float") {
+      resolvedPrev = isTargetArray ? "number[]" : "number";
+    } else if (baseLower === "boolean" || baseLower === "bool") {
+      resolvedPrev = isTargetArray ? "boolean[]" : "boolean";
     } else if (isTargetArray) {
-      resolvedPrev = "string[]";
-    } else if (cleanType === "object" || cleanType === "json") {
+      resolvedPrev =
+        baseLower === "object" || baseLower === "json" || baseLower === "record"
+          ? "Record<string, string>[]"
+          : "string[]";
+    } else if (baseLower === "object" || baseLower === "json" || baseLower === "record") {
       resolvedPrev = "Record<string, string>";
     } else {
       resolvedPrev = cleanType;
@@ -137,12 +142,8 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
     const trimmed = (code || "").trim();
     const hasActionUsage =
       reducerType !== "add_messages" &&
-      (trimmed.includes(".action") ||
-        trimmed.includes('"action"') ||
-        trimmed.includes("'action'") ||
-        trimmed.includes(".payload") ||
-        trimmed.includes('"payload"') ||
-        trimmed.includes("'payload'") ||
+      (/\baction\b/.test(trimmed) ||
+        /\bpayload\b/.test(trimmed) ||
         trimmed.includes(".amount") ||
         trimmed.includes(".separator") ||
         Boolean(reducerActions && reducerActions.length > 0) ||
@@ -156,14 +157,14 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
           : "MessagesChannelUpdate";
     } else if (customTypeName && !isTargetArray) {
       resolvedUpdate = `${customTypeName}Update`;
-    } else if (cleanType === "string" && hasActionUsage) {
+    } else if (!isTargetArray && baseLower === "string" && hasActionUsage) {
       resolvedUpdate = "StringChannelUpdate";
-    } else if (cleanType === "number" && hasActionUsage) {
+    } else if (!isTargetArray && baseLower === "number" && hasActionUsage) {
       resolvedUpdate = "NumberChannelUpdate";
-    } else if (cleanType === "boolean" && hasActionUsage) {
+    } else if (!isTargetArray && baseLower === "boolean" && hasActionUsage) {
       resolvedUpdate = "BooleanChannelUpdate";
     } else if (
-      (isTargetArray || cleanType === "object" || cleanType === "json") &&
+      (isTargetArray || baseLower === "object" || baseLower === "json") &&
       hasActionUsage
     ) {
       resolvedUpdate = `${toPascalCase(channelKey || "channel")}ChannelUpdate`;
