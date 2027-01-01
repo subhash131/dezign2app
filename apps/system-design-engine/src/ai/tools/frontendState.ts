@@ -275,6 +275,20 @@ export const upsertStateStoreTool = tool(
             .describe(
               "Optional pure TypeScript reducer arrow `(prev, next) => ...` without any `import` statements; declare external imports in `packageImports` / `typeImports`.",
             ),
+          reducerActions: z
+            .array(z.string())
+            .optional()
+            .describe("Allowed `next.action` names for this field's reducer (e.g. ['appendUserMessage', 'appendAssistantMessage'])."),
+          reducerInputFields: z
+            .array(
+              z.object({
+                name: z.string(),
+                type: z.string(),
+                required: z.boolean().optional(),
+              }),
+            )
+            .optional()
+            .describe("Declared `next.payload` input fields accepted by this field's reducer (decoupled from the state variable type)."),
           packageImports: z
             .array(transformerPackageImportInputSchema)
             .optional()

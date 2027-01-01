@@ -101,6 +101,7 @@ export function collectEventTargetRefs(
     (step.websocketBindings || []).forEach((b) => visitSource(b.source));
     (step.webrtcBindings || []).forEach((b) => visitSource(b.source));
     (step.hookBindings || []).forEach((b) => visitSource(b.source));
+    (step.statePayloadBindings || []).forEach((b) => visitSource(b.source));
     visitSource(step.hookValueSource);
     visitSource(step.stateValueSource);
     visitSource(step.storageValueSource);

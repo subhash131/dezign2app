@@ -403,6 +403,7 @@ export function normalizeActionStepItem(raw: unknown): unknown {
     "transformBindings",
     "websocketBindings",
     "webrtcBindings",
+    "statePayloadBindings",
   ] as const) {
     const parsed = parseJsonIfString(next[bindingKey]);
     if (Array.isArray(parsed)) {
@@ -919,6 +920,12 @@ const webPageActionLeafStepInputSchema = z.object({
     .optional()
     .describe(
       "Value source for state_mutation (e.g. { kind: 'event_target', targetRef: 'currentTarget', propPath: 'value' } or { kind: 'literal', value: '' })",
+    ),
+  statePayloadBindings: z
+    .array(argSourceBindingInputSchema)
+    .optional()
+    .describe(
+      "Structured payload field bindings matching the target StateStore field's reducerInputFields (e.g. [{ argName: 'content', source: { kind: 'state_var', stateKey: 'chatInput', sourceType: 'local' } }]).",
     ),
 
   // hook_call
@@ -1726,7 +1733,8 @@ export function sanitizeFrontendActionStepForConvex(
       };
     }
 
-    case "state_mutation":
+    case "state_mutation": {
+      const statePayloadBindings = sanitizeArgSourceBindings(s.statePayloadBindings);
       return {
         ...base,
         ...(s.stateTargetKind === "local" || s.stateTargetKind === "store"
@@ -1747,7 +1755,9 @@ export function sanitizeFrontendActionStepForConvex(
         ...(s.stateValueSource !== undefined
           ? { stateValueSource: sanitizeFieldSourceForConvex(s.stateValueSource) }
           : {}),
+        ...(statePayloadBindings !== undefined ? { statePayloadBindings } : {}),
       };
+    }
 
     case "hook_call": {
       const hookBindings = sanitizeArgSourceBindings(s.hookBindings);

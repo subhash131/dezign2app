@@ -181,6 +181,12 @@ const leafStepSchemas = [
     stateValueSource: frontendFieldSourceSchema
       .optional()
       .describe("Value source assigned/dispatched to the target state field"),
+    statePayloadBindings: z
+      .array(frontendTransformBindingSchema)
+      .optional()
+      .describe(
+        "Structured payload field bindings matching the target StateStore field's reducerInputFields",
+      ),
   }),
   z.object({
     ...baseStepFields,

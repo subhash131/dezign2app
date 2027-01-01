@@ -26,6 +26,10 @@ import {
 import type { AuthNodeData } from "../schemas/nodes/auth";
 import type { ConditionNode } from "../types/auth";
 import type { Parameter } from "../types/simulation";
+import type {
+  ReducerTypeImport,
+  TransformerPackageImport,
+} from "../types/services";
 import type { NodeLike } from "./types";
 import { allocateNextPort } from "./ports";
 
@@ -903,6 +907,11 @@ export function buildStateStoreData(input: {
     description?: string;
     customTypeId?: string;
     customTypeGroupId?: string;
+    customReducerCode?: string;
+    reducerActions?: string[];
+    reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
+    packageImports?: TransformerPackageImport[];
+    typeImports?: ReducerTypeImport[];
   }>;
   actions?: Array<{
     id?: string;
@@ -939,6 +948,11 @@ export function buildStateStoreData(input: {
     actions: f.isArray || f.type.endsWith("[]") ? ["set", "append", "remove", "reset"] : ["set", "reset"],
     ...(f.customTypeId ? { customTypeId: f.customTypeId } : {}),
     ...(f.customTypeGroupId ? { customTypeGroupId: f.customTypeGroupId } : {}),
+    ...(f.customReducerCode !== undefined ? { customReducerCode: f.customReducerCode } : {}),
+    ...(Array.isArray(f.reducerActions) ? { reducerActions: f.reducerActions } : {}),
+    ...(Array.isArray(f.reducerInputFields) ? { reducerInputFields: f.reducerInputFields } : {}),
+    ...(Array.isArray(f.packageImports) ? { packageImports: f.packageImports } : {}),
+    ...(Array.isArray(f.typeImports) ? { typeImports: f.typeImports } : {}),
   }));
 
   const actions = (input.actions || []).map((a) => {
