@@ -1299,6 +1299,7 @@ export function getActionStepTypeMismatches(
       const op = rawActionName || rawUpdateType;
 
       let targetFieldType: string | undefined;
+      let matchedStoreField: GlobalStoreField | undefined;
       if (targetKind === "store") {
         const storeRef =
           typeof step.stateStoreNodeId === "string" ? step.stateStoreNodeId.trim() : "";
@@ -1352,6 +1353,7 @@ export function getActionStepTypeMismatches(
               message: `Action "${actionName}" state mutation references missing field "${stateKey || targetFieldId || "state"}" on StateStore "${storeLabel}".`,
             });
           } else {
+            matchedStoreField = matchedField;
             targetFieldType = normalizeTypeString(matchedField.type, matchedField.isArray);
             const storeActions = Array.isArray(storeData?.actions)
               ? (storeData.actions as Array<{
@@ -1399,77 +1401,29 @@ export function getActionStepTypeMismatches(
 
       const effectiveOp = op || "set";
       const isValueless = isValuelessReducerAction(effectiveOp);
+      const reducerInputFields =
+        targetKind === "store" && Array.isArray(matchedStoreField?.reducerInputFields)
+          ? matchedStoreField.reducerInputFields.filter((f) => Boolean(f?.name?.trim()))
+          : [];
+      const payloadBindings = Array.isArray(step.statePayloadBindings)
+        ? step.statePayloadBindings
+        : [];
 
-      if (!isValueless && !hasAnySourceConfigured(src)) {
-        mismatches.push({
-          sectionId,
-          sectionName,
-          kind: "action",
-          itemId: actionId,
-          itemName: actionName,
-          stepId,
-          expected: targetFieldType || "value",
-          actual: "undefined",
-          message: `Action "${actionName}" state mutation "${stateKey || "state"}" (${effectiveOp}) has no value source configured.`,
-        });
-      } else if (
-        src?.kind === "literal" &&
-        (src.value === undefined || src.value === null || String(src.value).trim() === "")
-      ) {
-        mismatches.push({
-          sectionId,
-          sectionName,
-          kind: "action",
-          itemId: actionId,
-          itemName: actionName,
-          stepId,
-          expected: targetFieldType || "string",
-          actual: "undefined",
-          message: `Action "${actionName}" state mutation "${String(step.stateKey || "state")}" has empty literal value (passes undefined).`,
-        });
-      } else if (
-        src?.kind === "literal" &&
-        targetFieldType &&
-        !isValueless &&
-        !["remove", "filter"].includes(effectiveOp.toLowerCase())
-      ) {
-        const targetShape = parseTypeShape(targetFieldType);
-        if (targetShape.dims === 0 && targetShape.base === "boolean") {
-          const valStr = String(src.value).trim().toLowerCase();
-          if (typeof src.value !== "boolean" && valStr !== "true" && valStr !== "false") {
-            mismatches.push({
-              sectionId,
-              sectionName,
-              kind: "action",
-              itemId: actionId,
-              itemName: actionName,
-              stepId,
-              expected: "boolean",
-              actual: String(src.value),
-              message: `Action "${actionName}" state mutation "${stateKey || "state"}" expects boolean, but literal "${String(src.value)}" is not a boolean.`,
-            });
-          }
-        } else if (targetShape.dims === 0 && targetShape.base === "number") {
-          if (
-            typeof src.value !== "number" &&
-            (String(src.value).trim() === "" || Number.isNaN(Number(src.value)))
-          ) {
-            mismatches.push({
-              sectionId,
-              sectionName,
-              kind: "action",
-              itemId: actionId,
-              itemName: actionName,
-              stepId,
-              expected: "number",
-              actual: String(src.value),
-              message: `Action "${actionName}" state mutation "${stateKey || "state"}" expects number, but literal "${String(src.value)}" is not a number.`,
-            });
-          }
-        }
-      } else if (src?.kind === "state_var") {
-        const srcKey = typeof src.stateKey === "string" ? src.stateKey.trim() : "";
-        if (!srcKey) {
+      const validateStateSource = (
+        valSrc: FrontendActionStepLike["stateValueSource"],
+        expectedType: string | undefined,
+        opForTypeCheck: string,
+        labelSuffix: string,
+      ) => {
+        const srcKind = valSrc && typeof valSrc.kind === "string" ? valSrc.kind : "";
+        const literalVal =
+          valSrc && "value" in valSrc ? valSrc.value : undefined;
+        if (
+          srcKind === "literal" &&
+          (literalVal === undefined ||
+            literalVal === null ||
+            String(literalVal).trim() === "")
+        ) {
           mismatches.push({
             sectionId,
             sectionName,
@@ -1477,24 +1431,20 @@ export function getActionStepTypeMismatches(
             itemId: actionId,
             itemName: actionName,
             stepId,
-            expected: targetFieldType || "stateKey",
+            expected: expectedType || "string",
             actual: "undefined",
-            message: `Action "${actionName}" state mutation "${stateKey || "state"}" has empty state_var key.`,
+            message: `Action "${actionName}" state mutation "${stateKey || "state"}"${labelSuffix} has empty literal value (passes undefined).`,
           });
-        } else {
-          let actualVarType: string | undefined;
-          const srcStoreRef =
-            typeof src.storeNodeId === "string" ? src.storeNodeId.trim() : "";
-          if (src.sourceType === "store" || srcStoreRef) {
-            const storeNodes = allNodes.filter((n) => n.type === "state_store");
-            const srcStore = srcStoreRef
-              ? storeNodes.find((n) => n.id === srcStoreRef)
-              : storeNodes.find((n) => {
-                  const nd = readValidationNodeData(n);
-                  const fs = Array.isArray(nd?.fields) ? (nd.fields as GlobalStoreField[]) : [];
-                  return fs.some((f) => (f.name || "").trim().toLowerCase() === srcKey.toLowerCase());
-                });
-            if (srcStoreRef && !srcStore) {
+        } else if (
+          srcKind === "literal" &&
+          expectedType &&
+          !isValueless &&
+          !["remove", "filter"].includes(opForTypeCheck.toLowerCase())
+        ) {
+          const targetShape = parseTypeShape(expectedType);
+          if (targetShape.dims === 0 && targetShape.base === "boolean") {
+            const valStr = String(literalVal).trim().toLowerCase();
+            if (typeof literalVal !== "boolean" && valStr !== "true" && valStr !== "false") {
               mismatches.push({
                 sectionId,
                 sectionName,
@@ -1502,56 +1452,35 @@ export function getActionStepTypeMismatches(
                 itemId: actionId,
                 itemName: actionName,
                 stepId,
-                expected: "Existing StateStoreNode",
-                actual: srcStoreRef,
-                message: `Action "${actionName}" state mutation "${stateKey || "state"}" references missing source StateStore "${srcStoreRef}".`,
+                expected: "boolean",
+                actual: String(literalVal),
+                message: `Action "${actionName}" state mutation "${stateKey || "state"}"${labelSuffix} expects boolean, but literal "${String(literalVal)}" is not a boolean.`,
               });
-            } else if (srcStore) {
-              const nd = readValidationNodeData(srcStore);
-              const fs = Array.isArray(nd?.fields) ? (nd.fields as GlobalStoreField[]) : [];
-              const srcField = fs.find(
-                (f) => (f.name || "").trim().toLowerCase() === srcKey.toLowerCase(),
-              );
-              if (!srcField) {
-                mismatches.push({
-                  sectionId,
-                  sectionName,
-                  kind: "action",
-                  itemId: actionId,
-                  itemName: actionName,
-                  stepId,
-                  expected: fs.map((f) => f.name).filter(Boolean).join(", ") || "field",
-                  actual: srcKey,
-                  message: `Action "${actionName}" state mutation "${stateKey || "state"}" references missing source field "${srcKey}" on StateStore "${String(nd?.storeName || nd?.label || srcStore.id)}".`,
-                });
-              } else {
-                actualVarType = normalizeTypeString(srcField.type, srcField.isArray);
-              }
             }
-          } else {
-            actualVarType = declaredVarTypes.get(srcKey);
-            if (!actualVarType) {
-              for (const n of allNodes) {
-                if (n.type !== "state_store") continue;
-                const nd = readValidationNodeData(n);
-                const fs = Array.isArray(nd?.fields) ? (nd.fields as GlobalStoreField[]) : [];
-                const hit = fs.find(
-                  (f) => (f.name || "").trim().toLowerCase() === srcKey.toLowerCase(),
-                );
-                if (hit) {
-                  actualVarType = normalizeTypeString(hit.type, hit.isArray);
-                  break;
-                }
-              }
+          } else if (targetShape.dims === 0 && targetShape.base === "number") {
+            if (
+              typeof literalVal !== "number" &&
+              (String(literalVal).trim() === "" || Number.isNaN(Number(literalVal)))
+            ) {
+              mismatches.push({
+                sectionId,
+                sectionName,
+                kind: "action",
+                itemId: actionId,
+                itemName: actionName,
+                stepId,
+                expected: "number",
+                actual: String(literalVal),
+                message: `Action "${actionName}" state mutation "${stateKey || "state"}"${labelSuffix} expects number, but literal "${String(literalVal)}" is not a number.`,
+              });
             }
           }
-
-          if (
-            actualVarType &&
-            targetFieldType &&
-            !isValueless &&
-            !isStoreValueTypeCompatible(actualVarType, targetFieldType, effectiveOp)
-          ) {
+        } else if (srcKind === "state_var" && valSrc) {
+          const srcKey =
+            "stateKey" in valSrc && typeof valSrc.stateKey === "string"
+              ? valSrc.stateKey.trim()
+              : "";
+          if (!srcKey) {
             mismatches.push({
               sectionId,
               sectionName,
@@ -1559,19 +1488,182 @@ export function getActionStepTypeMismatches(
               itemId: actionId,
               itemName: actionName,
               stepId,
-              expected: targetFieldType,
-              actual: actualVarType,
-              message: `Action "${actionName}" state mutation "${stateKey || "state"}" (${effectiveOp}) maps "${srcKey}" (${actualVarType}) to incompatible target type "${targetFieldType}".`,
+              expected: expectedType || "stateKey",
+              actual: "undefined",
+              message: `Action "${actionName}" state mutation "${stateKey || "state"}"${labelSuffix} has empty state_var key.`,
+            });
+          } else {
+            let actualVarType: string | undefined;
+            const srcStoreRef =
+              "storeNodeId" in valSrc && typeof valSrc.storeNodeId === "string"
+                ? valSrc.storeNodeId.trim()
+                : "";
+            const srcSourceType =
+              "sourceType" in valSrc && typeof valSrc.sourceType === "string"
+                ? valSrc.sourceType
+                : "";
+            if (srcSourceType === "store" || srcStoreRef) {
+              const storeNodes = allNodes.filter((n) => n.type === "state_store");
+              const srcStore = srcStoreRef
+                ? storeNodes.find((n) => n.id === srcStoreRef)
+                : storeNodes.find((n) => {
+                    const nd = readValidationNodeData(n);
+                    const fs = Array.isArray(nd?.fields) ? (nd.fields as GlobalStoreField[]) : [];
+                    return fs.some((f) => (f.name || "").trim().toLowerCase() === srcKey.toLowerCase());
+                  });
+              if (srcStoreRef && !srcStore) {
+                mismatches.push({
+                  sectionId,
+                  sectionName,
+                  kind: "action",
+                  itemId: actionId,
+                  itemName: actionName,
+                  stepId,
+                  expected: "Existing StateStoreNode",
+                  actual: srcStoreRef,
+                  message: `Action "${actionName}" state mutation "${stateKey || "state"}"${labelSuffix} references missing source StateStore "${srcStoreRef}".`,
+                });
+              } else if (srcStore) {
+                const nd = readValidationNodeData(srcStore);
+                const fs = Array.isArray(nd?.fields) ? (nd.fields as GlobalStoreField[]) : [];
+                const srcField = fs.find(
+                  (f) => (f.name || "").trim().toLowerCase() === srcKey.toLowerCase(),
+                );
+                if (!srcField) {
+                  mismatches.push({
+                    sectionId,
+                    sectionName,
+                    kind: "action",
+                    itemId: actionId,
+                    itemName: actionName,
+                    stepId,
+                    expected: fs.map((f) => f.name).filter(Boolean).join(", ") || "field",
+                    actual: srcKey,
+                    message: `Action "${actionName}" state mutation "${stateKey || "state"}"${labelSuffix} references missing source field "${srcKey}" on StateStore "${String(nd?.storeName || nd?.label || srcStore.id)}".`,
+                  });
+                } else {
+                  actualVarType = normalizeTypeString(srcField.type, srcField.isArray);
+                }
+              }
+            } else {
+              actualVarType = declaredVarTypes.get(srcKey);
+              if (!actualVarType) {
+                for (const n of allNodes) {
+                  if (n.type !== "state_store") continue;
+                  const nd = readValidationNodeData(n);
+                  const fs = Array.isArray(nd?.fields) ? (nd.fields as GlobalStoreField[]) : [];
+                  const hit = fs.find(
+                    (f) => (f.name || "").trim().toLowerCase() === srcKey.toLowerCase(),
+                  );
+                  if (hit) {
+                    actualVarType = normalizeTypeString(hit.type, hit.isArray);
+                    break;
+                  }
+                }
+              }
+            }
+
+            if (
+              actualVarType &&
+              expectedType &&
+              !isValueless &&
+              !isStoreValueTypeCompatible(actualVarType, expectedType, opForTypeCheck)
+            ) {
+              mismatches.push({
+                sectionId,
+                sectionName,
+                kind: "action",
+                itemId: actionId,
+                itemName: actionName,
+                stepId,
+                expected: expectedType,
+                actual: actualVarType,
+                message: `Action "${actionName}" state mutation "${stateKey || "state"}"${labelSuffix} (${effectiveOp}) maps "${srcKey}" (${actualVarType}) to incompatible target type "${expectedType}".`,
+              });
+            }
+          }
+        } else {
+          checkSourcePrevResponse(
+            valSrc,
+            `state mutation "${String(step.stateKey || "state")}"${labelSuffix}`,
+            stepId,
+            expectedType,
+          );
+        }
+      };
+
+      if (!isValueless && payloadBindings.length > 0) {
+        for (const pf of reducerInputFields) {
+          if (!pf.required) continue;
+          const matchedBinding = payloadBindings.find(
+            (b) => (b.argName || "").trim().toLowerCase() === pf.name.trim().toLowerCase(),
+          );
+          if (!matchedBinding || !hasAnySourceConfigured(matchedBinding.source)) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: pf.type || "string",
+              actual: "undefined",
+              message: `Action "${actionName}" state mutation "${stateKey || "state"}" (${effectiveOp}) is missing required payload field "${pf.name}" (${pf.type || "string"}).`,
             });
           }
         }
-      } else {
-        checkSourcePrevResponse(
+        for (const b of payloadBindings) {
+          const argLabel = (b.argName || "").trim();
+          const matchedPf = reducerInputFields.find(
+            (pf) => pf.name.trim().toLowerCase() === argLabel.toLowerCase(),
+          );
+          const expectedPfType = matchedPf?.type || targetFieldType;
+          if (!hasAnySourceConfigured(b.source)) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: expectedPfType || "value",
+              actual: "undefined",
+              message: `Action "${actionName}" state mutation "${stateKey || "state"}" payload.${argLabel || "field"} (${effectiveOp}) has no value source configured.`,
+            });
+          } else {
+            validateStateSource(
+              b.source,
+              expectedPfType,
+              "set",
+              argLabel ? ` payload.${argLabel}` : "",
+            );
+          }
+        }
+      } else if (!isValueless && reducerInputFields.length > 0 && hasAnySourceConfigured(src)) {
+        const singleExpectedType =
+          reducerInputFields.length === 1 ? reducerInputFields[0]!.type : targetFieldType;
+        validateStateSource(
           src,
-          `state mutation "${String(step.stateKey || "state")}"`,
-          stepId,
-          targetFieldType,
+          singleExpectedType,
+          reducerInputFields.length === 1 ? "set" : effectiveOp,
+          "",
         );
+      } else if (!isValueless && !hasAnySourceConfigured(src)) {
+        mismatches.push({
+          sectionId,
+          sectionName,
+          kind: "action",
+          itemId: actionId,
+          itemName: actionName,
+          stepId,
+          expected:
+            (reducerInputFields.length === 1 ? reducerInputFields[0]!.type : targetFieldType) ||
+            "value",
+          actual: "undefined",
+          message: `Action "${actionName}" state mutation "${stateKey || "state"}" (${effectiveOp}) has no value source configured.`,
+        });
+      } else if (!isValueless) {
+        validateStateSource(src, targetFieldType, effectiveOp, "");
       }
     } else if (stepType === "auth") {
       checkSourcePrevResponse(step.authEmailSource, "auth email source", stepId);

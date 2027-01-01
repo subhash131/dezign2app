@@ -141,6 +141,9 @@ const leafStepValidators = [
     stateActionName: v.optional(v.string()),
     stateTargetFieldId: v.optional(v.string()),
     stateValueSource: v.optional(frontendFieldSourceConvexValidator),
+    statePayloadBindings: v.optional(
+      v.array(frontendTransformBindingConvexValidator),
+    ),
   }),
   v.object({
     ...baseStepFields,

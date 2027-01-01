@@ -433,6 +433,12 @@ export function configureStateMutationStep(
     ctx,
     true,
   );
+  const normalizedPayloadBindings = Array.isArray(step.statePayloadBindings)
+    ? step.statePayloadBindings.map((b) => ({
+        ...b,
+        source: normalizeFrontendFieldSource(b.source, ctx, true) || b.source,
+      }))
+    : undefined;
 
   let stateTargetFieldId = step.stateTargetFieldId;
   let stateReducerName = step.stateReducerName;
@@ -488,7 +494,7 @@ export function configureStateMutationStep(
         requestedAction,
         matchedField,
         storeActions,
-        Boolean(normalizedValueSource),
+        Boolean(normalizedValueSource) || Boolean(normalizedPayloadBindings?.length),
       );
       if (canonical) {
         resolvedAction = canonical;
@@ -508,6 +514,7 @@ export function configureStateMutationStep(
     stateUpdateType: resolvedAction,
     ...(targetKind === "store" ? { stateActionName: resolvedAction } : {}),
     ...(normalizedValueSource ? { stateValueSource: normalizedValueSource } : {}),
+    ...(normalizedPayloadBindings ? { statePayloadBindings: normalizedPayloadBindings } : {}),
   };
 }
 

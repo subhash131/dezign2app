@@ -1,6 +1,9 @@
 import { Endpoint, FrontendActionStepDraft, StoreActionBinding } from "@workspace/canvas/types";
 import { resolveBaseUrlInfo } from "./paramUtils";
-import { resolveApiRequestBindings } from "./transformerStepResolver";
+import {
+  resolveApiRequestBindings,
+  resolveFieldSourceExpression,
+} from "./transformerStepResolver";
 import type { SecondaryApiCallMeta } from "./types";
 import {
   isArrayTargetField,
@@ -280,6 +283,65 @@ export function generateStoreUpdatesCode({
     if (!b.storeName?.trim()) continue;
     const storeHookName = toStoreHookName(b.storeName);
     const storeActionName = resolveStoreActionMethodName(b);
+
+    const matchedPayloadStep = Array.isArray(actionSteps)
+      ? actionSteps.find(
+          (s) =>
+            s.type === "state_mutation" &&
+            Array.isArray(s.statePayloadBindings) &&
+            s.statePayloadBindings.length > 0 &&
+            ((b.targetFieldId && s.stateTargetFieldId === b.targetFieldId) ||
+              (b.targetFieldName && s.stateKey === b.targetFieldName) ||
+              s.id === b.actionId ||
+              (b.id && b.id.endsWith(`-${s.id}`))),
+        )
+      : undefined;
+
+    if (matchedPayloadStep && Array.isArray(matchedPayloadStep.statePayloadBindings)) {
+      const apiStep = Array.isArray(actionSteps)
+        ? actionSteps.find((s) => s.type === "api_call")
+        : undefined;
+      const usesPrevResponse = matchedPayloadStep.statePayloadBindings.some(
+        (pb) => pb.source?.kind === "prev_response",
+      );
+      const isPostTrigger =
+        usesPrevResponse ||
+        Boolean(apiStep && matchedPayloadStep.order > apiStep.order);
+
+      const stepOutputMap = new Map<string, string>();
+      if (stepResponseVarMap) {
+        stepResponseVarMap.forEach((varName, sId) => stepOutputMap.set(sId, varName));
+      }
+      if (hasApiUrl && apiStep?.id && !stepOutputMap.has(apiStep.id)) {
+        stepOutputMap.set(apiStep.id, "resData");
+      }
+
+      const sourceCtx = {
+        stepOutputMap,
+        hasTriggerResult: Boolean(responseVar),
+        payloadVar: payloadVar && payloadVar !== "undefined" ? payloadVar : "bodyFields",
+        resDataVar: responseVar,
+      };
+      const entries = matchedPayloadStep.statePayloadBindings
+        .filter((pb) => pb.argName?.trim() && pb.source)
+        .map((pb) => {
+          const valExpr = resolveFieldSourceExpression(pb.source, sourceCtx);
+          return `${pb.argName.trim()}: ${valExpr}`;
+        });
+      if (entries.length > 0) {
+        const stmt = `${storeHookName}.getState().${storeActionName}({ ${entries.join(", ")} });\n`;
+        if (isPostTrigger) {
+          if (responseVar) {
+            postTrigger += `  if (${responseVar}) {\n    ${stmt.trim()}\n  }\n`;
+          } else {
+            postTrigger += `  ${stmt}`;
+          }
+        } else {
+          preTrigger += `      ${stmt}`;
+        }
+        continue;
+      }
+    }
 
     const isResetWithoutSource =
       !b.updateSource &&
