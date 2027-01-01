@@ -4,7 +4,11 @@ import React, { useMemo, useState } from "react";
 import { Code2, FileCode, Copy, Check, Info } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
 import { LocalTextarea } from "../../../backend-nodes/architecture-nodes/shared";
-import type { TransformerPackageImport } from "@workspace/canvas";
+import type {
+  CustomTypeItem,
+  ReducerTypeImport,
+  TransformerPackageImport,
+} from "@workspace/canvas";
 import { buildReducerFileContent } from "@/lib/utils/tsDiagnosticsService";
 import { formatPackageImportStatement } from "@/lib/utils/packageExportsRegistry";
 import { useTypeScriptDiagnostics } from "../hooks/useTypeScriptDiagnostics";
@@ -21,6 +25,8 @@ export interface ReducerCodeEditorProps {
   code: string;
   onChange: (nextCode: string) => void;
   packageImports?: TransformerPackageImport[];
+  typeImports?: ReducerTypeImport[];
+  availableCustomTypes?: CustomTypeItem[];
   reducerType?: string;
   reducerActions?: string[];
   reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
@@ -93,6 +99,8 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
   code,
   onChange,
   packageImports = [],
+  typeImports = [],
+  availableCustomTypes,
   reducerType,
   reducerActions,
   reducerInputFields,
@@ -195,6 +203,7 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
         fieldType: channelType,
         isArray,
         packageImports,
+        typeImports,
         reducerType,
         reducerActions,
         reducerInputFields,
@@ -205,6 +214,7 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
       channelType,
       isArray,
       packageImports,
+      typeImports,
       reducerType,
       reducerActions,
       reducerInputFields,
@@ -217,13 +227,27 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
     fullFileContent: diagnosticsBuild.fullFileContent,
     headerLineCount: diagnosticsBuild.headerLineCount,
     packageImports: diagnosticsBuild.packageImports,
+    typeImports: diagnosticsBuild.typeImports,
+    availableCustomTypes,
   });
 
   // Human-readable full compiled TypeScript file preview (matching src/reducers/<name>.ts)
   const fullFilePreview = useMemo(() => {
-    const importLines = (diagnosticsBuild.packageImports || [])
-      .map(formatPackageImportStatement)
-      .filter(Boolean);
+    const validTypeNames = Array.from(
+      new Set(
+        (diagnosticsBuild.typeImports || [])
+          .map((t) => t?.name?.trim())
+          .filter((n): n is string => Boolean(n && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n))),
+      ),
+    );
+    const importLines = [
+      ...(diagnosticsBuild.packageImports || [])
+        .map(formatPackageImportStatement)
+        .filter(Boolean),
+      ...(validTypeNames.length > 0
+        ? [`import type { ${validTypeNames.join(", ")} } from "@/types";`]
+        : []),
+    ];
 
     if (
       prevType.includes("BaseMessage") &&
@@ -269,6 +293,7 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
     return `${importLines.join("\n")}${importLines.length > 0 ? "\n" : ""}${typeBlock}\n${fnDef}\n`;
   }, [
     diagnosticsBuild.packageImports,
+    diagnosticsBuild.typeImports,
     prevType,
     usesAction,
     updateType,

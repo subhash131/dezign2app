@@ -18,6 +18,11 @@ import {
   type NodeLike,
   WEB_PAGE_IN_HANDLE,
 } from "@workspace/canvas";
+import {
+  nodeDependencyItemInputSchema,
+  reducerTypeImportSchema,
+  transformerPackageImportInputSchema,
+} from "@workspace/canvas/schemas";
 import type { FrontendActionStepLike } from "@workspace/types";
 import { computeNextTierPosition } from "../layout/tierLayout";
 import {
@@ -133,9 +138,27 @@ export const upsertStateStoreTool = tool(
         ...(resolvedType.customTypeGroupId
           ? { customTypeGroupId: resolvedType.customTypeGroupId }
           : {}),
+        ...(Array.isArray(f.packageImports)
+          ? {
+              packageImports: f.packageImports.map((imp) => ({
+                ...imp,
+                id: imp.id || generateCanvasId("pkgimp"),
+              })),
+            }
+          : {}),
+        ...(Array.isArray(f.typeImports) ? { typeImports: f.typeImports } : {}),
       };
     });
     const mergedActions = mergeNamedItemsByIdOrName(existingActions, input.actions ?? []);
+    const mergedDependencies =
+      input.customDependencies !== undefined
+        ? input.customDependencies.map((d) => ({
+            ...d,
+            version: d.version || "latest",
+          }))
+        : Array.isArray(existing?.data?.customDependencies)
+          ? existing.data.customDependencies
+          : undefined;
 
     const built = buildStateStoreData({
       label: input.label ?? (typeof existing?.data?.label === "string" ? existing.data.label : undefined),
@@ -164,6 +187,7 @@ export const upsertStateStoreTool = tool(
     await convexUpsertNode(convex, projectId, nodeId, "state_store", position, {
       ...(existing?.data || {}),
       ...built,
+      ...(mergedDependencies !== undefined ? { customDependencies: mergedDependencies } : {}),
     });
 
     // Optional automatic section state binding (orphan-safe, idempotent)
@@ -218,7 +242,7 @@ export const upsertStateStoreTool = tool(
   {
     name: "upsert_state_store",
     description:
-      "Create or update a Zustand StateStoreNode (`storeName`, typed `fields[]`, reducer `actions[]`) for shared cross-page, layout-to-page, or multi-section client state (NOT for single-page form inputs or ephemeral UI toggles, which belong in WebPage `section.localHooks[]`), and optionally bind its state variables directly to a WebPage section (`section-state-in-<sectionId>-<stateId>`).",
+      "Create or update a Zustand StateStoreNode (`storeName`, typed `fields[]`, reducer `actions[]`, optional `customDependencies[]`) for shared cross-page, layout-to-page, or multi-section client state (NOT for single-page form inputs or ephemeral UI toggles, which belong in WebPage `section.localHooks[]`), and optionally bind its state variables directly to a WebPage section (`section-state-in-<sectionId>-<stateId>`). For custom reducers (`fields[].customReducerCode`), NEVER write inline `import` statements inside `customReducerCode`: configure NPM package imports (including `isTypeOnly: true` for `import type`) via `fields[].packageImports` + `customDependencies[]`, and import `TypesNode` interfaces via `fields[].typeImports` (emits `import type { ... } from \"@/types\"`).",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string().optional(),
@@ -226,6 +250,10 @@ export const upsertStateStoreTool = tool(
       targetWebAppId: z.string().optional(),
       targetPageId: z.string().optional(),
       description: z.string().optional(),
+      customDependencies: z
+        .array(nodeDependencyItemInputSchema)
+        .optional()
+        .describe("NPM packages available to this store's custom reducers (e.g. [{ name: 'immer', version: '^10.0.0' }])."),
       fields: z.array(
         z.object({
           id: z.string().optional(),
@@ -241,6 +269,24 @@ export const upsertStateStoreTool = tool(
           defaultValue: z.any().optional(),
           description: z.string().optional(),
           customTypeId: z.string().optional().describe("Optional TypesNode item id or type-entity-<entityId>"),
+          customReducerCode: z
+            .string()
+            .optional()
+            .describe(
+              "Optional pure TypeScript reducer arrow `(prev, next) => ...` without any `import` statements; declare external imports in `packageImports` / `typeImports`.",
+            ),
+          packageImports: z
+            .array(transformerPackageImportInputSchema)
+            .optional()
+            .describe(
+              "NPM package imports for this field's reducer (e.g. [{ packageName: 'lodash-es', namedImports: ['uniqBy'], isTypeOnly: false }]).",
+            ),
+          typeImports: z
+            .array(reducerTypeImportSchema)
+            .optional()
+            .describe(
+              "Canvas TypesNode interfaces imported into this field's reducer as `import type { ... } from \"@/types\"` (e.g. [{ id: 'typeimp-1', name: 'ChatMessage', typesNodeId: '...' }]).",
+            ),
         }),
       ),
       actions: z

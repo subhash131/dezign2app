@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { baseNodeDataSchema } from "./base";
-import { transformerHelperSchema, transformerHelperInputSchema } from "../shared";
+import {
+  transformerHelperSchema,
+  transformerHelperInputSchema,
+  transformerPackageImportSchema,
+  transformerPackageImportInputSchema,
+  reducerTypeImportSchema,
+} from "../shared";
 import { nodeDependencyItemSchema, nodeDependencyItemInputSchema } from "./services";
 
 const baseTransformerParameterFields = {
@@ -37,18 +43,11 @@ export const transformerParameterInputSchema = transformerParameterSchema.extend
   required: z.boolean().optional(),
 });
 
-export const transformerPackageImportSchema = z.object({
-  id: z.string(),
-  packageName: z.string(),
-  namedImports: z.array(z.string()).optional(),
-  defaultImport: z.string().optional(),
-  namespaceImport: z.string().optional(),
-  isTypeOnly: z.boolean().optional(),
-});
-
-export const transformerPackageImportInputSchema = transformerPackageImportSchema.extend({
-  id: z.string().optional(),
-});
+export {
+  transformerPackageImportSchema,
+  transformerPackageImportInputSchema,
+  reducerTypeImportSchema,
+};
 
 export const transformerNodeDataSchema = baseNodeDataSchema
   .extend({

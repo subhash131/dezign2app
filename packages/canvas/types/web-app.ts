@@ -27,7 +27,7 @@ import type {
 import type { WebAppZone, ProtectionRule, PaymentsPlanConfig } from "./auth";
 import type { ClientDeliveryProtocol } from "./messaging";
 import type { RealtimeProtocol, JsonValue } from "./realtime";
-import type { NodeDependencyItem, TransformerPackageImport } from "./services";
+import type { NodeDependencyItem, ReducerTypeImport, TransformerPackageImport } from "./services";
 import type { CustomTypeItem } from "./custom-types";
 import type { PipelineStep } from "./pipeline";
 import type { SocketIoStepConfig } from "../schemas";
@@ -286,6 +286,8 @@ export interface GlobalStoreField {
   actionType?: StoreActionType | "none";
   reducer?: string;
   customReducerCode?: string;
+  packageImports?: TransformerPackageImport[];
+  typeImports?: ReducerTypeImport[];
   reducerActions?: string[];
   reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
   actions?: string[];
@@ -758,6 +760,7 @@ export interface CanvasStateStoreNodeData {
   disabledDefaultManipulators?: string[];
   deletedDefaultManipulators?: string[];
   customTypes?: CustomTypeItem[];
+  customDependencies?: NodeDependencyItem[];
   stackOrder?: number;
 }
 

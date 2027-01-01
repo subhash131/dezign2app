@@ -4,7 +4,11 @@ import {
   type TsDiagnosticItem,
 } from "@/lib/stores/transformerDiagnosticsStore";
 import { checkTypeScriptDiagnostics } from "@/lib/utils/tsDiagnosticsService";
-import type { TransformerPackageImport } from "@workspace/canvas";
+import type {
+  CustomTypeItem,
+  ReducerTypeImport,
+  TransformerPackageImport,
+} from "@workspace/canvas";
 import type { ImportedTransformerItem } from "../types";
 
 export interface UseTypeScriptDiagnosticsOptions {
@@ -14,6 +18,8 @@ export interface UseTypeScriptDiagnosticsOptions {
   headerLineCount: number;
   nodeId?: string;
   packageImports?: TransformerPackageImport[];
+  typeImports?: ReducerTypeImport[];
+  availableCustomTypes?: CustomTypeItem[];
   importedTransformers?: ImportedTransformerItem[];
   isDbOp?: boolean;
   debounceMs?: number;
@@ -26,6 +32,8 @@ export function useTypeScriptDiagnostics({
   headerLineCount,
   nodeId,
   packageImports,
+  typeImports,
+  availableCustomTypes,
   importedTransformers,
   isDbOp,
   debounceMs = 450,
@@ -55,6 +63,8 @@ export function useTypeScriptDiagnostics({
         fullFileContent,
         headerLineCount,
         packageImports,
+        typeImports,
+        availableCustomTypes,
         importedTransformers,
         isDbOp,
       })
@@ -85,6 +95,8 @@ export function useTypeScriptDiagnostics({
     headerLineCount,
     nodeId,
     packageImports,
+    typeImports,
+    availableCustomTypes,
     importedTransformers,
     isDbOp,
     debounceMs,
@@ -98,6 +110,8 @@ export interface NodeCodeSnippet {
   fullFileContent: string;
   headerLineCount: number;
   packageImports?: TransformerPackageImport[];
+  typeImports?: ReducerTypeImport[];
+  availableCustomTypes?: CustomTypeItem[];
   importedTransformers?: ImportedTransformerItem[];
   isDbOp?: boolean;
 }
@@ -133,6 +147,8 @@ export function useNodeCodeDiagnostics(params: {
             fullFileContent: s.fullFileContent,
             headerLineCount: s.headerLineCount,
             packageImports: s.packageImports,
+            typeImports: s.typeImports,
+            availableCustomTypes: s.availableCustomTypes,
             importedTransformers: s.importedTransformers,
             isDbOp: s.isDbOp,
           })
