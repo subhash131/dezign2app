@@ -7,6 +7,7 @@ export interface TsDiagnosticItem {
   bodyLine: number;
   column: number;
   severity: "error" | "warning";
+  snippetKey?: string;
 }
 
 interface TransformerDiagnosticsState {
@@ -30,7 +31,8 @@ export const useTransformerDiagnosticsStore = create<TransformerDiagnosticsState
               p.code === items[idx]?.code &&
               p.line === items[idx]?.line &&
               p.column === items[idx]?.column &&
-              p.message === items[idx]?.message,
+              p.message === items[idx]?.message &&
+              p.snippetKey === items[idx]?.snippetKey,
           )
         ) {
           return state;
