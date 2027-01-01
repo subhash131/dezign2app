@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   checkTransformersWithTsc,
   checkNodeReducersAndHooksWithTsc,
+  checkWebPagesWithTsc,
 } from "../transformerTypeCheck";
 
 describe("checkTransformersWithTsc", () => {
@@ -136,5 +137,101 @@ describe("checkNodeReducersAndHooksWithTsc", () => {
     const diagnostics = await checkNodeReducersAndHooksWithTsc(nodes);
     expect(diagnostics["store_restricted"]).toBeDefined();
     expect(diagnostics["store_restricted"]!.some((d) => d.code === 2367)).toBe(true);
+  });
+});
+
+describe("checkWebPagesWithTsc", () => {
+  it("reports TS2304 for out-of-scope visibilityRule expressions and TS2322/TS2304 for action variable steps", async () => {
+    const storeNode = {
+      nodeId: "store-1",
+      type: "state_store",
+      data: {
+        storeName: "useAppStore",
+        fields: [
+          { id: "f-msgs", name: "messages", type: "ChatMessage", isArray: true },
+        ],
+      },
+    };
+    const typesNode = {
+      nodeId: "types-1",
+      type: "types",
+      data: {
+        types: [
+          {
+            name: "ChatMessage",
+            fields: [
+              { name: "id", type: "string", required: true },
+              { name: "role", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+    };
+    const pageNode = {
+      nodeId: "page-1",
+      type: "webPage",
+      data: {
+        route: "/",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            localHooks: [{ id: "hook-1", name: "chatInput", valueType: "string" }],
+            stateObjects: [
+              { id: "st-1", name: "messages", storeNodeId: "store-1", storeFieldId: "f-msgs" },
+            ],
+            componentBindings: [
+              {
+                id: "chat-root",
+                name: "AI Chat",
+                elements: [
+                  {
+                    id: "msg-user",
+                    name: "User Chat Message",
+                    visibilityRule: { mode: "expression", expression: "msg.role === 'user'" },
+                  },
+                  {
+                    id: "valid-el",
+                    name: "Send Guard",
+                    visibilityRule: { mode: "expression", expression: "chatInput.trim().length > 0" },
+                  },
+                ],
+              },
+            ],
+            actions: [
+              {
+                id: "act-submit",
+                name: "handleChatSubmit",
+                actionSteps: [
+                  {
+                    id: "s1",
+                    type: "variable",
+                    variableOperation: "declare",
+                    declarationKind: "const",
+                    variableDataType: "string",
+                    variableSource: { kind: "state_var", stateKey: "chatInput" },
+                  },
+                  {
+                    id: "s2",
+                    type: "variable",
+                    variableOperation: "declare",
+                    declarationKind: "const",
+                    variableDataType: "ChatMessage",
+                    variableSource: { kind: "literal", value: "" },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const diagnostics = await checkWebPagesWithTsc([pageNode], [pageNode, storeNode, typesNode]);
+    const pageErrors = diagnostics["page-1"] || [];
+    expect(pageErrors.some((d) => d.code === 2304 && d.message.includes("msg"))).toBe(true);
+    expect(pageErrors.some((d) => d.code === 2322 && d.targetLabel?.includes("handleChatSubmit"))).toBe(true);
+    expect(pageErrors.some((d) => d.code === 2304 && d.message.includes("ChatMessage"))).toBe(true);
+    expect(pageErrors.some((d) => d.targetLabel?.includes("Send Guard"))).toBe(false);
   });
 });
