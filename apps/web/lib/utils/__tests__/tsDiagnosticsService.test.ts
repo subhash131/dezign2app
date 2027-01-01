@@ -455,4 +455,52 @@ describe("buildReducerFileContent", () => {
     const wtDiags = ts.getPreEmitDiagnostics(wtProg, wtSf);
     expect(wtDiags).toHaveLength(0);
   }, 20000);
+
+  it("computes payload type dynamically from reducerInputFields without forcing variable type", () => {
+    const defaultPayload = buildReducerFileContent({
+      reducerName: "countReducer",
+      fieldType: "number",
+      reducerActions: ["set_from_text", "increment"],
+      reducerCode: `(prev, next) => {
+  if (typeof next === "object" && next !== null && "action" in next && next.action === "set_from_text") {
+    return typeof next.payload?.text === "string" ? Number(next.payload.text) || prev : prev;
+  }
+  return prev;
+}`,
+    });
+    expect(defaultPayload.fullFileContent).toContain("payload?: Record<string, any>;");
+
+    const customPayloadFields = buildReducerFileContent({
+      reducerName: "countReducer",
+      fieldType: "number",
+      reducerActions: ["parse"],
+      reducerInputFields: [
+        { name: "text", type: "string", required: true },
+        { name: "radix", type: "number", required: false },
+      ],
+      reducerCode: `(prev, next) => {
+  if (typeof next === "object" && next !== null && "action" in next && next.action === "parse") {
+    const trimmed = next.payload?.text?.trim() ?? "";
+    return trimmed ? parseInt(trimmed, next.payload?.radix ?? 10) || prev : prev;
+  }
+  return prev;
+}`,
+    });
+    expect(customPayloadFields.fullFileContent).toContain(
+      "payload?: { text: string; radix?: number };",
+    );
+
+    const customValueField = buildReducerFileContent({
+      reducerName: "countReducer",
+      fieldType: "number",
+      reducerInputFields: [
+        { name: "value", type: "string", required: true },
+        { name: "radix", type: "number", required: false },
+      ],
+      reducerCode: `(prev, next) => prev`,
+    });
+    expect(customValueField.fullFileContent).toContain(
+      "payload?: { value: string; radix?: number }",
+    );
+  });
 });

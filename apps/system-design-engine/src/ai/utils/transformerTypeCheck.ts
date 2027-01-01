@@ -544,8 +544,7 @@ function buildReducerTsSource(params: {
       Boolean(
         f.name &&
           /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(f.name.trim()) &&
-          f.name.trim() !== "action" &&
-          f.name.trim() !== "value",
+          f.name.trim() !== "action",
       ),
   );
   const usesAction =
@@ -566,6 +565,7 @@ function buildReducerTsSource(params: {
     const lower = t.toLowerCase();
     if (lower === "array") return "string[]";
     if (lower === "object" || lower === "json") return "Record<string, string>";
+    if (lower === "enum") return "string";
     return t;
   };
   const isMessagesField = (params.fieldType || "").trim().toLowerCase() === "messages";
@@ -586,20 +586,41 @@ function buildReducerTsSource(params: {
     "getType",
     "_getType",
   ]);
-  const extraObjProps = extraFields
-    .filter((f) => !isMessagesField || !msgBuiltInNames.has(f.name.trim()))
+  const filteredExtraFields = extraFields.filter(
+    (f) => !isMessagesField || !msgBuiltInNames.has(f.name.trim()),
+  );
+  const extraObjProps = filteredExtraFields
+    .map(
+      (f) =>
+        `${f.name.trim()}${f.required ? "" : "?"}: ${mapInputFieldType(f.type)}`,
+    )
+    .join("; ");
+  const topExtraFields = filteredExtraFields.filter(
+    (f) => f.name.trim() !== "value",
+  );
+  const topExtraObjProps = topExtraFields
     .map(
       (f) =>
         `${f.name.trim()}${f.required ? "" : "?"}: ${mapInputFieldType(f.type)}`,
     )
     .join("; ");
   const extraUndefProps = extraFields
+    .filter((f) => f.name.trim() !== "value")
     .map((f) => `${f.name.trim()}?: undefined`)
     .join("; ");
   const valuePropType = prevType.endsWith("[]")
     ? `${prevType} | ${prevType.slice(0, -2)}`
     : prevType;
-  const payloadType = `{ value?: ${valuePropType}; ${extraObjProps} }`;
+  const explicitValueField = customInputFields.find(
+    (f) => f.name.trim() === "value",
+  );
+  const topValuePropType = explicitValueField
+    ? mapInputFieldType(explicitValueField.type)
+    : valuePropType;
+  const payloadType =
+    customInputFields.length > 0
+      ? `{ ${extraObjProps} }`
+      : "Record<string, any>";
   const updateType = isMessagesField
     ? (params.reducerType === "add_messages"
         ? "BaseMessage[] | BaseMessage"
@@ -607,7 +628,7 @@ function buildReducerTsSource(params: {
           ? "MessagesChannelUpdate"
           : "BaseMessage[] | BaseMessage")
     : usesAction
-      ? `{ action?: ${actionType}; payload?: ${payloadType}; value?: ${valuePropType}; ${extraObjProps} } | (${prevType} & { action?: undefined; payload?: undefined; value?: undefined; ${extraUndefProps} })`
+      ? `{ action?: ${actionType}; payload?: ${payloadType}; value?: ${topValuePropType}; ${topExtraObjProps} } | (${prevType} & { action?: undefined; payload?: undefined; value?: undefined; ${extraUndefProps} })`
       : prevType;
 
   const packageImports: PackageImportItem[] = [...(params.packageImports || [])];
@@ -652,7 +673,7 @@ function buildReducerTsSource(params: {
     isMessagesField && usesAction && params.reducerType !== "add_messages"
       ? [
           `interface ChatMessagePayload { id?: string | number; index?: number; role?: string; sender?: string; content?: string; text?: string; delta?: string; chunk?: string; done?: boolean; streaming?: boolean; value?: BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string; additional_kwargs?: Record<string, string | number | boolean>; ${extraObjProps} }`,
-          `interface ChatMessageInput { id?: string | number; action?: ${actionType}; payload?: ChatMessagePayload; index?: number; role?: string; sender?: string; content?: string; text?: string; delta?: string; chunk?: string; done?: boolean; streaming?: boolean; value?: BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string; additional_kwargs?: Record<string, string | number | boolean>; getType?: () => string; _getType?: () => string; ${extraObjProps} }`,
+          `interface ChatMessageInput { id?: string | number; action?: ${actionType}; payload?: ChatMessagePayload; index?: number; role?: string; sender?: string; content?: string; text?: string; delta?: string; chunk?: string; done?: boolean; streaming?: boolean; value?: BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string; additional_kwargs?: Record<string, string | number | boolean>; getType?: () => string; _getType?: () => string; ${topExtraObjProps} }`,
           `type MessagesChannelValue = BaseMessage[] | BaseMessage | ChatMessageInput[] | ChatMessageInput | string[] | string;`,
           `type MessagesChannelUpdate = MessagesChannelValue | number;`,
         ]

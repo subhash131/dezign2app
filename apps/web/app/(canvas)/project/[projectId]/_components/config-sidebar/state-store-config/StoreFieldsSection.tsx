@@ -979,6 +979,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                 onChange={(nextFields) =>
                   onUpdateField(field.id, { reducerInputFields: nextFields })
                 }
+                allNodes={allNodes}
               />
 
               {/* Framed TypeScript Reducer Code Editor (matches ChannelReducerConfig & TransformerConfig) */}

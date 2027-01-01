@@ -6,7 +6,7 @@ import {
   RequestBodyEditor,
   type RequestBodyMode,
 } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/RequestBodyEditor";
-import type { Parameter, Schema } from "@/types/canvas";
+import type { BackendNode, Parameter, Schema } from "@/types/canvas";
 
 export interface ReducerInputFieldItem {
   name: string;
@@ -20,6 +20,7 @@ interface ReducerInputFieldsSectionProps {
   onActionsChange?: (nextActions: string[]) => void;
   fields: ReducerInputFieldItem[];
   onChange: (nextFields: ReducerInputFieldItem[]) => void;
+  allNodes?: BackendNode[];
   className?: string;
 }
 
@@ -31,6 +32,7 @@ export const ReducerInputFieldsSection: React.FC<
   onActionsChange,
   fields,
   onChange,
+  allNodes,
   className = "",
 }) => {
   const [expanded, setExpanded] = useState(fields.length > 0);
@@ -51,32 +53,21 @@ export const ReducerInputFieldsSection: React.FC<
     [actions],
   );
 
-  const payloadSchemaFields: Parameter[] = useMemo(() => {
-    const baseIsArray = safeType.endsWith("[]");
-    const baseType = baseIsArray ? safeType.slice(0, -2) : safeType;
-
-    const valueField: Parameter = {
-      id: "reducer-value",
-      name: "value",
-      type: baseType,
-      isArray: baseIsArray,
-      required: false,
-    };
-
-    const extraFields: Parameter[] = fields.map((f, idx) => {
-      const fIsArray = (f.type || "").endsWith("[]");
-      const fBase = fIsArray ? f.type.slice(0, -2) : f.type || "string";
-      return {
-        id: `reducer-extra-${idx}`,
-        name: f.name,
-        type: fBase,
-        isArray: fIsArray,
-        required: Boolean(f.required),
-      };
-    });
-
-    return [valueField, ...extraFields];
-  }, [fields, safeType]);
+  const payloadSchemaFields: Parameter[] = useMemo(
+    () =>
+      fields.map((f, idx) => {
+        const fIsArray = (f.type || "").endsWith("[]");
+        const fBase = fIsArray ? f.type.slice(0, -2) : f.type || "string";
+        return {
+          id: `reducer-extra-${idx}`,
+          name: f.name,
+          type: fBase,
+          isArray: fIsArray,
+          required: Boolean(f.required),
+        };
+      }),
+    [fields],
+  );
 
   const handleActionSchemaChange = (nextSchema: Schema) => {
     setRawJson(nextSchema.rawJson || "");
@@ -92,20 +83,25 @@ export const ReducerInputFieldsSection: React.FC<
   const handlePayloadSchemaChange = (nextSchema: Schema) => {
     setRawJson(nextSchema.rawJson || "");
     const nextFields = nextSchema.fields || [];
-
-    const extraRows = nextFields.filter(
-      (f) =>
-        f.id !== "reducer-value" &&
-        f.name?.trim() !== "value",
+    const payloadRows = nextFields.filter(
+      (f) => f.id !== "reducer-action" && f.name?.trim() !== "action",
     );
     onChange(
-      extraRows.map((f) => ({
+      payloadRows.map((f) => ({
         name: f.name || "",
         type: f.isArray ? `${f.type || "string"}[]` : f.type || "string",
         required: Boolean(f.required),
       })),
     );
   };
+
+  const payloadSummary =
+    fields.length > 0
+      ? fields
+          .map((f) => f.name)
+          .filter(Boolean)
+          .join(", ")
+      : "...";
 
   return (
     <div
@@ -124,7 +120,7 @@ export const ReducerInputFieldsSection: React.FC<
           )}
           <span>Next / Action Input Schema</span>
           <span className="text-[10px] font-normal text-muted-foreground ml-1 truncate">
-            flat {safeType} | &#123; action, payload: &#123; value{fields.length > 0 ? `, +${fields.length}` : ""} &#125; &#125;
+            flat {safeType} | &#123; action, payload: &#123; {payloadSummary} &#125; &#125;
           </span>
         </span>
       </button>
@@ -191,7 +187,7 @@ export const ReducerInputFieldsSection: React.FC<
                   className="border-0 bg-transparent p-0 shadow-none backdrop-blur-none"
                 />
 
-                {/* Payload Object Section */}
+                {/* Payload Object Section (user adds/edits fields freely) */}
                 <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-background/40 p-2.5">
                   <div className="flex items-center justify-between gap-2 px-1">
                     <div className="flex items-center gap-2">
@@ -204,7 +200,7 @@ export const ReducerInputFieldsSection: React.FC<
                       </span>
                     </div>
                     <span className="text-[10px] font-mono text-muted-foreground/70">
-                      next.payload.value, next.payload.*
+                      next.payload.*
                     </span>
                   </div>
 
@@ -217,7 +213,7 @@ export const ReducerInputFieldsSection: React.FC<
                       rawJson,
                     }}
                     onSchemaChange={handlePayloadSchemaChange}
-                    lockedFieldIds={["reducer-value"]}
+                    allNodes={allNodes}
                     hideHeader
                     className="border-0 bg-transparent p-0 shadow-none backdrop-blur-none"
                   />
@@ -233,6 +229,7 @@ export const ReducerInputFieldsSection: React.FC<
                   rawJson,
                 }}
                 onSchemaChange={handlePayloadSchemaChange}
+                allNodes={allNodes}
                 hideHeader
                 className="border-0 bg-transparent p-0 shadow-none backdrop-blur-none"
               />
