@@ -1,11 +1,8 @@
 import React from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import type { BackendNode } from "@/types/canvas";
-import {
-  STUDIO_GENERATED_DIR,
-  WebpageStudioWorkspace,
-} from "../WebpageStudioWorkspace";
+import { WebpageStudioWorkspace } from "../WebpageStudioWorkspace";
 
 const mockUpdateNode = vi.fn();
 const mockPatchNodeData = vi.fn().mockResolvedValue(undefined);
@@ -110,9 +107,9 @@ describe("WebpageStudioWorkspace isolated file generation & removal", () => {
     return { pageNode, webAppNode };
   }
 
-  it("writes generated files only inside the isolated studio directory so the build is unaffected", async () => {
+  it("does not render manual Generate Code & UI Files or Remove Generated Files buttons", () => {
     const { pageNode, webAppNode } = makeNodes();
-    const { getByRole } = render(
+    const { queryByRole } = render(
       <WebpageStudioWorkspace
         projectId="proj-1"
         projectName="Test"
@@ -125,55 +122,8 @@ describe("WebpageStudioWorkspace isolated file generation & removal", () => {
       />,
     );
 
-    const generateBtn = getByRole("button", { name: /Generate Code & UI Files/i });
-    fireEvent.click(generateBtn);
-
-    await waitFor(() => {
-      expect(mockWriteProject).toHaveBeenCalledTimes(1);
-    });
-
-    const [dir, files, options] = mockWriteProject.mock.calls[0]!;
-    expect(dir).toBe("D:/mock-workspace");
-    expect(options).toEqual({ cleanStale: false });
-    expect(files.length).toBeGreaterThan(0);
-
-    for (const file of files as Array<{ filename: string }>) {
-      expect(file.filename.startsWith(`${STUDIO_GENERATED_DIR}/`)).toBe(true);
-      expect(file.filename.startsWith("apps/")).toBe(false);
-      expect(file.filename.startsWith("packages/")).toBe(false);
-    }
-
-    expect(mockOnFilesSynced).toHaveBeenCalledTimes(1);
-    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
-  });
-
-  it("removes generated files when clicking Remove Generated Files", async () => {
-    const { pageNode, webAppNode } = makeNodes();
-    const { getByRole } = render(
-      <WebpageStudioWorkspace
-        projectId="proj-1"
-        projectName="Test"
-        pageNode={pageNode}
-        webAppNode={webAppNode}
-        allNodes={[webAppNode, pageNode]}
-        allEdges={[]}
-        outputDir="D:/mock-workspace"
-        onFilesSynced={mockOnFilesSynced}
-      />,
-    );
-
-    const removeBtn = getByRole("button", { name: /Remove Generated Files/i });
-    fireEvent.click(removeBtn);
-
-    await waitFor(() => {
-      expect(mockDeleteFiles).toHaveBeenCalledTimes(1);
-    });
-
-    expect(mockDeleteFiles).toHaveBeenCalledWith("D:/mock-workspace", [
-      STUDIO_GENERATED_DIR,
-    ]);
-    expect(mockOnFilesSynced).toHaveBeenCalledTimes(1);
-    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
+    expect(queryByRole("button", { name: /Generate Code & UI Files/i })).toBeNull();
+    expect(queryByRole("button", { name: /Remove Generated Files/i })).toBeNull();
   });
 
   it("inserts a Div container from the quick-insert toolbar", async () => {
