@@ -48,6 +48,7 @@ import {
   partitionHookCallSteps,
   collectHookCallCallbacks,
   collectHookCallbackTypeImports,
+  collectActionStepTypeImports,
   buildHooksContextInterfaceField,
   buildHooksContextType,
   renderHookCallInvocationList,
@@ -352,6 +353,10 @@ export function generateSimpleButtonEventTemplate({
     hookCallbacks,
     `${secondaryTypeImports}${typeDefs.join("\n\n")}`,
   );
+  const actionStepTypeImports = collectActionStepTypeImports(
+    actionSteps,
+    `${secondaryTypeImports}${hookTypeImports}${typeDefs.join("\n\n")}`,
+  );
 
   const apiExecutingCode = hasApiUrl
     ? renderApiCallExecutingSteps(apiStep, stepOutputMap, {
@@ -373,7 +378,7 @@ export function generateSimpleButtonEventTemplate({
 
 import React, { useState } from "react";
 ${navImportLines}${storeImports}${transformerImportLines}${authImports.importStatement}${apiToastImportLine}${libImports}${hasApiUrl ? `import { executeApiAction } from "@/lib/api-client";\n` : ""}import { Button } from "@workspace/ui/components/button";
-${secondaryTypeImports}${hookTypeImports}${typeDefs.join("\n\n")}
+${secondaryTypeImports}${hookTypeImports}${actionStepTypeImports}${typeDefs.join("\n\n")}
 ${fallbackResponseTypeDecl}${secondaryFallbackTypeDecls}export interface ${componentName}ActionContext {
   onTrigger?: ${componentName}Props["onTrigger"];
   router?: { push: (href: string) => void; replace?: (href: string) => void };

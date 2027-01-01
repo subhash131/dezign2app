@@ -673,10 +673,20 @@ export function renderTransformerInvocationList(
 
       if ((step.variableOperation || "declare") === "declare") {
         const declKind = step.declarationKind || "const";
-        const typeAnnotation = step.variableDataType?.trim()
-          ? `: ${step.variableDataType.trim()}`
-          : "";
-        lines.push(`${indent}${declKind} ${varName}${typeAnnotation} = ${valueExpr};`);
+        const trimmedType = step.variableDataType?.trim() || "";
+        const typeAnnotation = trimmedType ? `: ${trimmedType}` : "";
+        let coercedExpr = valueExpr;
+        const isLiteralSource = step.variableSource?.kind === "literal";
+        if (!isLiteralSource) {
+          if (trimmedType === "string") {
+            coercedExpr = `String(${valueExpr} ?? "")`;
+          } else if (trimmedType === "number") {
+            coercedExpr = `Number(${valueExpr} ?? 0)`;
+          } else if (trimmedType === "boolean") {
+            coercedExpr = `Boolean(${valueExpr})`;
+          }
+        }
+        lines.push(`${indent}${declKind} ${varName}${typeAnnotation} = ${coercedExpr};`);
       } else if (
         step.variableMutationKind === "array_push" ||
         step.variableOperator === "push"

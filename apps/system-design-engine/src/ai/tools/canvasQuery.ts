@@ -1350,10 +1350,12 @@ export const auditCanvasErrorsTool = tool(
       }
     }
 
-    // 2. Frontend WebPage action/binding checks
+    // 2. Frontend WebPage action/binding & TypeScript checks
     if (allowedCategories.has("frontend_webpage")) {
-      for (const page of hydratedSnapshot.rawNodes.filter((n) => n.type === "webPage")) {
-        if (filterByNode && !requestedIds.has(page.nodeId)) continue;
+      const webPageTargets = hydratedSnapshot.rawNodes.filter(
+        (n) => n.type === "webPage" && (!filterByNode || requestedIds.has(n.nodeId)),
+      );
+      for (const page of webPageTargets) {
         const sections = Array.isArray(page.data?.sections)
           ? (page.data.sections as Array<{
               id?: string;
@@ -1370,6 +1372,23 @@ export const auditCanvasErrorsTool = tool(
             endpoints: hydratedSnapshot.endpoints,
           })) {
             addNodeError(page.nodeId, w);
+          }
+        }
+      }
+
+      if (webPageTargets.length > 0) {
+        const { checkWebPagesWithTsc } = await import("../utils/transformerTypeCheck");
+        const wpDiagnostics = await checkWebPagesWithTsc(
+          webPageTargets,
+          hydratedSnapshot.rawNodes,
+        );
+        for (const [pageId, diags] of Object.entries(wpDiagnostics)) {
+          for (const d of diags) {
+            const targetPrefix = d.targetLabel ? `${d.targetLabel} ` : "";
+            addNodeError(
+              pageId,
+              `${targetPrefix}TypeScript TS${d.code} (Line ${d.bodyLine}:${d.column}): ${d.message}`,
+            );
           }
         }
       }

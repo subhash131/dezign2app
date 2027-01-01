@@ -203,6 +203,40 @@ export function collectHookCallbackTypeImports(
   return `import type { ${Array.from(names).sort().join(", ")} } from "@workspace/types";\n`;
 }
 
+/**
+ * Collects custom PascalCase type names referenced by `variable` steps in `actionSteps`
+ * (including nested `condition`, `try_catch`, and `loop` branches) and emits a
+ * `import type { ... } from "@workspace/types";` statement for any not already in `existingSource`.
+ */
+export function collectActionStepTypeImports(
+  steps: FrontendActionStepDraft[] | undefined,
+  existingSource: string = "",
+): string {
+  const names = new Set<string>();
+  const visit = (list: FrontendActionStepDraft[] | undefined) => {
+    if (!Array.isArray(list)) return;
+    for (const s of list) {
+      if (!s) continue;
+      if (s.type === "variable" && typeof s.variableDataType === "string" && s.variableDataType.trim()) {
+        const matches = s.variableDataType.match(/\b[A-Z][A-Za-z0-9_$]*\b/g) || [];
+        for (const ident of matches) {
+          if (BUILTIN_TS_TYPE_NAMES.has(ident)) continue;
+          if (new RegExp(`\\b${ident}\\b`).test(existingSource)) continue;
+          names.add(ident);
+        }
+      }
+      if (s.thenSteps) visit(s.thenSteps);
+      if (s.elseSteps) visit(s.elseSteps);
+      if (s.trySteps) visit(s.trySteps);
+      if (s.catchSteps) visit(s.catchSteps);
+      if (s.loopSteps) visit(s.loopSteps);
+    }
+  };
+  visit(steps);
+  if (names.size === 0) return "";
+  return `import type { ${Array.from(names).sort().join(", ")} } from "@workspace/types";\n`;
+}
+
 export function buildHooksContextType(
   callbacks: HookCallCallbackDescriptor[],
 ): string {
