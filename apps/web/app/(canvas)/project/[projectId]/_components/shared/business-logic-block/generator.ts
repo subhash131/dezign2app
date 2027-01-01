@@ -3,11 +3,21 @@ import {
   PublishedEventInfo,
   TableSchemaInfo,
   DbOperationParamInfo,
+  BusinessLogicContextType,
+  AuthHookGenContext,
+  ImportedTransformerItem,
 } from "./types";
 import { toVarName, toPascalCase, toTopicKey } from "./utils";
 import { CanvasEntityColumn } from "@workspace/canvas/types";
 import { log } from "@/lib/logger";
-import { generateDefaultTransformerCode } from "@/lib/utils/transformerCodeGenerator";
+import {
+  generateDefaultTransformerCode,
+  type TransformerPackageImportLike,
+} from "@/lib/utils/transformerCodeGenerator";
+import {
+  useAiModelStore,
+  type AiLlmRequestConfig,
+} from "@/lib/stores/aiModelStore";
 
 export interface GenerateEndpointCodeParams {
   prompt?: string;
@@ -21,8 +31,13 @@ export interface GenerateEndpointCodeParams {
     rawJson?: string;
   };
 
+  // Tracking & Model Config
+  projectId?: string;
+  nodeId?: string;
+  llmConfig?: AiLlmRequestConfig;
+
   // Database Operation Context Props
-  contextType?: "endpoint" | "db_operation" | "transformer" | "langgraph";
+  contextType?: BusinessLogicContextType;
   dbType?: string;
   tableName?: string;
   tableSchema?: {
@@ -47,6 +62,39 @@ export interface GenerateEndpointCodeParams {
       mode?: "offset" | "cursor";
     };
   };
+
+  // Transformer Context Props
+  functionName?: string;
+  isAsync?: boolean;
+  inputTypeName?: string;
+  outputTypeName?: string;
+  inputSchema?: Array<{
+    name: string;
+    type?: string;
+    required?: boolean;
+    description?: string;
+  }>;
+  returnSchema?: Array<{
+    name: string;
+    type?: string;
+    required?: boolean;
+    description?: string;
+  }>;
+  packageImports?: TransformerPackageImportLike[];
+  importedTransformers?: ImportedTransformerItem[];
+
+  // Auth Hook Context Props
+  authHook?: AuthHookGenContext;
+
+  // Middleware Context Props
+  middlewareName?: string;
+
+  // LangGraph Route Hook Context Props
+  langGraphPhase?: "pre_invoke" | "post_invoke";
+  stateChannels?: Array<{ key: string; type?: string; reducer?: string }>;
+  payloadMapping?: Record<string, string>;
+  responseOutputMode?: string;
+  responseFields?: string[];
 }
 
 /**
@@ -345,43 +393,56 @@ export function generateSyncedEndpointCode({
   return lines.join("\n");
 }
 
-export async function generateCodeWithAI(params: GenerateEndpointCodeParams): Promise<string> {
-  log("[generateCodeWithAI] Requesting code generation with params:", {
-    contextType: params.contextType,
-    dbType: params.dbType,
-    tableName: params.tableName,
-    method: params.endpointMethod,
-    path: params.endpointPath,
-    promptLength: params.prompt?.length || 0,
-    hasCrud: (params.crudConfig?.length || 0) > 0,
-  });
+export function generateSyncedAuthHookCode(
+  params: GenerateEndpointCodeParams,
+): string {
+  const hook = params.authHook;
+  const promptText = params.prompt?.trim();
+  const promptComment = promptText
+    ? `// ${promptText.split("\n").join("\n  // ")}\n  `
+    : "";
 
-  try {
-    const res = await fetch("/api/generate-code", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(params),
-    });
-
-    log("[generateCodeWithAI] API Response status:", res.status, res.statusText);
-
-    if (res.ok) {
-      const data = await res.json();
-      log("[generateCodeWithAI] Received JSON response source:", data.source || "unknown");
-      if (data.code && typeof data.code === "string" && data.code.trim()) {
-        return data.code.trim();
-      }
-    } else {
-      const errText = await res.text();
-      log.error("[generateCodeWithAI] API route returned error:", res.status, errText);
+  if (hook?.hookType === "endpoint") {
+    const path = hook.event || "/sign-up";
+    if (hook.phase === "before") {
+      return `if (ctx.path === "${path}") {\n  ${promptComment}if (!ctx.body) {\n    throw new APIError("BAD_REQUEST", { message: "Invalid payload" });\n  }\n}`;
     }
-  } catch (err) {
-    log.warn("[generateCodeWithAI] Request failed with exception, falling back to deterministic generator:", err);
+    return `if (ctx.path === "${path}") {\n  ${promptComment}const newSession = ctx.context.newSession;\n  if (newSession) {\n    ctx.context.runInBackground(async () => {\n      // Execute background side-effects\n    });\n  }\n}`;
   }
 
-  // Fallback to deterministic code generator
+  const model = hook?.model || "user";
+  const op = hook?.operation || "create";
+  const phase = hook?.phase || "after";
+  if (phase === "before") {
+    return `async (${model}, ctx) => {\n  ${promptComment}return { data: { ...${model} } };\n}`;
+  }
+  return `async (${model}, ctx) => {\n  ${promptComment}// Perform post-${op} side effects for ${model}\n}`;
+}
+
+export function generateSyncedMiddlewareCode(
+  params: GenerateEndpointCodeParams,
+): string {
+  const promptText = params.prompt?.trim();
+  const comment = promptText
+    ? `// Middleware Spec: ${promptText.split("\n").join("\n// ")}\n`
+    : "";
+  return `${comment}const response = await next();\nreturn response;`;
+}
+
+export function generateSyncedLangGraphHookCode(
+  params: GenerateEndpointCodeParams,
+): string {
+  const promptText = params.prompt?.trim();
+  const comment = promptText
+    ? `// ${promptText.split("\n").join("\n// ")}\n`
+    : "";
+  if (params.langGraphPhase === "post_invoke") {
+    return `${comment}if (!result) {\n  return res.status(500).json({ error: "Graph execution produced no result" });\n}`;
+  }
+  return `${comment}if (!state) {\n  return res.status(400).json({ error: "Invalid graph input state" });\n}`;
+}
+
+export function resolveFallbackCode(params: GenerateEndpointCodeParams): string {
   if (
     params.contextType === "db_operation" ||
     params.dbType ||
@@ -395,12 +456,105 @@ export async function generateCodeWithAI(params: GenerateEndpointCodeParams): Pr
   if (params.contextType === "transformer") {
     log("[generateCodeWithAI] Executing client-side deterministic fallback generator for transformer");
     return generateDefaultTransformerCode({
+      functionName: params.functionName,
       prompt: params.prompt,
-      inputSchema: params.requestBody?.fields,
+      inputSchema: params.inputSchema || params.requestBody?.fields,
+      returnSchema: params.returnSchema,
+      outputTypeName: params.outputTypeName,
+      packageImports: params.packageImports,
+      importedTransformers: params.importedTransformers,
     });
+  }
+
+  if (params.contextType === "auth_hook" || params.authHook) {
+    log("[generateCodeWithAI] Executing client-side deterministic fallback generator for auth hook");
+    return generateSyncedAuthHookCode(params);
+  }
+
+  if (params.contextType === "middleware") {
+    log("[generateCodeWithAI] Executing client-side deterministic fallback generator for middleware");
+    return generateSyncedMiddlewareCode(params);
+  }
+
+  if (params.contextType === "langgraph" || params.langGraphPhase) {
+    log("[generateCodeWithAI] Executing client-side deterministic fallback generator for LangGraph route");
+    return generateSyncedLangGraphHookCode(params);
   }
 
   log("[generateCodeWithAI] Executing client-side deterministic fallback generator for endpoint");
   return generateSyncedEndpointCode(params);
+}
+
+export interface GenerateCodeResult {
+  code: string;
+  source: string;
+  isFallback: boolean;
+}
+
+export async function generateCodeWithAIResult(
+  params: GenerateEndpointCodeParams,
+): Promise<GenerateCodeResult> {
+  const activeLlmConfig =
+    params.llmConfig ??
+    (typeof window !== "undefined"
+      ? useAiModelStore.getState().getActiveLlmConfig()
+      : undefined);
+
+  const payload: GenerateEndpointCodeParams = {
+    ...params,
+    ...(activeLlmConfig ? { llmConfig: activeLlmConfig } : {}),
+  };
+
+  log("[generateCodeWithAI] Requesting code generation with params:", {
+    contextType: payload.contextType,
+    dbType: payload.dbType,
+    tableName: payload.tableName,
+    functionName: payload.functionName,
+    method: payload.endpointMethod,
+    path: payload.endpointPath,
+    promptLength: payload.prompt?.length || 0,
+    hasCrud: (payload.crudConfig?.length || 0) > 0,
+  });
+
+  try {
+    const res = await fetch("/api/generate-code", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+
+    log("[generateCodeWithAI] API Response status:", res.status, res.statusText);
+
+    if (res.ok) {
+      const data = await res.json();
+      const source = typeof data.source === "string" ? data.source : "unknown";
+      log("[generateCodeWithAI] Received JSON response source:", source);
+      if (data.code && typeof data.code === "string" && data.code.trim()) {
+        return {
+          code: data.code.trim(),
+          source,
+          isFallback: source.includes("fallback"),
+        };
+      }
+    } else {
+      const errText = await res.text();
+      log.error("[generateCodeWithAI] API route returned error:", res.status, errText);
+    }
+  } catch (err) {
+    log.warn("[generateCodeWithAI] Request failed with exception, falling back to deterministic generator:", err);
+  }
+
+  return {
+    code: resolveFallbackCode(payload),
+    source: "client-fallback",
+    isFallback: true,
+  };
+}
+
+export async function generateCodeWithAI(params: GenerateEndpointCodeParams): Promise<string> {
+  const result = await generateCodeWithAIResult(params);
+  return result.code;
 }
 
