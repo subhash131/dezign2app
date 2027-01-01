@@ -35,7 +35,7 @@ import { LogicSection } from "./LogicSection";
 import { ReturnSchemaSection } from "./ReturnSchemaSection";
 import { TransformerDependenciesSection } from "./TransformerDependenciesSection";
 import { TransformerPackageImportsSection } from "./TransformerPackageImportsSection";
-import { TransformerTestingSection } from "./TransformerTestingSection";
+import { TransformerTestingSection, type TestableImportedTransformer } from "./TransformerTestingSection";
 import { TransformerTestCase } from "@workspace/canvas";
 import { syncPackageTypesToCanvas } from "@/lib/stores/backendCanvas/packageTypesSync";
 import { inferReturnSchemaFromCode } from "@/lib/utils/inferReturnSchema";
@@ -240,6 +240,33 @@ const TransformerConfigContent: React.FC<
     }
     return items;
   }, [importedTransformerIds, allNodes, scope, node.id, functionName]);
+
+  const importedTransformersForTesting = React.useMemo<TestableImportedTransformer[]>(() => {
+    if (importedTransformerIds.length === 0) return [];
+    const items: TestableImportedTransformer[] = [];
+    for (const tId of importedTransformerIds) {
+      const found = allNodes.find(
+        (n) =>
+          n.type === "transformer" &&
+          (n.id === tId || n.data?.functionName === tId || n.data?.label === tId),
+      );
+      if (!found) continue;
+      const d = found.data || {};
+      const fnName = toVarName(d.functionName || d.label || "transformData");
+      const targetImports = Array.isArray(d.importedTransformerIds) ? d.importedTransformerIds : [];
+      const isCircular =
+        targetImports.includes(node.id) || targetImports.includes(functionName);
+      items.push({
+        name: fnName,
+        code: d.code || "",
+        isAsync: Boolean(d.isAsync),
+        inputSchema: d.inputSchema || [],
+        packageImports: d.packageImports || [],
+        isCircular,
+      });
+    }
+    return items;
+  }, [importedTransformerIds, allNodes, node.id, functionName]);
 
   const inputSchemaMode: RequestBodyMode =
     data.inputSchemaMode ??
@@ -1207,6 +1234,7 @@ const TransformerConfigContent: React.FC<
             isAsync={Boolean(data.isAsync)}
             inputSchema={inputSchema}
             packageImports={packageImports}
+            importedTransformers={importedTransformersForTesting}
             testCases={transformerTestCases}
             onSaveTestCase={(tc: TransformerTestCase) => {
               if (!projectId) return;

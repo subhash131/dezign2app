@@ -24,6 +24,7 @@ import {
   getEnvKeyForProvider,
   applyAgentStateUpdates,
 } from "./state";
+import { transpileTypeScriptForBrowser } from "@/lib/utils/transpileTypeScriptBrowser";
 import type {
   BrowserLLMStreamBatch,
   ConnectedToolInfo,
@@ -539,7 +540,8 @@ export async function executeBrowserAgentNode(
   } else {
     // If custom code was configured on this node, execute it
     if (agentData.customCode?.body?.trim()) {
-      const runner = new Function("state", "clone", agentData.customCode.body);
+      const { jsCode } = transpileTypeScriptForBrowser(agentData.customCode.body);
+      const runner = new Function("state", "clone", jsCode);
       const res = await runner(state, clone);
       if (res && typeof res === "object") {
         Object.assign(outputDelta, res);

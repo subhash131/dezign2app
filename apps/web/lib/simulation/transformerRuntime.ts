@@ -8,6 +8,7 @@ import type {
   TransformerParameter,
   TransformerRefCanvasNode,
 } from "@workspace/canvas";
+import { buildTranspiledTransformerBody } from "@/lib/utils/transpileTypeScriptBrowser";
 
 export type StepStateValue =
   | string
@@ -328,18 +329,15 @@ export async function runTransformer(params: {
     throw new Error(`Transformer "${name}" has an empty function body.`);
   }
 
-  const inputKeys = Object.keys(inputs).filter((k) =>
-    /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k),
-  );
-  const destructureLine =
-    inputKeys.length > 0 ? `const { ${inputKeys.join(", ")} } = inputs;\n` : "";
+  const body = buildTranspiledTransformerBody({
+    code,
+    functionName: name,
+    inputsVarName: "inputs",
+    inputKeys: Object.keys(inputs),
+    awaitCall: true,
+  });
 
-  const runner = new AsyncFunction(
-    "inputs",
-    "state",
-    "clone",
-    `${destructureLine}${code}`,
-  );
+  const runner = new AsyncFunction("inputs", "state", "clone", body);
 
   return (await runner(inputs, state, cloneFn)) as StepStateValue;
 }

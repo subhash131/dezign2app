@@ -51,6 +51,10 @@ import {
 } from "./stepExecutor";
 import { normalizeInlineSourceForCompiler } from "@/lib/compiler/variableValueUtils";
 import type { LangGraphNodePipelineStep } from "@workspace/canvas";
+import {
+  transpileTypeScriptExpression,
+  transpileTypeScriptForBrowser,
+} from "@/lib/utils/transpileTypeScriptBrowser";
 
 export interface ExecuteAgentNodeParams {
   node: LangGraphCanvasNode;
@@ -766,7 +770,8 @@ export async function executeAgentNode(
     if (!codeBody?.trim()) return;
     addLog("info", `Executing step "${stepLabel}" (Custom Code)`);
     try {
-      const runner = new Function("state", "clone", codeBody);
+      const { jsCode } = transpileTypeScriptForBrowser(codeBody);
+      const runner = new Function("state", "clone", jsCode);
       const res = await runner(state, clone);
       if (res && typeof res === "object") {
         Object.assign(outputDelta, res);
@@ -1003,6 +1008,7 @@ export async function executeAgentNode(
       // Execute reducer:
       if (targetChannel?.customReducerCode) {
         try {
+          const jsExpr = transpileTypeScriptExpression(targetChannel.customReducerCode);
           const fn = new Function(
             "prev",
             "next",
@@ -1012,7 +1018,7 @@ export async function executeAgentNode(
             "AIMessage",
             "BaseMessage",
             `"use strict";
-            const customFn = (${targetChannel.customReducerCode});
+            const customFn = (${jsExpr});
             if (typeof customFn === "function") {
               return customFn(prev, next, state);
             }
