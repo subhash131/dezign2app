@@ -1340,9 +1340,10 @@ export const auditCanvasErrorsTool = tool(
         const rhDiagnostics = await checkNodeReducersAndHooksWithTsc(reducerHookTargets);
         for (const [nId, diags] of Object.entries(rhDiagnostics)) {
           for (const d of diags) {
+            const targetPrefix = d.targetLabel ? `${d.targetLabel} ` : "";
             addNodeError(
               nId,
-              `TypeScript TS${d.code} (Line ${d.bodyLine}:${d.column}): ${d.message}`,
+              `${targetPrefix}TypeScript TS${d.code} (Line ${d.bodyLine}:${d.column}): ${d.message}`,
             );
           }
         }

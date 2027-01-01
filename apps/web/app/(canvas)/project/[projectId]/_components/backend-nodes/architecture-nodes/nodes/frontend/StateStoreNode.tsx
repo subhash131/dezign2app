@@ -36,6 +36,7 @@ import {
   getSimulationNodeBorderClass,
 } from "../../common";
 import { buildReducerFileContent } from "@/lib/utils/tsDiagnosticsService";
+import { type TsDiagnosticItem } from "@/lib/stores/transformerDiagnosticsStore";
 import { useNodeCodeDiagnostics } from "../../../../shared/business-logic-block/hooks/useTypeScriptDiagnostics";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
@@ -207,6 +208,16 @@ export const StateStoreNode = ({
     nodeId: id,
     snippets: reducerSnippets,
   });
+  const diagnosticsByFieldKey = useMemo(() => {
+    const map = new Map<string, TsDiagnosticItem[]>();
+    for (const diag of reducerDiagnostics) {
+      if (!diag.snippetKey) continue;
+      const list = map.get(diag.snippetKey) ?? [];
+      list.push(diag);
+      map.set(diag.snippetKey, list);
+    }
+    return map;
+  }, [reducerDiagnostics]);
   const hasTypeError = reducerDiagnostics.length > 0;
 
   const hasErrors = isDuplicateStoreName || duplicateFieldIds.size > 0 || hasTypeError;
@@ -908,6 +919,8 @@ export const StateStoreNode = ({
           ) : (
             data.fields.map((f) => {
               const isDupe = duplicateFieldIds.has(f.id);
+              const fieldDiagnostics = diagnosticsByFieldKey.get(`field-${f.id || f.name}`) ?? [];
+              const hasFieldTsError = fieldDiagnostics.length > 0;
               const isEditingField = editingFieldId === f.id;
               const cleanFieldBaseType = (f.type || "").replace(/\[\]$/, "").trim();
               const isFieldArray = Boolean(
@@ -959,7 +972,10 @@ export const StateStoreNode = ({
                 return (
                   <div
                     key={f.id}
-                    className="flex flex-col gap-2 p-2.5 rounded-lg bg-secondary/80 border border-indigo-500/50 shadow-md nodrag relative"
+                    className={cn(
+                      "flex flex-col gap-2 p-2.5 rounded-lg bg-secondary/80 border shadow-md nodrag relative",
+                      hasFieldTsError ? "border-destructive/60" : "border-indigo-500/50",
+                    )}
                     onClick={(e) => e.stopPropagation()}
                   >
                     {/* Left target handle preserved during editing so edges don't break */}
@@ -1112,9 +1128,23 @@ export const StateStoreNode = ({
 
                     {/* Reducer & Actions breakdown */}
                     <div className="p-1.5 rounded bg-background/60 border border-border/30 text-[8px] font-mono text-muted-foreground flex flex-col gap-0.5">
-                      <div className="flex items-center gap-1 text-foreground/80 font-semibold">
-                        <GitMerge size={9} className="text-indigo-400 shrink-0" />
-                        <span>Reducer: <code className="text-indigo-400">{reducerName}</code></span>
+                      <div className="flex items-center justify-between gap-1 text-foreground/80 font-semibold">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <GitMerge size={9} className="text-indigo-400 shrink-0" />
+                          <span className="truncate">Reducer: <code className="text-indigo-400">{reducerName}</code></span>
+                        </div>
+                        {hasFieldTsError && (
+                          <span
+                            className="flex items-center gap-0.5 text-[7px] font-mono px-1 py-0.2 rounded font-bold bg-destructive/15 text-destructive border border-destructive/30 uppercase tracking-wide shrink-0"
+                            title={fieldDiagnostics
+                              .slice(0, 3)
+                              .map((d) => `TS${d.code} (L${d.bodyLine}): ${d.message}`)
+                              .join("\n")}
+                          >
+                            <AlertTriangle size={8} />
+                            TS Error ({fieldDiagnostics.length})
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-1 flex-wrap pt-0.5">
                         <span className="text-muted-foreground/60">Actions:</span>
@@ -1134,7 +1164,8 @@ export const StateStoreNode = ({
                   key={f.id}
                   className={cn(
                     "relative flex items-center justify-between bg-secondary/40 hover:bg-secondary/70 pr-2 pl-3  py-1.5 rounded-lg text-[10px] font-mono border border-border/40 group transition-all nodrag",
-                    isDupe && "border-destructive/40 bg-destructive/10 text-destructive",
+                    (isDupe || hasFieldTsError) && "border-destructive/40 bg-destructive/10",
+                    isDupe && "text-destructive",
                   )}
                 >
                   {/* Left target handle: connects Type from TypesNode, or action/trigger that mutates this state variable via its reducer */}
@@ -1206,6 +1237,19 @@ export const StateStoreNode = ({
                       <GitMerge className="w-2.5 h-2.5" />
                       <span>{supportedActions.length} actions</span>
                     </Badge>
+
+                    {hasFieldTsError && (
+                      <span
+                        className="flex items-center gap-0.5 text-[7px] font-mono px-1 py-0.2 rounded font-bold bg-destructive/15 text-destructive border border-destructive/30 uppercase tracking-wide shrink-0"
+                        title={fieldDiagnostics
+                          .slice(0, 3)
+                          .map((d) => `TS${d.code} (L${d.bodyLine}): ${d.message}`)
+                          .join("\n")}
+                      >
+                        <AlertTriangle size={8} />
+                        TS Error ({fieldDiagnostics.length})
+                      </span>
+                    )}
 
 
                   </div>

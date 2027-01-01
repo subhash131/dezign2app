@@ -13,6 +13,7 @@ export interface TransformerTsDiagnostic {
   line: number;
   bodyLine: number;
   column: number;
+  targetLabel?: string;
 }
 
 interface SchemaField {
@@ -678,6 +679,7 @@ export async function checkNodeReducersAndHooksWithTsc(
 ): Promise<Record<string, TransformerTsDiagnostic[]>> {
   const snippets: Array<{
     nodeId: string;
+    targetLabel: string;
     fileName: string;
     fullFileContent: string;
     headerLineCount: number;
@@ -708,6 +710,7 @@ export async function checkNodeReducersAndHooksWithTsc(
           allPackages.push(...built.packageImports);
           snippets.push({
             nodeId: node.nodeId,
+            targetLabel: `state "${String(f.name || f.id || "unnamed")}"`,
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_f_${String(f.id || f.name || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
             fullFileContent: built.fullFileContent,
             headerLineCount: built.headerLineCount,
@@ -727,6 +730,7 @@ export async function checkNodeReducersAndHooksWithTsc(
           });
           snippets.push({
             nodeId: node.nodeId,
+            targetLabel: `hook "${String(h.name || h.id || "useCustomHook")}"`,
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_h_${String(h.id || h.name || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
             ...built,
             isReducer: false,
@@ -758,6 +762,7 @@ export async function checkNodeReducersAndHooksWithTsc(
           allPackages.push(...built.packageImports);
           snippets.push({
             nodeId: node.nodeId,
+            targetLabel: `channel "${String(ch.key || "unnamed")}"`,
             fileName: `${node.nodeId.replace(/[^A-Za-z0-9_-]/g, "_")}_ch_${String(ch.key || snippets.length).replace(/[^A-Za-z0-9_-]/g, "_")}.ts`,
             fullFileContent: built.fullFileContent,
             headerLineCount: built.headerLineCount,
@@ -776,13 +781,14 @@ export async function checkNodeReducersAndHooksWithTsc(
   const results: Record<string, TransformerTsDiagnostic[]> = {};
   const fileToMeta = new Map<
     string,
-    { nodeId: string; headerLineCount: number; isReducer: boolean }
+    { nodeId: string; targetLabel: string; headerLineCount: number; isReducer: boolean }
   >();
 
   try {
     for (const s of snippets) {
       fileToMeta.set(s.fileName, {
         nodeId: s.nodeId,
+        targetLabel: s.targetLabel,
         headerLineCount: s.headerLineCount,
         isReducer: s.isReducer,
       });
@@ -846,6 +852,7 @@ export async function checkNodeReducersAndHooksWithTsc(
         line,
         bodyLine: Math.max(1, line - meta.headerLineCount),
         column: Number(colStr),
+        targetLabel: meta.targetLabel,
       });
       results[meta.nodeId] = list;
     }
