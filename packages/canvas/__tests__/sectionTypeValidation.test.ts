@@ -661,3 +661,193 @@ describe("Studio tree StateStore residue & missing field validation", () => {
     expect(pageMismatches).toHaveLength(2);
   });
 });
+
+describe("hook_call setter empty literal validation", () => {
+  const makeLocalHooks = (valueType: string) => [
+    {
+      id: "hook-1",
+      name: "chatInput",
+      hookType: "useState" as const,
+      valueType,
+      setterName: "setChatInput",
+      initialValue: '""',
+    },
+  ];
+
+  const makeHookCallStep = (value: string) => [
+    {
+      id: "step-1",
+      order: 1,
+      type: "hook_call",
+      hookNodeId: "local:section:sec-main",
+      hookId: "hook-1",
+      hookName: "chatInput",
+      hookCallMode: "setter",
+      hookSetterName: "setChatInput",
+      hookValueSource: { kind: "literal" as const, value },
+    },
+  ];
+
+  it("allows empty literal string when resetting string, union-with-string, or untyped useState hooks", () => {
+    for (const valueType of ["string", "string | null", "string | undefined", "any", ""]) {
+      const mismatches = getActionStepTypeMismatches(
+        makeHookCallStep(""),
+        [],
+        {
+          sectionId: "sec-main",
+          sectionName: "Main",
+          actionName: "handleChatSubmit",
+          localHooks: makeLocalHooks(valueType),
+        },
+      );
+      expect(mismatches).toEqual([]);
+    }
+  });
+
+  it("still flags empty literal value for non-string useState types like number, boolean, and arrays", () => {
+    for (const valueType of ["number", "boolean", "string[]"]) {
+      const mismatches = getActionStepTypeMismatches(
+        makeHookCallStep(""),
+        [],
+        {
+          sectionId: "sec-main",
+          sectionName: "Main",
+          actionName: "handleChatSubmit",
+          localHooks: makeLocalHooks(valueType),
+        },
+      );
+      expect(mismatches).toHaveLength(1);
+      expect(mismatches[0]!.message).toContain(
+        `has an empty literal value (expected ${valueType})`,
+      );
+    }
+  });
+});
+
+describe("state_mutation reducer action & value mapping validation", () => {
+  const storeNode: BackendNode = {
+    id: "store-app",
+    type: "state_store",
+    fractionalIndex: "a0",
+    position: { x: 0, y: 0 },
+    data: {
+      label: "useAppStore",
+      storeName: "useAppStore",
+      fields: [
+        {
+          id: "f-sending",
+          name: "isSending",
+          type: "boolean",
+          reducer: "isSending_reducer",
+          actions: ["set", "toggle", "reset"],
+        },
+        {
+          id: "f-messages",
+          name: "messages",
+          type: "ChatMessage[][]",
+          isArray: true,
+          reducer: "messages_reducer",
+          actions: ["append", "set", "reset"],
+        },
+        {
+          id: "f-flat-messages",
+          name: "flatMessages",
+          type: "ChatMessage[]",
+          isArray: true,
+          reducer: "flatMessages_reducer",
+          customReducerCode: `(prev, next) => { if (next?.action === "push_msg") return [...prev, next.payload]; return prev; }`,
+        },
+      ],
+    },
+  };
+
+  it("flags missing/unsupported reducer action and incompatible state_var or literal mappings", () => {
+    const mismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "step-var",
+          order: 1,
+          type: "variable",
+          outputVariable: "userMsg",
+          variableType: "ChatMessage",
+          variableSource: { kind: "literal", value: "{}" },
+        },
+        {
+          id: "step-bool-bad",
+          order: 2,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-app",
+          stateKey: "isSending",
+          stateActionName: "unknown_action",
+          stateValueSource: { kind: "literal", value: "not-a-bool" },
+        },
+        {
+          id: "step-msg-bad",
+          order: 3,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-app",
+          stateKey: "messages",
+          stateActionName: "append",
+          stateValueSource: { kind: "state_var", sourceType: "local", stateKey: "userMsg" },
+        },
+        {
+          id: "step-custom-bad",
+          order: 4,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-app",
+          stateKey: "flatMessages",
+          stateActionName: "set",
+          stateValueSource: { kind: "state_var", sourceType: "local", stateKey: "userMsg" },
+        },
+      ],
+      [storeNode],
+      { actionName: "handleSend" },
+    );
+
+    expect(mismatches.some((m) => m.stepId === "step-bool-bad" && m.message.includes('unsupported action "unknown_action"'))).toBe(true);
+    expect(mismatches.some((m) => m.stepId === "step-bool-bad" && m.message.includes("expects boolean"))).toBe(true);
+    expect(mismatches.some((m) => m.stepId === "step-msg-bad" && m.message.includes('incompatible target type "ChatMessage[][]"'))).toBe(true);
+    expect(mismatches.some((m) => m.stepId === "step-custom-bad" && m.message.includes('unsupported action "set"'))).toBe(true);
+  });
+
+  it("passes valid reducer action and compatible variable/valueless mappings", () => {
+    const mismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "step-var",
+          order: 1,
+          type: "variable",
+          outputVariable: "userMsg",
+          variableType: "ChatMessage",
+          variableSource: { kind: "literal", value: "{}" },
+        },
+        {
+          id: "step-bool-ok",
+          order: 2,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-app",
+          stateKey: "isSending",
+          stateActionName: "toggle",
+        },
+        {
+          id: "step-custom-ok",
+          order: 3,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-app",
+          stateKey: "flatMessages",
+          stateActionName: "push_msg",
+          stateValueSource: { kind: "state_var", sourceType: "local", stateKey: "userMsg" },
+        },
+      ],
+      [storeNode],
+      { actionName: "handleSend" },
+    );
+
+    expect(mismatches).toEqual([]);
+  });
+});

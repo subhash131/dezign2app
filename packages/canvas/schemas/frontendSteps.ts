@@ -4,7 +4,11 @@ export const eventTargetRefSchema = z.enum(["currentTarget", "target", "event"])
 
 export const frontendFieldSourceSchema = z
   .discriminatedUnion("kind", [
-    z.object({ kind: z.literal("literal"), value: z.string() }),
+    z
+      .object({ kind: z.literal("literal"), value: z.string() })
+      .describe(
+        "Static literal value (pass value: '' to clear/reset a string state variable; do not wrap string literals in extra quotes).",
+      ),
     z
       .object({
         kind: z.literal("state_var"),
@@ -144,14 +148,39 @@ const leafStepSchemas = [
   z.object({
     ...baseStepFields,
     type: z.literal("state_mutation"),
-    stateTargetKind: z.enum(["local", "store"]).optional(),
-    stateStoreNodeId: z.string().optional(),
-    stateKey: z.string().optional(),
-    stateUpdateType: z.string().optional(),
-    stateReducerName: z.string().optional(),
-    stateActionName: z.string().optional(),
-    stateTargetFieldId: z.string().optional(),
-    stateValueSource: frontendFieldSourceSchema.optional(),
+    stateTargetKind: z
+      .enum(["local", "store"])
+      .optional()
+      .describe("Target state scope: 'store' for shared StateStoreNode or 'local' for component/page state"),
+    stateStoreNodeId: z
+      .string()
+      .optional()
+      .describe("Target StateStoreNode ID when stateTargetKind is 'store'"),
+    stateKey: z
+      .string()
+      .optional()
+      .describe("Target field name in the StateStoreNode (or local state key)"),
+    stateUpdateType: z
+      .string()
+      .optional()
+      .describe("Mutation operation / dispatch action (should match stateActionName for store targets)"),
+    stateReducerName: z
+      .string()
+      .optional()
+      .describe("Target field's reducer name on the StateStoreNode (e.g. 'messages_reducer')"),
+    stateActionName: z
+      .string()
+      .optional()
+      .describe(
+        "Reducer action to dispatch for the target StateStoreNode field (e.g. 'set', 'replace', 'append', 'toggle', 'increment', 'reset', or custom action name)",
+      ),
+    stateTargetFieldId: z
+      .string()
+      .optional()
+      .describe("Target field ID on the StateStoreNode"),
+    stateValueSource: frontendFieldSourceSchema
+      .optional()
+      .describe("Value source assigned/dispatched to the target state field"),
   }),
   z.object({
     ...baseStepFields,

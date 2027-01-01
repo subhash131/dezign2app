@@ -1,6 +1,7 @@
 import {
   canUseHookInScope,
   isHookType,
+  resolveCanonicalStoreAction,
   toVarName,
   type HookItem,
 } from "@workspace/canvas";
@@ -408,8 +409,15 @@ export function configureStateMutationStep(
       ? "store"
       : "local";
 
-  let matchedStore = step.stateStoreNodeId
-    ? stores.find((n) => n.id === step.stateStoreNodeId)
+  const storeRef = typeof step.stateStoreNodeId === "string" ? step.stateStoreNodeId.trim() : "";
+  let matchedStore = storeRef
+    ? stores.find((n) => {
+        if (n.id === storeRef) return true;
+        const sName =
+          typeof n.data?.storeName === "string" ? n.data.storeName.trim().toLowerCase() : "";
+        const lbl = typeof n.data?.label === "string" ? n.data.label.trim().toLowerCase() : "";
+        return sName === storeRef.toLowerCase() || lbl === storeRef.toLowerCase();
+      })
     : undefined;
   if (!matchedStore && targetKind === "store") {
     matchedStore = stores[0];
@@ -426,12 +434,79 @@ export function configureStateMutationStep(
     true,
   );
 
+  let stateTargetFieldId = step.stateTargetFieldId;
+  let stateReducerName = step.stateReducerName;
+  const requestedAction =
+    (typeof step.stateActionName === "string" && step.stateActionName.trim()) ||
+    (typeof step.stateUpdateType === "string" && step.stateUpdateType.trim()) ||
+    undefined;
+  let resolvedAction = requestedAction || "set";
+
+  if (targetKind === "store" && matchedStore) {
+    const storeFields = Array.isArray(matchedStore.data?.fields)
+      ? (matchedStore.data.fields as Array<{
+          id?: string;
+          name?: string;
+          type?: string;
+          isArray?: boolean;
+          reducer?: string;
+          customReducerCode?: string;
+          actions?: string[];
+          reducerActions?: string[];
+        }>)
+      : [];
+    const storeActions = Array.isArray(matchedStore.data?.actions)
+      ? (matchedStore.data.actions as Array<{
+          id?: string;
+          name?: string;
+          targetFieldId?: string;
+          targetFieldName?: string;
+          actionType?: string;
+        }>)
+      : undefined;
+    const matchedField =
+      (stateTargetFieldId ? storeFields.find((f) => f.id === stateTargetFieldId) : undefined) ||
+      (stateKey
+        ? storeFields.find(
+            (f) => (f.name || "").trim().toLowerCase() === stateKey!.trim().toLowerCase(),
+          )
+        : undefined) ||
+      (storeFields.length === 1 ? storeFields[0] : undefined);
+
+    if (matchedField) {
+      if (!stateTargetFieldId && matchedField.id) {
+        stateTargetFieldId = matchedField.id;
+      }
+      if (matchedField.name) {
+        stateKey = matchedField.name;
+      }
+      if (!stateReducerName) {
+        stateReducerName =
+          matchedField.reducer || (matchedField.name ? `${matchedField.name}_reducer` : undefined);
+      }
+      const canonical = resolveCanonicalStoreAction(
+        requestedAction,
+        matchedField,
+        storeActions,
+        Boolean(normalizedValueSource),
+      );
+      if (canonical) {
+        resolvedAction = canonical;
+      } else if (requestedAction) {
+        resolvedAction = requestedAction;
+      }
+    }
+  }
+
   return {
     ...step,
     stateTargetKind: targetKind,
     ...(matchedStore ? { stateStoreNodeId: matchedStore.id } : {}),
+    ...(stateTargetFieldId ? { stateTargetFieldId } : {}),
+    ...(stateReducerName ? { stateReducerName } : {}),
     ...(stateKey ? { stateKey } : {}),
-    stateUpdateType: step.stateUpdateType || "set",
+    stateUpdateType: resolvedAction,
+    ...(targetKind === "store" ? { stateActionName: resolvedAction } : {}),
     ...(normalizedValueSource ? { stateValueSource: normalizedValueSource } : {}),
   };
 }
