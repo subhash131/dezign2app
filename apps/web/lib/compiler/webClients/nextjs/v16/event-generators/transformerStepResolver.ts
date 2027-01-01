@@ -455,6 +455,9 @@ export function resolveTransformerImports(
         if (step.elseSteps?.length) collectFromSteps(step.elseSteps);
         continue;
       }
+      if (step.type !== "transform") {
+        continue;
+      }
 
       const fnName = getTransformerFunctionName(step);
       const importPath =
@@ -778,6 +781,10 @@ export function renderTransformerInvocationList(
         }
         lines.push(`${indent}]);`);
       }
+      continue;
+    }
+
+    if (step.type !== "transform") {
       continue;
     }
 

@@ -1159,5 +1159,67 @@ describe("WebPageNode Action Transformer Step Compilation", () => {
       'role: ("role" in src && src.role === "user") ? "user" : ("role" in src && src.role === "assistant") ? "assistant" : ("role" in src && src.role === "system") ? "system" : "assistant"',
     );
   });
+
+  it("does not emit bogus `transform` imports or `await transform()` calls for non-transform steps nested inside try_catch", () => {
+    const eventItem: UIEventItem = {
+      id: "act-chat-submit",
+      name: "handleChatSubmit",
+      event: "submit",
+      actionSteps: [
+        {
+          id: "step-try-chat",
+          order: 1,
+          type: "try_catch",
+          catchErrorVariable: "err",
+          trySteps: [
+            {
+              id: "step-api-1",
+              order: 1,
+              type: "api_call",
+              endpointId: "ep-chat",
+            },
+            {
+              id: "step-mut-1",
+              order: 2,
+              type: "state_mutation",
+              stateTargetFieldName: "display",
+            },
+          ],
+          catchSteps: [
+            {
+              id: "step-mut-err",
+              order: 1,
+              type: "state_mutation",
+              stateTargetFieldName: "messages",
+            },
+            {
+              id: "step-notify-err",
+              order: 2,
+              type: "notification",
+              notificationMessage: "Failed",
+            },
+          ],
+        },
+      ],
+    };
+
+    const code = generateEventComponent(
+      "handleChatSubmit",
+      "submit",
+      "#",
+      "POST",
+      "HandlechatsubmitAction",
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      eventItem,
+    );
+    expect(code).not.toContain("@workspace/transformers");
+    expect(code).not.toContain("await transform()");
+    expect(code).not.toContain("import { transform }");
+  });
 });
 
