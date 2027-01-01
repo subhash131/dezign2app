@@ -70,7 +70,10 @@ export async function createTerminal(
       D2A_PARENT_PID: String(process.pid),
     },
     useConpty: true,
-    conptyInheritCursor: true, // prevents initial full-screen repaint flicker on Windows
+    // Disable cursor inheritance: true emits DSR (\x1b[6n]) and stalls ConPTY
+    // until a mounted xterm replies, causing queued startup writes (e.g. cd)
+    // to pile up and fail before the drawer opens.
+    conptyInheritCursor: false,
   });
 
   ptyProcess.onData((data: string) => {
@@ -91,7 +94,14 @@ export function writeTerminal(id: string, data: string): void {
 }
 
 export function resizeTerminal(id: string, cols: number, rows: number): void {
-  ptyMap.get(id)?.resize(cols, rows);
+  if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols <= 0 || rows <= 0) {
+    return;
+  }
+  try {
+    ptyMap.get(id)?.resize(Math.floor(cols), Math.floor(rows));
+  } catch (e) {
+    console.warn(`[terminal] Failed to resize pty ${id}:`, e);
+  }
 }
 
 export function killTerminal(id: string): void {
