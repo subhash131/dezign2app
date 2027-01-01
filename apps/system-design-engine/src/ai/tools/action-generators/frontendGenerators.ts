@@ -595,6 +595,7 @@ const addWebPageActionOutputSchema = z.object({
   stateStoreNodeId: z.string().optional(),
   stateKey: z.string().optional(),
   stateUpdateType: z.string().optional(),
+  stateActionName: z.string().optional(),
   stateValueSource: z.object({ kind: z.string() }).passthrough().optional(),
   hookNodeId: z.string().optional(),
   hookId: z.string().optional(),
@@ -640,6 +641,7 @@ const addWebPageActionIntentSchema = z
     stateStoreNodeId: z.string().optional(),
     stateKey: z.string().optional(),
     stateUpdateType: z.string().optional(),
+    stateActionName: z.string().optional(),
     method: z.string().optional(),
     route: z.string().optional(),
     websocketNodeId: z.string().optional(),
@@ -795,6 +797,9 @@ NEVER copy actions from other pages.`,
         ...(semantic?.stateUpdateType ?? intentArgs.stateUpdateType
           ? { stateUpdateType: semantic?.stateUpdateType ?? intentArgs.stateUpdateType }
           : {}),
+        ...(semantic?.stateActionName ?? intentArgs.stateActionName
+          ? { stateActionName: semantic?.stateActionName ?? intentArgs.stateActionName }
+          : {}),
         ...(resolvedStateValueSource
           ? { stateValueSource: resolvedStateValueSource }
           : { stateValueSource: { kind: "event_target", targetRef: "currentTarget", propPath: "value" } }),
@@ -839,6 +844,9 @@ NEVER copy actions from other pages.`,
         : {}),
       ...(semantic?.stateUpdateType ?? intentArgs.stateUpdateType
         ? { stateUpdateType: semantic?.stateUpdateType ?? intentArgs.stateUpdateType }
+        : {}),
+      ...(semantic?.stateActionName ?? intentArgs.stateActionName
+        ? { stateActionName: semantic?.stateActionName ?? intentArgs.stateActionName }
         : {}),
       ...(semantic?.stateValueSource ? { stateValueSource: semantic.stateValueSource } : {}),
       ...(matchedEp && !isLocalOrStateUpdate

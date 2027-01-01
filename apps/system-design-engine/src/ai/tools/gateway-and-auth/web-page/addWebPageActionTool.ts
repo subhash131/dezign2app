@@ -126,7 +126,19 @@ const addWebPageActionSchema = z.object({
   stateUpdateType: z
     .string()
     .optional()
-    .describe("State mutation type: 'set', 'append', 'prepend', 'remove', 'toggle', 'increment', 'decrement', 'reset'"),
+    .describe("State mutation type: 'set', 'replace', 'append', 'prepend', 'remove', 'toggle', 'increment', 'decrement', 'reset'"),
+  stateActionName: z
+    .string()
+    .optional()
+    .describe("Reducer action to dispatch for the target StateStoreNode field (e.g. 'set', 'replace', 'append', 'toggle', 'reset', or custom action name)"),
+  stateReducerName: z
+    .string()
+    .optional()
+    .describe("Target field's reducer name on the StateStoreNode"),
+  stateTargetFieldId: z
+    .string()
+    .optional()
+    .describe("Target field ID on the StateStoreNode"),
   stateValueSource: z
     .object({
       kind: z.enum([
@@ -522,7 +534,10 @@ export const addWebPageActionTool = tool(
         stateTargetKind: input.stateTargetKind || (input.stateStoreNodeId ? "store" : "local"),
         ...(input.stateStoreNodeId ? { stateStoreNodeId: input.stateStoreNodeId } : {}),
         ...(input.stateKey ? { stateKey: input.stateKey } : {}),
-        stateUpdateType: input.stateUpdateType || "set",
+        ...(input.stateTargetFieldId ? { stateTargetFieldId: input.stateTargetFieldId } : {}),
+        ...(input.stateReducerName ? { stateReducerName: input.stateReducerName } : {}),
+        ...(input.stateActionName ? { stateActionName: input.stateActionName } : {}),
+        ...(input.stateUpdateType ? { stateUpdateType: input.stateUpdateType } : {}),
         stateValueSource: (input.stateValueSource ?? {
           kind: "event_target",
           targetRef: defaultTargetRef,

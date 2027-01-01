@@ -29,6 +29,9 @@ import type { PipelineStepDraft } from "./types";
 import {
   extractEndpointPathParams,
   extractEndpointQueryParams,
+  isValuelessReducerAction,
+  resolveCanonicalStoreAction,
+  resolveStateStoreFieldActions,
 } from "./utils";
 
 export interface SectionTypeMismatch {
@@ -228,6 +231,25 @@ function hasAnySourceConfigured(src: unknown): src is { kind: string; [k: string
     typeof (src as { kind?: unknown }).kind === "string" &&
     ((src as { kind: string }).kind).trim().length > 0
   );
+}
+
+/**
+ * Returns true when an empty literal (`""`) is valid for the target hook valueType
+ * (e.g. resetting a `string`, `string | null`, `any`, or untyped state variable).
+ */
+function typeAllowsEmptyStringLiteral(expectedType: string): boolean {
+  const trimmed = expectedType.trim();
+  if (!trimmed) return true;
+  return splitTopLevelUnion(trimmed).some((part) => {
+    const norm = part.trim().toLowerCase();
+    return (
+      norm === "string" ||
+      norm === "any" ||
+      norm === "unknown" ||
+      norm === '""' ||
+      norm === "''"
+    );
+  });
 }
 
 function isObjectContainerSchemaType(typeName?: string): boolean {
@@ -681,6 +703,112 @@ function validatePrevResponseRef(params: {
   }
 }
 
+function parseTypeShape(rawType: string): { base: string; dims: number } {
+  let t = rawType.trim();
+  let dims = 0;
+  while (true) {
+    if (t.endsWith("[]")) {
+      dims += 1;
+      t = t.slice(0, -2).trim();
+      continue;
+    }
+    const arrMatch = t.match(/^Array<(.+)>$/i);
+    if (arrMatch && arrMatch[1]) {
+      dims += 1;
+      t = arrMatch[1].trim();
+      continue;
+    }
+    break;
+  }
+  const lower = t.toLowerCase();
+  if (lower === "array" || lower === "messages") {
+    dims = Math.max(1, dims);
+  }
+  return { base: lower, dims };
+}
+
+function isBaseTypeCompatible(actualBase: string, targetBase: string): boolean {
+  if (!actualBase || !targetBase) return true;
+  if (
+    actualBase === "any" ||
+    actualBase === "unknown" ||
+    targetBase === "any" ||
+    targetBase === "unknown"
+  ) {
+    return true;
+  }
+  if (actualBase === targetBase) return true;
+  if (targetBase === "array" || actualBase === "array") return true;
+  if (
+    (targetBase === "object" || targetBase === "json" || targetBase === "record") &&
+    !["string", "number", "boolean", "void", "null", "undefined"].includes(actualBase)
+  ) {
+    return true;
+  }
+  if (
+    (actualBase === "object" || actualBase === "json" || actualBase === "record") &&
+    !["string", "number", "boolean", "void", "null", "undefined"].includes(targetBase)
+  ) {
+    return true;
+  }
+  if (targetBase.includes("|")) {
+    return targetBase
+      .split("|")
+      .map((p) => p.trim())
+      .some((p) => isBaseTypeCompatible(actualBase, p));
+  }
+  return false;
+}
+
+function isStoreValueTypeCompatible(
+  actualType: string,
+  targetType: string,
+  actionOp: string,
+): boolean {
+  const actual = parseTypeShape(actualType);
+  const target = parseTypeShape(targetType);
+  if (
+    actual.base === "any" ||
+    actual.base === "unknown" ||
+    target.base === "any" ||
+    target.base === "unknown"
+  ) {
+    return true;
+  }
+
+  const op = actionOp.trim().toLowerCase();
+  if (op === "remove" || op === "filter" || op === "pop" || op === "reset" || op === "clear" || op === "toggle") {
+    return true;
+  }
+
+  const isAppendLikeOp =
+    op === "append" ||
+    op === "add" ||
+    op === "prepend" ||
+    op === "push" ||
+    op === "insert" ||
+    op.startsWith("append_") ||
+    op.startsWith("add_") ||
+    op.startsWith("prepend_") ||
+    op.startsWith("push_") ||
+    op.startsWith("insert_");
+  if (isAppendLikeOp) {
+    if (target.dims >= 1) {
+      const dimsOk = actual.dims === target.dims || actual.dims === target.dims - 1;
+      return dimsOk && isBaseTypeCompatible(actual.base, target.base);
+    }
+    return actual.dims === target.dims && isBaseTypeCompatible(actual.base, target.base);
+  }
+
+  if (
+    actual.dims !== target.dims &&
+    !(target.dims === 0 && (target.base === "object" || target.base === "json"))
+  ) {
+    return false;
+  }
+  return isBaseTypeCompatible(actual.base, target.base);
+}
+
 export function getActionStepTypeMismatches(
   steps: readonly (ActionStepInput | unknown)[],
   allNodes: readonly SectionValidationNode[],
@@ -709,6 +837,47 @@ export function getActionStepTypeMismatches(
   const endpoints = options?.endpoints;
   const priorSteps: ActionStepRecord[] = (options?.priorSteps || []).map(asActionStepRecord);
   let sawProducerStep = Boolean(options?.hasPriorProducerStep) || priorSteps.length > 0;
+
+  const declaredVarTypes = new Map<string, string>();
+  for (const ps of priorSteps) {
+    if (
+      ps.type === "variable" &&
+      typeof ps.outputVariable === "string" &&
+      ps.outputVariable.trim() &&
+      typeof ps.variableType === "string" &&
+      ps.variableType.trim()
+    ) {
+      declaredVarTypes.set(ps.outputVariable.trim(), ps.variableType.trim());
+    }
+  }
+  for (const lh of options?.localHooks || []) {
+    if (lh?.name && lh?.valueType) {
+      declaredVarTypes.set(lh.name.trim(), lh.valueType.trim());
+    }
+  }
+  for (const n of allNodes) {
+    if (n.type !== "webPage") continue;
+    const nData = readValidationNodeData(n);
+    const secs = Array.isArray(nData?.sections) ? nData.sections : [];
+    for (const sec of secs) {
+      const matchesSection =
+        (sectionId && sec.id === sectionId) ||
+        (actionId &&
+          Array.isArray(sec.actions) &&
+          sec.actions.some((a) => a?.id === actionId));
+      if (!matchesSection) continue;
+      for (const lh of Array.isArray(sec.localHooks) ? sec.localHooks : []) {
+        if (lh?.name && lh?.valueType && !declaredVarTypes.has(lh.name.trim())) {
+          declaredVarTypes.set(lh.name.trim(), lh.valueType.trim());
+        }
+      }
+      for (const st of Array.isArray(sec.stateObjects) ? sec.stateObjects : []) {
+        if (st?.name && st?.type && !declaredVarTypes.has(st.name.trim())) {
+          declaredVarTypes.set(st.name.trim(), normalizeTypeString(st.type, st.isArray));
+        }
+      }
+    }
+  }
 
   const readOrder = (v: unknown): number =>
     v && typeof v === "object" && "order" in v && typeof (v as { order?: unknown }).order === "number"
@@ -1120,7 +1289,118 @@ export function getActionStepTypeMismatches(
       sawProducerStep = true;
     } else if (stepType === "state_mutation") {
       const src = step.stateValueSource;
-      if (src?.kind === "literal" && (src.value === undefined || src.value === null || String(src.value).trim() === "")) {
+      const targetKind =
+        step.stateTargetKind === "store" || Boolean(step.stateStoreNodeId) ? "store" : "local";
+      const stateKey = typeof step.stateKey === "string" ? step.stateKey.trim() : "";
+      const rawActionName =
+        typeof step.stateActionName === "string" ? step.stateActionName.trim() : "";
+      const rawUpdateType =
+        typeof step.stateUpdateType === "string" ? step.stateUpdateType.trim() : "";
+      const op = rawActionName || rawUpdateType;
+
+      let targetFieldType: string | undefined;
+      if (targetKind === "store") {
+        const storeRef =
+          typeof step.stateStoreNodeId === "string" ? step.stateStoreNodeId.trim() : "";
+        const storeNodes = allNodes.filter((n) => n.type === "state_store");
+        const matchedStore = storeRef
+          ? storeNodes.find((n) => {
+              if (n.id === storeRef) return true;
+              const nd = readValidationNodeData(n);
+              const sName = typeof nd?.storeName === "string" ? nd.storeName.trim().toLowerCase() : "";
+              const lbl = typeof nd?.label === "string" ? nd.label.trim().toLowerCase() : "";
+              return sName === storeRef.toLowerCase() || lbl === storeRef.toLowerCase();
+            })
+          : undefined;
+
+        if (storeRef && !matchedStore) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: "Existing StateStoreNode",
+            actual: storeRef,
+            message: `Action "${actionName}" state mutation "${stateKey || "state"}" references missing StateStore "${storeRef}".`,
+          });
+        } else if (matchedStore) {
+          const storeData = readValidationNodeData(matchedStore);
+          const storeLabel = String(storeData?.storeName || storeData?.label || matchedStore.id);
+          const fields = Array.isArray(storeData?.fields)
+            ? (storeData.fields as GlobalStoreField[])
+            : [];
+          const targetFieldId =
+            typeof step.stateTargetFieldId === "string" ? step.stateTargetFieldId.trim() : "";
+          const matchedField =
+            (targetFieldId ? fields.find((f) => f.id === targetFieldId) : undefined) ||
+            (stateKey
+              ? fields.find((f) => (f.name || "").trim().toLowerCase() === stateKey.toLowerCase())
+              : undefined);
+
+          if (!matchedField) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: fields.map((f) => f.name).filter(Boolean).join(", ") || "field",
+              actual: stateKey || targetFieldId || "undefined",
+              message: `Action "${actionName}" state mutation references missing field "${stateKey || targetFieldId || "state"}" on StateStore "${storeLabel}".`,
+            });
+          } else {
+            targetFieldType = normalizeTypeString(matchedField.type, matchedField.isArray);
+            const storeActions = Array.isArray(storeData?.actions)
+              ? (storeData.actions as Array<{
+                  id?: string;
+                  name?: string;
+                  targetFieldId?: string;
+                  targetFieldName?: string;
+                  actionType?: string;
+                }>)
+              : undefined;
+            const { actions: validActions } = resolveStateStoreFieldActions(
+              matchedField,
+              storeActions,
+            );
+            if (!op) {
+              mismatches.push({
+                sectionId,
+                sectionName,
+                kind: "action",
+                itemId: actionId,
+                itemName: actionName,
+                stepId,
+                expected: validActions.join(", "),
+                actual: "undefined",
+                message: `Action "${actionName}" state mutation "${matchedField.name}" has no reducer dispatch action selected (available: ${validActions.join(", ")}).`,
+              });
+            } else if (!resolveCanonicalStoreAction(op, matchedField, storeActions)) {
+              mismatches.push({
+                sectionId,
+                sectionName,
+                kind: "action",
+                itemId: actionId,
+                itemName: actionName,
+                stepId,
+                expected: validActions.join(", "),
+                actual: op,
+                message: `Action "${actionName}" state mutation "${matchedField.name}" dispatches unsupported action "${op}" on "${storeLabel}" (available: ${validActions.join(", ")}).`,
+              });
+            }
+          }
+        }
+      } else if (stateKey) {
+        targetFieldType = declaredVarTypes.get(stateKey);
+      }
+
+      const effectiveOp = op || "set";
+      const isValueless = isValuelessReducerAction(effectiveOp);
+
+      if (!isValueless && !hasAnySourceConfigured(src)) {
         mismatches.push({
           sectionId,
           sectionName,
@@ -1128,15 +1408,169 @@ export function getActionStepTypeMismatches(
           itemId: actionId,
           itemName: actionName,
           stepId,
-          expected: "string",
+          expected: targetFieldType || "value",
+          actual: "undefined",
+          message: `Action "${actionName}" state mutation "${stateKey || "state"}" (${effectiveOp}) has no value source configured.`,
+        });
+      } else if (
+        src?.kind === "literal" &&
+        (src.value === undefined || src.value === null || String(src.value).trim() === "")
+      ) {
+        mismatches.push({
+          sectionId,
+          sectionName,
+          kind: "action",
+          itemId: actionId,
+          itemName: actionName,
+          stepId,
+          expected: targetFieldType || "string",
           actual: "undefined",
           message: `Action "${actionName}" state mutation "${String(step.stateKey || "state")}" has empty literal value (passes undefined).`,
         });
+      } else if (
+        src?.kind === "literal" &&
+        targetFieldType &&
+        !isValueless &&
+        !["remove", "filter"].includes(effectiveOp.toLowerCase())
+      ) {
+        const targetShape = parseTypeShape(targetFieldType);
+        if (targetShape.dims === 0 && targetShape.base === "boolean") {
+          const valStr = String(src.value).trim().toLowerCase();
+          if (typeof src.value !== "boolean" && valStr !== "true" && valStr !== "false") {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: "boolean",
+              actual: String(src.value),
+              message: `Action "${actionName}" state mutation "${stateKey || "state"}" expects boolean, but literal "${String(src.value)}" is not a boolean.`,
+            });
+          }
+        } else if (targetShape.dims === 0 && targetShape.base === "number") {
+          if (
+            typeof src.value !== "number" &&
+            (String(src.value).trim() === "" || Number.isNaN(Number(src.value)))
+          ) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: "number",
+              actual: String(src.value),
+              message: `Action "${actionName}" state mutation "${stateKey || "state"}" expects number, but literal "${String(src.value)}" is not a number.`,
+            });
+          }
+        }
+      } else if (src?.kind === "state_var") {
+        const srcKey = typeof src.stateKey === "string" ? src.stateKey.trim() : "";
+        if (!srcKey) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: targetFieldType || "stateKey",
+            actual: "undefined",
+            message: `Action "${actionName}" state mutation "${stateKey || "state"}" has empty state_var key.`,
+          });
+        } else {
+          let actualVarType: string | undefined;
+          const srcStoreRef =
+            typeof src.storeNodeId === "string" ? src.storeNodeId.trim() : "";
+          if (src.sourceType === "store" || srcStoreRef) {
+            const storeNodes = allNodes.filter((n) => n.type === "state_store");
+            const srcStore = srcStoreRef
+              ? storeNodes.find((n) => n.id === srcStoreRef)
+              : storeNodes.find((n) => {
+                  const nd = readValidationNodeData(n);
+                  const fs = Array.isArray(nd?.fields) ? (nd.fields as GlobalStoreField[]) : [];
+                  return fs.some((f) => (f.name || "").trim().toLowerCase() === srcKey.toLowerCase());
+                });
+            if (srcStoreRef && !srcStore) {
+              mismatches.push({
+                sectionId,
+                sectionName,
+                kind: "action",
+                itemId: actionId,
+                itemName: actionName,
+                stepId,
+                expected: "Existing StateStoreNode",
+                actual: srcStoreRef,
+                message: `Action "${actionName}" state mutation "${stateKey || "state"}" references missing source StateStore "${srcStoreRef}".`,
+              });
+            } else if (srcStore) {
+              const nd = readValidationNodeData(srcStore);
+              const fs = Array.isArray(nd?.fields) ? (nd.fields as GlobalStoreField[]) : [];
+              const srcField = fs.find(
+                (f) => (f.name || "").trim().toLowerCase() === srcKey.toLowerCase(),
+              );
+              if (!srcField) {
+                mismatches.push({
+                  sectionId,
+                  sectionName,
+                  kind: "action",
+                  itemId: actionId,
+                  itemName: actionName,
+                  stepId,
+                  expected: fs.map((f) => f.name).filter(Boolean).join(", ") || "field",
+                  actual: srcKey,
+                  message: `Action "${actionName}" state mutation "${stateKey || "state"}" references missing source field "${srcKey}" on StateStore "${String(nd?.storeName || nd?.label || srcStore.id)}".`,
+                });
+              } else {
+                actualVarType = normalizeTypeString(srcField.type, srcField.isArray);
+              }
+            }
+          } else {
+            actualVarType = declaredVarTypes.get(srcKey);
+            if (!actualVarType) {
+              for (const n of allNodes) {
+                if (n.type !== "state_store") continue;
+                const nd = readValidationNodeData(n);
+                const fs = Array.isArray(nd?.fields) ? (nd.fields as GlobalStoreField[]) : [];
+                const hit = fs.find(
+                  (f) => (f.name || "").trim().toLowerCase() === srcKey.toLowerCase(),
+                );
+                if (hit) {
+                  actualVarType = normalizeTypeString(hit.type, hit.isArray);
+                  break;
+                }
+              }
+            }
+          }
+
+          if (
+            actualVarType &&
+            targetFieldType &&
+            !isValueless &&
+            !isStoreValueTypeCompatible(actualVarType, targetFieldType, effectiveOp)
+          ) {
+            mismatches.push({
+              sectionId,
+              sectionName,
+              kind: "action",
+              itemId: actionId,
+              itemName: actionName,
+              stepId,
+              expected: targetFieldType,
+              actual: actualVarType,
+              message: `Action "${actionName}" state mutation "${stateKey || "state"}" (${effectiveOp}) maps "${srcKey}" (${actualVarType}) to incompatible target type "${targetFieldType}".`,
+            });
+          }
+        }
       } else {
         checkSourcePrevResponse(
           src,
           `state mutation "${String(step.stateKey || "state")}"`,
           stepId,
+          targetFieldType,
         );
       }
     } else if (stepType === "auth") {
@@ -1160,6 +1594,14 @@ export function getActionStepTypeMismatches(
     } else if (stepType === "browser_storage") {
       checkSourcePrevResponse(step.storageValueSource, `browser storage "${String(step.storageKey || "key")}"`, stepId);
     } else if (stepType === "variable") {
+      if (
+        typeof step.outputVariable === "string" &&
+        step.outputVariable.trim() &&
+        typeof step.variableType === "string" &&
+        step.variableType.trim()
+      ) {
+        declaredVarTypes.set(step.outputVariable.trim(), step.variableType.trim());
+      }
       checkSourcePrevResponse(step.variableSource, `variable "${String(step.outputVariable || "var")}"`, stepId);
       sawProducerStep = true;
     } else if (stepType === "loop") {
@@ -1295,17 +1737,19 @@ export function getActionStepTypeMismatches(
               ? ""
               : String(src.value).trim();
           if (!rawVal) {
-            mismatches.push({
-              sectionId,
-              sectionName,
-              kind: "action",
-              itemId: actionId,
-              itemName: actionName,
-              stepId,
-              expected: expectedType || "value",
-              actual: "empty",
-              message: `Action "${actionName}" ${setterLabel}() has an empty literal value${expectedType ? ` (expected ${expectedType})` : ""}.`,
-            });
+            if (!typeAllowsEmptyStringLiteral(expectedType)) {
+              mismatches.push({
+                sectionId,
+                sectionName,
+                kind: "action",
+                itemId: actionId,
+                itemName: actionName,
+                stepId,
+                expected: expectedType || "value",
+                actual: "empty",
+                message: `Action "${actionName}" ${setterLabel}() has an empty literal value${expectedType ? ` (expected ${expectedType})` : ""}.`,
+              });
+            }
           } else if (expectedType) {
             const lower = expectedType.toLowerCase();
             let literalError: string | null = null;

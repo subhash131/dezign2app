@@ -1926,6 +1926,172 @@ export function isValuelessReducerAction(action?: string): boolean {
   );
 }
 
+const STORE_ACTION_ALIAS_GROUPS: ReadonlyArray<ReadonlyArray<string>> = [
+  ["set", "replace"],
+  ["append", "add"],
+  ["reset", "clear"],
+  ["remove", "filter"],
+  ["update", "upsert"],
+];
+
+/**
+ * Extracts action names referenced in custom reducer code (`action === "x"`, `case "x":`, `["x"].includes(action)`).
+ */
+export function extractReducerActionsFromCode(code?: string): string[] {
+  if (!code || typeof code !== "string") return [];
+  const found: string[] = [];
+  const add = (raw: string | undefined) => {
+    const trimmed = (raw || "").trim();
+    if (trimmed && trimmed !== "default" && !found.includes(trimmed)) {
+      found.push(trimmed);
+    }
+  };
+
+  for (const m of code.matchAll(/\baction\s*={2,3}\s*["']([^"']+)["']/g)) {
+    add(m[1]);
+  }
+  for (const m of code.matchAll(/["']([^"']+)["']\s*={2,3}\s*action\b/g)) {
+    add(m[1]);
+  }
+  for (const m of code.matchAll(/\bcase\s+["']([^"']+)["']\s*:/g)) {
+    add(m[1]);
+  }
+  for (const m of code.matchAll(/\[([^\]]+)\]\s*\.includes\(\s*action\s*\)/g)) {
+    const inner = m[1] || "";
+    for (const q of inner.matchAll(/["']([^"']+)["']/g)) {
+      add(q[1]);
+    }
+  }
+  return found;
+}
+
+/**
+ * Resolves the available reducer dispatch actions for a StateStoreNode field.
+ */
+export function resolveStateStoreFieldActions(
+  field?: {
+    id?: string;
+    name?: string;
+    type?: string;
+    isArray?: boolean;
+    reducer?: string;
+    customReducerCode?: string;
+    actions?: readonly string[];
+    reducerActions?: readonly string[];
+  },
+  storeActions?: ReadonlyArray<{
+    id?: string;
+    name?: string;
+    targetFieldId?: string;
+    targetFieldName?: string;
+    actionType?: string;
+  }>,
+): { actions: string[]; isExplicitlyConstrained: boolean } {
+  const actions: string[] = [];
+  const seen = new Set<string>();
+  const add = (act?: string) => {
+    const trimmed = (act || "").trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      actions.push(trimmed);
+    }
+  };
+
+  const codeActions = extractReducerActionsFromCode(field?.customReducerCode);
+  for (const a of codeActions) add(a);
+
+  const fieldActions = Array.isArray(field?.actions) ? field.actions : [];
+  for (const a of fieldActions) add(a);
+
+  const reducerActions = Array.isArray(field?.reducerActions) ? field.reducerActions : [];
+  for (const a of reducerActions) add(a);
+
+  if (Array.isArray(storeActions) && field) {
+    const fieldNameKey = (field.name || "").trim().toLowerCase();
+    for (const sa of storeActions) {
+      const matchesField =
+        (field.id && sa.targetFieldId === field.id) ||
+        (fieldNameKey && (sa.targetFieldName || "").trim().toLowerCase() === fieldNameKey);
+      if (!matchesField) continue;
+      if (sa.actionType && sa.actionType !== "custom" && sa.actionType !== "mutate") {
+        add(sa.actionType);
+      }
+      if (sa.name) add(sa.name);
+    }
+  }
+
+  const isExplicitlyConstrained =
+    codeActions.length > 0 || fieldActions.length > 0 || reducerActions.length > 0;
+
+  if (!isExplicitlyConstrained) {
+    const cleanType = (field?.type || "string").trim().toLowerCase();
+    const isArr = Boolean(
+      field?.isArray ||
+        cleanType.endsWith("[]") ||
+        cleanType === "array" ||
+        cleanType === "messages" ||
+        cleanType.startsWith("array<"),
+    );
+    if (isArr) {
+      for (const a of ["append", "add", "set", "replace", "prepend", "remove", "filter", "pop", "update", "upsert", "reset", "clear"]) {
+        add(a);
+      }
+    } else if (cleanType === "number") {
+      for (const a of ["replace", "set", "increment", "decrement", "reset", "clear"]) add(a);
+    } else if (cleanType === "boolean") {
+      for (const a of ["replace", "set", "toggle", "reset", "clear"]) add(a);
+    } else if (cleanType === "object" || cleanType === "json") {
+      for (const a of ["merge", "replace", "set", "reset", "clear"]) add(a);
+    } else {
+      for (const a of ["replace", "set", "reset", "clear"]) add(a);
+    }
+  }
+
+  add("default");
+  return { actions, isExplicitlyConstrained };
+}
+
+/**
+ * Matches or selects the canonical reducer dispatch action for a StateStoreNode field.
+ * Returns `undefined` when an explicit `requestedAction` does not match any available action or alias.
+ */
+export function resolveCanonicalStoreAction(
+  requestedAction: string | undefined,
+  field?: Parameters<typeof resolveStateStoreFieldActions>[0],
+  storeActions?: Parameters<typeof resolveStateStoreFieldActions>[1],
+  hasValueSource?: boolean,
+): string | undefined {
+  const { actions } = resolveStateStoreFieldActions(field, storeActions);
+  const req = (requestedAction || "").trim();
+
+  if (req) {
+    const reqLower = req.toLowerCase();
+    const direct = actions.find((a) => a.toLowerCase() === reqLower);
+    if (direct) return direct;
+
+    for (const group of STORE_ACTION_ALIAS_GROUPS) {
+      if (group.includes(reqLower)) {
+        const aliasHit = actions.find((a) => group.includes(a.toLowerCase()));
+        if (aliasHit) return aliasHit;
+      }
+    }
+    return undefined;
+  }
+
+  const nonDefault = actions.filter((a) => a.toLowerCase() !== "default");
+  const preferredOrder =
+    hasValueSource === false
+      ? ["toggle", "reset", "clear", "pop"]
+      : ["set", "replace", "append", "add", "merge", "increment", "update"];
+  for (const pref of preferredOrder) {
+    const hit = nonDefault.find((a) => a.toLowerCase() === pref);
+    if (hit) return hit;
+  }
+  return nonDefault[0] || actions[0] || "set";
+}
+
 function mergeAckLayer(
   base: SocketIoEventDeliveryOptions["ack"],
   layer: SocketIoEventDeliveryOptions["ack"] | undefined,
