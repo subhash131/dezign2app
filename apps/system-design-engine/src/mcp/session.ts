@@ -54,6 +54,9 @@ export async function createSession(
   if (options?.onClose) {
     transport.onclose = options.onClose;
   }
+  transport.onerror = (err) => {
+    console.error(`[SESSION] Transport error (${sessionId}):`, err);
+  };
 
   await server.connect(transport);
 
