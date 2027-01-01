@@ -194,15 +194,18 @@ export const StateStoreNode = ({
             reducerCode: f.customReducerCode || "",
             fieldType: f.type,
             isArray: f.isArray,
+            packageImports: f.packageImports,
+            typeImports: f.typeImports,
             reducerActions: f.reducerActions,
             reducerInputFields: f.reducerInputFields,
           });
           return {
             key: `field-${f.id || f.name}`,
             ...built,
+            availableCustomTypes,
           };
         }),
-    [data.fields],
+    [data.fields, availableCustomTypes],
   );
   const reducerDiagnostics = useNodeCodeDiagnostics({
     nodeId: id,

@@ -33,6 +33,7 @@ import {
 } from "@workspace/canvas";
 import type { LangGraphStateChannel, LangGraphCustomReducer } from "@/types/canvas";
 import { TransformerPackageImportsSection } from "@/app/(canvas)/project/[projectId]/_components/config-sidebar/transformer-config/TransformerPackageImportsSection";
+import { ReducerTypeImportsSection } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/components/ReducerTypeImportsSection";
 
 const DEFAULT_LANGGRAPH_REDUCER_PACKAGES: NodeDependencyItem[] = [
   { name: "@langchain/langgraph", version: "^1.1.2" },
@@ -438,6 +439,15 @@ export function ChannelReducerConfig({
         }}
       />
 
+      {/* ── Canvas Type Imports ── */}
+      <ReducerTypeImportsSection
+        availableCustomTypes={availableCustomTypes || []}
+        typeImports={ch.typeImports || []}
+        onChangeTypeImports={(imports) =>
+          onUpdateField(idx, { typeImports: imports })
+        }
+      />
+
       {/* ── Action Presets / Quick Templates ── */}
       <div className="flex flex-col gap-1">
         <div className="flex items-center justify-between flex-wrap gap-1">
@@ -827,6 +837,8 @@ export function ChannelReducerConfig({
           code={customCode}
           onChange={handleCodeChange}
           packageImports={ch.packageImports}
+          typeImports={ch.typeImports}
+          availableCustomTypes={availableCustomTypes}
           reducerType={ch.reducer}
           reducerActions={ch.reducerActions}
           reducerInputFields={ch.reducerInputFields}

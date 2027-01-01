@@ -1,6 +1,10 @@
 import { loader, type Monaco } from "@monaco-editor/react";
 import type { TsDiagnosticItem } from "@/lib/stores/transformerDiagnosticsStore";
-import type { TransformerPackageImport } from "@workspace/canvas";
+import type {
+  CustomTypeItem,
+  ReducerTypeImport,
+  TransformerPackageImport,
+} from "@workspace/canvas";
 import type { ImportedTransformerItem } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/types";
 import {
   toPascalCase,
@@ -84,10 +88,39 @@ function offsetToLineCol(
 
 function buildAmbientDeclarations(options: {
   packageImports?: TransformerPackageImport[];
+  typeImports?: ReducerTypeImport[];
+  availableCustomTypes?: CustomTypeItem[];
   importedTransformers?: ImportedTransformerItem[];
   isDbOp?: boolean;
 }): string {
   const lines: string[] = [];
+
+  const validTypeImports = (options.typeImports || []).filter(
+    (t) => t?.name && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(t.name.trim()),
+  );
+  if (validTypeImports.length > 0) {
+    const typeDecls = Array.from(
+      new Map(validTypeImports.map((t) => [t.name.trim(), t])).values(),
+    ).map((t) => {
+      const typeName = t.name.trim();
+      const matched = (options.availableCustomTypes || []).find(
+        (ct) => (t.typesNodeId && ct.id === t.typesNodeId) || ct.name === typeName,
+      );
+      if (matched?.fields && matched.fields.length > 0) {
+        const fieldsStr = matched.fields
+          .filter((f) => f.name && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(f.name.trim()))
+          .map((f) => {
+            const opt = f.required === false ? "?" : "";
+            const tsType = f.isArray && !f.type.endsWith("[]") ? `${f.type}[]` : f.type;
+            return `    ${f.name.trim()}${opt}: ${tsType || "unknown"};`;
+          })
+          .join("\n");
+        return `  export interface ${typeName} {\n${fieldsStr}\n  }`;
+      }
+      return `  export type ${typeName} = Record<string, unknown>;`;
+    });
+    lines.push(`declare module "@/types" {\n${typeDecls.join("\n")}\n}`);
+  }
 
   for (const pkg of options.packageImports || []) {
     if (!pkg?.packageName) continue;
@@ -192,6 +225,8 @@ export interface CheckTypeScriptOptions {
   fullFileContent: string;
   headerLineCount: number;
   packageImports?: TransformerPackageImport[];
+  typeImports?: ReducerTypeImport[];
+  availableCustomTypes?: CustomTypeItem[];
   importedTransformers?: ImportedTransformerItem[];
   isDbOp?: boolean;
 }
@@ -208,6 +243,8 @@ export async function checkTypeScriptDiagnostics(
     fullFileContent,
     headerLineCount,
     packageImports,
+    typeImports,
+    availableCustomTypes,
     importedTransformers,
     isDbOp,
   } = options;
@@ -227,6 +264,8 @@ export async function checkTypeScriptDiagnostics(
   }
   const ambientContent = buildAmbientDeclarations({
     packageImports,
+    typeImports,
+    availableCustomTypes,
     importedTransformers,
     isDbOp,
   });
@@ -414,6 +453,7 @@ export function buildReducerFileContent(params: {
   fieldType?: string;
   isArray?: boolean;
   packageImports?: TransformerPackageImport[];
+  typeImports?: ReducerTypeImport[];
   reducerType?: string;
   reducerActions?: string[];
   reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
@@ -421,6 +461,7 @@ export function buildReducerFileContent(params: {
   fullFileContent: string;
   headerLineCount: number;
   packageImports: TransformerPackageImport[];
+  typeImports: ReducerTypeImport[];
 } {
   const {
     reducerName,
@@ -551,9 +592,20 @@ export function buildReducerFileContent(params: {
       namedImports: ["addMessages"],
     });
   }
-  const importLines = packageImports
-    .map(formatPackageImportStatement)
-    .filter(Boolean);
+  const typeImports: ReducerTypeImport[] = [...(params.typeImports || [])];
+  const validTypeNames = Array.from(
+    new Set(
+      typeImports
+        .map((t) => t?.name?.trim())
+        .filter((n): n is string => Boolean(n && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n))),
+    ),
+  );
+  const importLines = [
+    ...packageImports.map(formatPackageImportStatement).filter(Boolean),
+    ...(validTypeNames.length > 0
+      ? [`import type { ${validTypeNames.join(", ")} } from "@/types";`]
+      : []),
+  ];
 
   const messagesTypeLines =
     isMessagesField && usesAction && reducerType !== "add_messages"
@@ -584,6 +636,7 @@ export function buildReducerFileContent(params: {
       fullFileContent: `${header}${rest};\n`,
       headerLineCount: prefixLines.length,
       packageImports,
+      typeImports,
     };
   }
 
@@ -592,6 +645,7 @@ export function buildReducerFileContent(params: {
     fullFileContent: `${header}${trimmed || "(prev, next) => next"};\n`,
     headerLineCount: prefixLines.length,
     packageImports,
+    typeImports,
   };
 }
 

@@ -9,8 +9,9 @@ import {
   TabsList,
   TabsTrigger,
 } from "@workspace/ui/components/tabs";
-import { Database, Sliders, Zap, AlertCircle, AlertTriangle, GitMerge } from "lucide-react";
-import { GlobalStoreField, GlobalStoreAction, StateStoreTestCase, StoreActionType } from "@workspace/canvas/types";
+import { Database, Sliders, Zap, AlertCircle, AlertTriangle, GitMerge, Package } from "lucide-react";
+import { GlobalStoreField, GlobalStoreAction, NodeDependencyItem, StateStoreTestCase, StoreActionType } from "@workspace/canvas/types";
+import { NodePackageManager } from "./NodePackageManager";
 import { cn } from "@workspace/ui/lib/utils";
 import { toast } from "sonner";
 import {
@@ -35,8 +36,8 @@ export interface StateStoreConfigProps {
   className?: string;
 }
 
-function isStoreTab(val: string): val is "schema" | "playground" {
-  return val === "schema" || val === "playground";
+function isStoreTab(val: string): val is "schema" | "playground" | "packages" {
+  return val === "schema" || val === "playground" || val === "packages";
 }
 
 const StateStoreConfigContent: React.FC<
@@ -57,7 +58,7 @@ const StateStoreConfigContent: React.FC<
   const activeConfigItem = useBackendCanvasStore((s) => s.activeConfigItem);
   const setActiveConfigItem = useBackendCanvasStore((s) => s.setActiveConfigItem);
 
-  const [activeTab, setActiveTab] = useState<"schema" | "playground">(() => {
+  const [activeTab, setActiveTab] = useState<"schema" | "playground" | "packages">(() => {
     if (activeConfigItem?.initialTab === "playground" || activeConfigItem?.initialTab === "test") {
       return "playground";
     }
@@ -1101,7 +1102,7 @@ const StateStoreConfigContent: React.FC<
         }}
         className="w-full"
       >
-        <TabsList className="grid grid-cols-2 w-full h-8 bg-muted p-0.5 rounded-lg border border-border">
+        <TabsList className="grid grid-cols-3 w-full h-8 bg-muted p-0.5 rounded-lg border border-border">
           <TabsTrigger
             value="schema"
             className="text-xs font-medium data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
@@ -1114,6 +1115,21 @@ const StateStoreConfigContent: React.FC<
             >
               {fields.length}
             </Badge>
+          </TabsTrigger>
+          <TabsTrigger
+            value="packages"
+            className="text-xs font-medium data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Package size={13} className="text-foreground" />
+            <span>Packages</span>
+            {(data.customDependencies?.length || 0) > 0 && (
+              <Badge
+                variant="secondary"
+                className="text-[10px] px-1.5 py-0 h-4 rounded-full font-mono ml-1 font-semibold"
+              >
+                {data.customDependencies?.length}
+              </Badge>
+            )}
           </TabsTrigger>
           <TabsTrigger
             value="playground"
@@ -1144,8 +1160,10 @@ const StateStoreConfigContent: React.FC<
           )}
 
           <StoreFieldsSection
+            nodeId={targetNodeId}
             fields={fields}
             actions={actions}
+            customDependencies={data.customDependencies || []}
             selectedFieldId={activeConfigItem?.sectionId}
             onClearSelectedField={() =>
               setActiveConfigItem({
@@ -1162,6 +1180,24 @@ const StateStoreConfigContent: React.FC<
               setSelectedFieldForTest(field.id);
               setActiveTab("playground");
             }}
+            onOpenPackagesTab={() => setActiveTab("packages")}
+          />
+        </TabsContent>
+
+        {/* TAB 2: Packages */}
+        <TabsContent value="packages" className="mt-4 space-y-4">
+          <NodePackageManager
+            nodeId={targetNodeId}
+            nodeType="webApp"
+            customDependencies={data.customDependencies || []}
+            onUpdateDependencies={(deps: NodeDependencyItem[]) =>
+              updateNode(targetNodeId, {
+                data: {
+                  ...node.data,
+                  customDependencies: deps,
+                },
+              })
+            }
           />
         </TabsContent>
 

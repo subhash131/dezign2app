@@ -33,6 +33,7 @@ import {
   GlobalStoreAction,
   JsonValue,
   CustomTypeItem,
+  NodeDependencyItem,
   StateRenderComponent,
   StoreActionType,
 } from "@workspace/canvas/types";
@@ -49,6 +50,8 @@ import { LocalInput } from "../../backend-nodes/architecture-nodes/shared";
 import { cn } from "@workspace/ui/lib/utils";
 import { ReducerCodeEditor } from "../../shared/business-logic-block/components/ReducerCodeEditor";
 import { ReducerInputFieldsSection } from "../../shared/business-logic-block/components/ReducerInputFieldsSection";
+import { ReducerTypeImportsSection } from "../../shared/business-logic-block/components/ReducerTypeImportsSection";
+import { TransformerPackageImportsSection } from "../transformer-config/TransformerPackageImportsSection";
 import {
   getSuggestedReducerCodeForChannelType,
   extractActionsFromReducerCode,
@@ -177,8 +180,10 @@ export const ARRAY_REDUCER_PRESETS = {
 };
 
 export interface StoreFieldsSectionProps {
+  nodeId?: string;
   fields: GlobalStoreField[];
   actions?: GlobalStoreAction[];
+  customDependencies?: NodeDependencyItem[];
   selectedFieldId?: string | null;
   onClearSelectedField?: () => void;
   onAddField: () => void;
@@ -186,30 +191,37 @@ export interface StoreFieldsSectionProps {
   onRemoveField: (fieldId: string) => void;
   onSelectFieldAction?: (fieldId: string, actionType: StoreActionType | "none", actionId?: string) => void;
   onOpenTestForField?: (field: GlobalStoreField) => void;
+  onOpenPackagesTab?: () => void;
 }
 
 interface StoreVariableCardProps {
+  nodeId?: string;
   field: GlobalStoreField;
   index: number;
   isDuplicate?: boolean;
   isSelected?: boolean;
   availableCustomTypes: CustomTypeItem[];
+  customDependencies?: NodeDependencyItem[];
   allNodes?: ReturnType<typeof useBackendCanvasStore.getState>["nodes"];
   onUpdateField: (fieldId: string, patch: Partial<GlobalStoreField>) => void;
   onRemoveField: (fieldId: string) => void;
   onOpenTestForField?: (field: GlobalStoreField) => void;
+  onOpenPackagesTab?: () => void;
 }
 
 const StoreVariableCard = React.memo(function StoreVariableCard({
+  nodeId,
   field,
   index,
   isDuplicate = false,
   isSelected = false,
   availableCustomTypes,
+  customDependencies = [],
   allNodes,
   onUpdateField,
   onRemoveField,
   onOpenTestForField,
+  onOpenPackagesTab,
 }: StoreVariableCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [isExpanded, setIsExpanded] = useState<boolean>(true);
@@ -933,6 +945,29 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                 </div>
               </div>
 
+              {/* Package & Type Imports */}
+              <TransformerPackageImportsSection
+                currentNodeId={nodeId || "state_store"}
+                customDependencies={customDependencies}
+                packageImports={field.packageImports || []}
+                onChangePackageImports={(imports) =>
+                  onUpdateField(field.id, { packageImports: imports })
+                }
+                onNavigateToPackagesTab={onOpenPackagesTab}
+                onInsertCodeSnippet={(snippet) => {
+                  const next = currentCode ? `${snippet}\n${currentCode}` : snippet;
+                  handleCodeChange(next);
+                }}
+              />
+
+              <ReducerTypeImportsSection
+                availableCustomTypes={availableCustomTypes}
+                typeImports={field.typeImports || []}
+                onChangeTypeImports={(imports) =>
+                  onUpdateField(field.id, { typeImports: imports })
+                }
+              />
+
               {/* Next / Action Input Schema (Next.action + Next.payload) */}
               <ReducerInputFieldsSection
                 variableType={isArray ? `${field.type || "string"}[]` : field.type || "string"}
@@ -956,6 +991,9 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                 isArray={isArray}
                 code={currentCode}
                 onChange={handleCodeChange}
+                packageImports={field.packageImports}
+                typeImports={field.typeImports}
+                availableCustomTypes={availableCustomTypes}
                 reducerActions={field.reducerActions}
                 reducerInputFields={field.reducerInputFields}
                 placeholder="return next;"
@@ -1126,6 +1164,9 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
                       isArray={isArray}
                       code={currentCode}
                       onChange={handleCodeChange}
+                      packageImports={field.packageImports}
+                      typeImports={field.typeImports}
+                      availableCustomTypes={availableCustomTypes}
                       reducerActions={field.reducerActions}
                       reducerInputFields={field.reducerInputFields}
                       placeholder="return next;"
@@ -1169,14 +1210,17 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
 });
 
 export const StoreFieldsSection: React.FC<StoreFieldsSectionProps> = ({
+  nodeId,
   fields,
   actions = [],
+  customDependencies = [],
   selectedFieldId,
   onClearSelectedField,
   onAddField,
   onUpdateField,
   onRemoveField,
   onOpenTestForField,
+  onOpenPackagesTab,
 }) => {
   const allNodes = useBackendCanvasStore((s) => s.nodes);
 
@@ -1226,10 +1270,12 @@ export const StoreFieldsSection: React.FC<StoreFieldsSectionProps> = ({
         )}
         <StoreVariableCard
           key={focusedField.id}
+          nodeId={nodeId}
           field={focusedField}
           index={focusedFieldIndex}
           isDuplicate={isDuplicate}
           availableCustomTypes={availableCustomTypes}
+          customDependencies={customDependencies}
           allNodes={allNodes}
           onUpdateField={onUpdateField}
           onRemoveField={(fieldId) => {
@@ -1237,6 +1283,7 @@ export const StoreFieldsSection: React.FC<StoreFieldsSectionProps> = ({
             onClearSelectedField?.();
           }}
           onOpenTestForField={onOpenTestForField}
+          onOpenPackagesTab={onOpenPackagesTab}
         />
       </div>
     );
@@ -1295,15 +1342,18 @@ export const StoreFieldsSection: React.FC<StoreFieldsSectionProps> = ({
             return (
               <StoreVariableCard
                 key={f.id}
+                nodeId={nodeId}
                 field={f}
                 index={idx}
                 isDuplicate={isDuplicate}
                 isSelected={selectedFieldId === f.id}
                 availableCustomTypes={availableCustomTypes}
+                customDependencies={customDependencies}
                 allNodes={allNodes}
                 onUpdateField={onUpdateField}
                 onRemoveField={onRemoveField}
                 onOpenTestForField={onOpenTestForField}
+                onOpenPackagesTab={onOpenPackagesTab}
               />
             );
           })}
