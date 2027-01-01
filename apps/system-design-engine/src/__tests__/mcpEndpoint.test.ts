@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../app";
+import { resetJwksCache } from "../middleware/auth";
 import { safeToolDefinitionSchema } from "@workspace/backend/schema/validators/langgraph";
 
 function parseMcpResponse(text: string): unknown {
@@ -71,6 +72,10 @@ describe("MCP /mcp HTTP endpoint", () => {
   const dynamicLangGraphNodes = new Map<string, Record<string, unknown>>();
   const dynamicOtherNodes = new Map<string, Record<string, unknown>>();
   const dynamicLangGraphBundles = new Map<string, Record<string, unknown>>();
+  let jwksFailuresRemaining = 0;
+  let jwksFetchCount = 0;
+  let validateFailuresRemaining = 0;
+  let validateNetworkDropsRemaining = 0;
 
   const prevEnv = {
     CONVEX_URL: process.env.CONVEX_URL,
@@ -87,6 +92,13 @@ describe("MCP /mcp HTTP endpoint", () => {
     jwk.use = "sig";
 
     const jwksStarted = await startServer((_req, res) => {
+      jwksFetchCount++;
+      if (jwksFailuresRemaining > 0) {
+        jwksFailuresRemaining--;
+        res.writeHead(503, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "JWKS temporarily unavailable" }));
+        return;
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ keys: [jwk] }));
     });
@@ -94,6 +106,11 @@ describe("MCP /mcp HTTP endpoint", () => {
     mockJwksUrl = `${jwksStarted.baseUrl}/jwks`;
 
     const convexStarted = await startServer((req, res) => {
+      if (validateNetworkDropsRemaining > 0) {
+        validateNetworkDropsRemaining--;
+        req.socket.destroy();
+        return;
+      }
       let rawBody = "";
       req.on("data", (chunk) => {
         rawBody += chunk;
@@ -111,6 +128,13 @@ describe("MCP /mcp HTTP endpoint", () => {
           args: normalizedArgs,
           auth: req.headers.authorization,
         });
+
+        if (parsed.path === "api_keys:validate" && validateFailuresRemaining > 0) {
+          validateFailuresRemaining--;
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ status: "error", errorMessage: "Transient Convex 503" }));
+          return;
+        }
 
         res.writeHead(200, { "Content-Type": "application/json" });
         if (parsed.path === "api_keys:validate") {
@@ -308,6 +332,11 @@ describe("MCP /mcp HTTP endpoint", () => {
     convexCalls.length = 0;
     dynamicLangGraphNodes.clear();
     dynamicLangGraphBundles.clear();
+    jwksFailuresRemaining = 0;
+    jwksFetchCount = 0;
+    validateFailuresRemaining = 0;
+    validateNetworkDropsRemaining = 0;
+    resetJwksCache();
     process.env.ALLOW_UNAUTHENTICATED = "false";
   });
 
@@ -846,5 +875,133 @@ describe("MCP /mcp HTTP endpoint", () => {
         { argName: "service", source: { kind: "req_body", field: "service" } },
       ],
     });
+  });
+
+  it("retries transient upstream auth failures and returns 503 instead of 401 when auth backend stays unavailable", async () => {
+    // 1. Transient failure on first Convex API key validation attempt recovers on retry
+    validateFailuresRemaining = 1;
+    const recoveredInitRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "retry-client", version: "1.0.0" },
+        },
+      },
+      { Authorization: "Bearer sk_live_bound_user1" },
+    );
+    expect(recoveredInitRes.status).toBe(200);
+    expect(
+      convexCalls.filter((c) => c.path === "api_keys:validate"),
+    ).toHaveLength(2);
+
+    // 1b. Transient socket/network drop on first Convex fetch also retries and recovers
+    convexCalls.length = 0;
+    validateNetworkDropsRemaining = 1;
+    const networkRecoveredRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 11,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "retry-net-client", version: "1.0.0" },
+        },
+      },
+      { Authorization: "Bearer sk_live_bound_user1" },
+    );
+    expect(networkRecoveredRes.status).toBe(200);
+    expect(
+      convexCalls.filter((c) => c.path === "api_keys:validate"),
+    ).toHaveLength(1);
+
+    // 2. Persistent Convex API key validation failure returns 503 with Retry-After, not 401
+    convexCalls.length = 0;
+    validateFailuresRemaining = 5;
+    const unavailableApiKeyRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "retry-client", version: "1.0.0" },
+        },
+      },
+      { Authorization: "Bearer sk_live_bound_user1" },
+    );
+    expect(unavailableApiKeyRes.status).toBe(503);
+    expect(unavailableApiKeyRes.headers.get("retry-after")).toBe("1");
+    expect(
+      convexCalls.filter((c) => c.path === "api_keys:validate"),
+    ).toHaveLength(3);
+
+    // 3. Transient failure on first JWKS fetch recovers on retry
+    const jwt = signJwt(
+      { sub: "user_jwt_retry", exp: Math.floor(Date.now() / 1000) + 300 },
+      privateKey,
+      kid,
+    );
+    jwksFailuresRemaining = 1;
+    const jwtRecoveredRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "jwt-retry-client", version: "1.0.0" },
+        },
+      },
+      { Authorization: `Bearer ${jwt}` },
+    );
+    expect(jwtRecoveredRes.status).toBe(200);
+    expect(jwksFetchCount).toBe(2);
+
+    // 4. Persistent JWKS unavailability returns 503 with Retry-After on both /mcp and requireAuth
+    resetJwksCache();
+    jwksFetchCount = 0;
+    jwksFailuresRemaining = 5;
+    const jwtUnavailableRes = await mcpPost(
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "jwt-retry-client", version: "1.0.0" },
+        },
+      },
+      { Authorization: `Bearer ${jwt}` },
+    );
+    expect(jwtUnavailableRes.status).toBe(503);
+    expect(jwtUnavailableRes.headers.get("retry-after")).toBe("1");
+    expect(jwksFetchCount).toBe(3);
+
+    resetJwksCache();
+    jwksFailuresRemaining = 5;
+    const requireAuthUnavailableRes = await fetch(`${appBaseUrl}/auth-check`, {
+      headers: { Authorization: `Bearer ${jwt}` },
+    });
+    expect(requireAuthUnavailableRes.status).toBe(503);
+  });
+
+  it("returns 405 Method Not Allowed for pre-session GET /mcp probes", async () => {
+    const res = await fetch(`${appBaseUrl}/mcp`, {
+      method: "GET",
+      headers: {
+        Authorization: "Bearer sk_live_bound_user1",
+        Accept: "text/event-stream",
+      },
+    });
+    expect(res.status).toBe(405);
+    expect(res.headers.get("allow")).toBe("POST, DELETE");
   });
 });

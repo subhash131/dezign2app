@@ -1,5 +1,13 @@
 import { Request } from "express";
-import { resolveJwksUrl, verifyJwtWithJwks } from "../middleware/auth.js";
+import {
+  AuthUpstreamError,
+  fetchWithAuthRetry,
+  isTransientAuthHttpStatus,
+  resolveJwksUrl,
+  verifyJwtWithJwks,
+} from "../middleware/auth.js";
+
+export { AuthUpstreamError };
 
 export interface AuthContext {
   userId: string;
@@ -28,11 +36,12 @@ async function validateConvexApiKey(key: string): Promise<{
   const convexUrl = process.env.CONVEX_URL?.trim();
   if (!convexUrl) {
     console.error("[AUTH] CONVEX_URL is not set — cannot validate API key");
-    return null;
+    throw new AuthUpstreamError("CONVEX_URL is not configured", 503);
   }
 
-  try {
-    const response = await fetch(`${convexUrl.replace(/\/+$/, "")}/api/query`, {
+  const response = await fetchWithAuthRetry(
+    `${convexUrl.replace(/\/+$/, "")}/api/query`,
+    {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -40,32 +49,45 @@ async function validateConvexApiKey(key: string): Promise<{
         args: { key },
         format: "json",
       }),
-    });
+    },
+    { label: "Convex API key validation" },
+  );
 
-    if (!response.ok) {
-      console.error(`[AUTH] Convex query failed with status ${response.status}`);
-      return null;
-    }
-
-    const data = (await response.json()) as {
-      status?: string;
-      value?: {
-        userId: string;
-        orgId?: string;
-        keyId: string;
-        projectId?: string;
-      } | null;
-    };
-
-    if (data.status === "success" && data.value) {
-      return data.value;
-    }
-
-    return null;
-  } catch (err) {
-    console.error("[AUTH] Error validating API key:", err);
-    return null;
+  if (!response.ok) {
+    console.error(`[AUTH] Convex query failed with status ${response.status}`);
+    throw new AuthUpstreamError(
+      `Convex API key validation failed with status ${response.status}`,
+      isTransientAuthHttpStatus(response.status) ? 503 : response.status,
+    );
   }
+
+  let data: {
+    status?: string;
+    errorMessage?: string;
+    value?: {
+      userId: string;
+      orgId?: string;
+      keyId: string;
+      projectId?: string;
+    } | null;
+  };
+  try {
+    data = (await response.json()) as typeof data;
+  } catch (err) {
+    throw new AuthUpstreamError(
+      `Invalid JSON from Convex API key validation: ${err instanceof Error ? err.message : String(err)}`,
+      503,
+    );
+  }
+
+  if (data.status === "success") {
+    return data.value ?? null;
+  }
+
+  throw new AuthUpstreamError(
+    `Convex API key query returned status "${data.status ?? "unknown"}"${data.errorMessage ? `: ${data.errorMessage}` : ""}`,
+    503,
+  );
 }
 
 export async function resolveAuth(token: string): Promise<AuthContext | null> {
@@ -86,8 +108,8 @@ export async function resolveAuth(token: string): Promise<AuthContext | null> {
   if (token.includes(".")) {
     const jwksUrl = resolveJwksUrl();
     if (!jwksUrl) {
-      console.error("[AUTH] Neither JWT_JWKS_URL nor CONVEX_URL is configured; rejecting JWT");
-      return null;
+      console.error("[AUTH] Neither JWT_JWKS_URL nor CONVEX_URL is configured; cannot verify JWT");
+      throw new AuthUpstreamError("Neither JWT_JWKS_URL nor CONVEX_URL is configured", 503);
     }
 
     try {
@@ -105,6 +127,9 @@ export async function resolveAuth(token: string): Promise<AuthContext | null> {
         };
       }
     } catch (err) {
+      if (err instanceof AuthUpstreamError) {
+        throw err;
+      }
       console.warn("[AUTH] JWT verification failed:", err instanceof Error ? err.message : err);
       return null;
     }
