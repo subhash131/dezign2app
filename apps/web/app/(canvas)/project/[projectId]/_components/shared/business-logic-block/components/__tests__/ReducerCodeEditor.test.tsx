@@ -82,4 +82,44 @@ describe("ReducerCodeEditor", () => {
     expect(pre?.textContent).not.toContain('@/types');
     expect(pre?.textContent).toContain("prev: ChatMessage[],");
   });
+
+  it("computes payload type dynamically in Full File view from reducerInputFields instead of forcing variable type", () => {
+    const { rerender } = render(
+      <ReducerCodeEditor
+        modelKey="state-field-count"
+        reducerName="countReducer"
+        channelKey="count"
+        channelType="number"
+        code={`(prev, next) => next?.action === "parse" ? Number(next.payload?.text) || prev : prev`}
+        onChange={vi.fn()}
+        reducerActions={["parse"]}
+        reducerInputFields={[
+          { name: "text", type: "string", required: true },
+          { name: "radix", type: "number", required: false },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Full File"));
+    let pre = document.querySelector("pre");
+    expect(pre?.textContent).toContain("text: string;");
+    expect(pre?.textContent).toContain("radix?: number;");
+    expect(pre?.textContent).not.toContain("value?: number;");
+
+    rerender(
+      <ReducerCodeEditor
+        modelKey="state-field-count-empty"
+        reducerName="countReducer"
+        channelKey="count"
+        channelType="number"
+        code={`(prev, next) => next?.action === "parse" ? Number(next.payload?.text) || prev : prev`}
+        onChange={vi.fn()}
+        reducerActions={["parse"]}
+        reducerInputFields={[]}
+      />,
+    );
+
+    pre = document.querySelector("pre");
+    expect(pre?.textContent).toContain("payload?: Record<string, any>;");
+  });
 });
