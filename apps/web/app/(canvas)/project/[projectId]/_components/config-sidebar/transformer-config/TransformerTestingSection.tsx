@@ -22,10 +22,26 @@ import {
 import { Parameter } from "@/types/canvas";
 import { TransformerTestCase, TransformerPackageImport } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
+import { transpileTypeScriptForBrowser } from "@/lib/utils/transpileTypeScriptBrowser";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+const VALID_IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+const JS_RESERVED_WORDS = new Set([
+  "break", "case", "catch", "class", "const", "continue", "debugger", "default",
+  "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for",
+  "function", "if", "import", "in", "instanceof", "new", "null", "return", "super",
+  "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while",
+  "with", "await", "yield", "let", "static", "implements", "interface", "package",
+  "private", "protected", "public", "arguments", "eval",
+]);
+
+function isSafeBindingIdent(name: string): boolean {
+  return name !== "__inputs__" && VALID_IDENT_RE.test(name) && !JS_RESERVED_WORDS.has(name);
+}
 
 /**
  * Webpack-proof dynamic import.
@@ -41,7 +57,7 @@ const dynamicImport = new Function("url", "return import(url)") as (
  * the named / default / namespace bindings so they can be injected into
  * the AsyncFunction sandbox at test-run time.
  */
-async function resolvePackageImports(
+export async function resolvePackageImports(
   packageImports: TransformerPackageImport[],
 ): Promise<{ bindings: Record<string, unknown>; errors: string[] }> {
   const bindings: Record<string, unknown> = {};
@@ -60,21 +76,31 @@ async function resolvePackageImports(
       const mod = await dynamicImport(`https://esm.sh/${pkg.packageName}`);
 
       // Default import:  import dayjs from "dayjs"  →  bindings.dayjs = mod.default
-      if (pkg.defaultImport) {
-        bindings[pkg.defaultImport] = mod.default ?? mod;
+      const defaultName = pkg.defaultImport?.trim();
+      if (defaultName && isSafeBindingIdent(defaultName)) {
+        bindings[defaultName] = mod.default ?? mod;
       }
 
-      // Named imports:   import { v4 } from "uuid"  →  bindings.v4 = mod.v4
-      for (const name of pkg.namedImports ?? []) {
-        if (mod[name] === undefined) {
-          console.warn(`[TestRunner] Named import "${name}" not found in "${pkg.packageName}"`);
+      // Named imports:   import { v4 } or { v4 as uuidv4 } from "uuid"
+      for (const rawName of pkg.namedImports ?? []) {
+        const trimmed = rawName.trim();
+        if (!trimmed) continue;
+        const asMatch = trimmed.match(
+          /^([A-Za-z_$][A-Za-z0-9_$]*)\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)$/,
+        );
+        const exportName = asMatch ? asMatch[1]! : trimmed;
+        const localName = asMatch ? asMatch[2]! : trimmed;
+        if (!isSafeBindingIdent(localName)) continue;
+        if (mod[exportName] === undefined) {
+          console.warn(`[TestRunner] Named import "${exportName}" not found in "${pkg.packageName}"`);
         }
-        bindings[name] = mod[name];
+        bindings[localName] = mod[exportName];
       }
 
       // Namespace import: import * as _ from "lodash" → bindings._ = mod
-      if (pkg.namespaceImport) {
-        bindings[pkg.namespaceImport] = mod;
+      const nsName = pkg.namespaceImport?.replace(/^\*\s+as\s+/, "").trim();
+      if (nsName && isSafeBindingIdent(nsName)) {
+        bindings[nsName] = mod;
       }
     } catch (err) {
       errors.push(
@@ -88,8 +114,65 @@ async function resolvePackageImports(
   return { bindings, errors };
 }
 
+export interface TestableImportedTransformer {
+  name: string;
+  code: string;
+  isAsync?: boolean;
+  inputSchema?: Parameter[];
+  packageImports?: TransformerPackageImport[];
+  isCircular?: boolean;
+}
+
+function buildExecutableTransformerFn(
+  functionName: string,
+  code: string,
+  inputKeys: string[],
+  injectedBindings: Record<string, unknown>,
+): {
+  fn: (__inputs__: Record<string, unknown>, ...bindingValues: unknown[]) => Promise<unknown>;
+  bindingArgValues: unknown[];
+} {
+  const { jsCode, topLevelFunction } = transpileTypeScriptForBrowser(code, functionName);
+
+  const safeInputNames = inputKeys.filter(isSafeBindingIdent);
+  const bodyLines: string[] = [];
+
+  if (topLevelFunction) {
+    bodyLines.push(jsCode);
+    const inputSet = new Set(safeInputNames);
+    const canPassPositional =
+      !topLevelFunction.isDestructured &&
+      topLevelFunction.paramNames.length > 0 &&
+      topLevelFunction.paramNames.every((p) => inputSet.has(p));
+
+    const callArgs = canPassPositional
+      ? topLevelFunction.paramNames.map((p) => `__inputs__[${JSON.stringify(p)}]`).join(", ")
+      : "__inputs__";
+    bodyLines.push(`return await ${topLevelFunction.name}(${callArgs});`);
+  } else {
+    if (safeInputNames.length > 0) {
+      bodyLines.push(`const { ${safeInputNames.join(", ")} } = __inputs__ ?? {};`);
+    }
+    bodyLines.push(jsCode);
+  }
+
+  const bindingEntries = Object.entries(injectedBindings).filter(([name]) =>
+    isSafeBindingIdent(name),
+  );
+  const bindingArgNames = bindingEntries.map(([name]) => name);
+  const bindingArgValues = bindingEntries.map(([, value]) => value);
+
+  const AsyncFn = Object.getPrototypeOf(async function () {}).constructor as FunctionConstructor;
+  const fn = new AsyncFn("__inputs__", ...bindingArgNames, bodyLines.join("\n")) as (
+    __inputs__: Record<string, unknown>,
+    ...bindingValues: unknown[]
+  ) => Promise<unknown>;
+
+  return { fn, bindingArgValues };
+}
+
 /** Build and execute the user's transformer code in-browser using AsyncFunction. */
-async function runTransformerCode(
+export async function runTransformerCode(
   functionName: string,
   code: string,
   isAsync: boolean,
@@ -101,34 +184,28 @@ async function runTransformerCode(
     return { error: "No code defined for this transformer." };
   }
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    // Wrap user code to destructure the input schema
-    const bodyLines: string[] = [];
-    const inputArgNames = Object.keys(inputs);
-    if (inputArgNames.length > 0) {
-      bodyLines.push(`const { ${inputArgNames.join(", ")} } = __inputs__;`);
-    }
-    bodyLines.push(code);
-
-    // Extra parameters for each package binding (v4, dayjs, _, …)
-    const bindingArgNames = Object.keys(injectedBindings);
-    const bindingArgValues = Object.values(injectedBindings);
-
-    const AsyncFn = Object.getPrototypeOf(async function () {}).constructor as FunctionConstructor;
-    // First param is the input object, then one param per injected binding
-    const fn = new AsyncFn("__inputs__", ...bindingArgNames, bodyLines.join("\n"));
+    const { fn, bindingArgValues } = buildExecutableTransformerFn(
+      functionName,
+      code,
+      Object.keys(inputs),
+      injectedBindings,
+    );
 
     const resultPromise = fn({ ...inputs }, ...bindingArgValues);
 
     // Race against a timeout
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`Timeout after ${timeoutMs / 1000}s`)), timeoutMs),
-    );
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timeout after ${timeoutMs / 1000}s`)), timeoutMs);
+    });
 
     const output = await Promise.race([resultPromise, timeoutPromise]);
     return { output };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -213,6 +290,8 @@ export interface TransformerTestingSectionProps {
   testCases: TransformerTestCase[];
   /** Package imports configured on this transformer — resolved from esm.sh at run time. */
   packageImports?: TransformerPackageImport[];
+  /** Other transformers imported by this transformer. */
+  importedTransformers?: TestableImportedTransformer[];
   onSaveTestCase: (tc: TransformerTestCase) => void;
   onDeleteTestCase: (id: string) => void;
 }
@@ -224,6 +303,7 @@ export const TransformerTestingSection: React.FC<TransformerTestingSectionProps>
   inputSchema,
   testCases,
   packageImports,
+  importedTransformers,
   onSaveTestCase,
   onDeleteTestCase,
 }) => {
@@ -266,9 +346,16 @@ export const TransformerTestingSection: React.FC<TransformerTestingSectionProps>
     setOutput(undefined);
     setError(undefined);
 
-    // 1. Resolve package imports from esm.sh CDN (if any)
+    // 1. Resolve package imports from esm.sh CDN (if any, including imported transformers' packages)
     let injectedBindings: Record<string, unknown> = {};
-    const activePkgImports = (packageImports ?? []).filter((p) => !p.isTypeOnly);
+    const activeImportedTransformers = (importedTransformers ?? []).filter(
+      (t) => !t.isCircular && isSafeBindingIdent(t.name) && t.code.trim().length > 0,
+    );
+    const activePkgImports = [
+      ...(packageImports ?? []),
+      ...activeImportedTransformers.flatMap((t) => t.packageImports ?? []),
+    ].filter((p) => !p.isTypeOnly);
+
     if (activePkgImports.length > 0) {
       setLoadingImports(true);
       const { bindings, errors: importErrors } = await resolvePackageImports(activePkgImports);
@@ -281,10 +368,37 @@ export const TransformerTestingSection: React.FC<TransformerTestingSectionProps>
       injectedBindings = bindings;
     }
 
+    // 1b. Compile imported helper transformers into callable bindings
+    for (const imp of activeImportedTransformers) {
+      try {
+        const impInputKeys = (imp.inputSchema ?? [])
+          .map((f) => f.name?.trim())
+          .filter((n): n is string => Boolean(n));
+        const { fn: impFn, bindingArgValues: impBindingValues } = buildExecutableTransformerFn(
+          imp.name,
+          imp.code,
+          impInputKeys,
+          injectedBindings,
+        );
+        injectedBindings[imp.name] = (arg: Record<string, unknown> = {}) =>
+          impFn(arg, ...impBindingValues);
+      } catch (err) {
+        setError(
+          `Imported transformer "${imp.name}" compile error: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+        setRunning(false);
+        return;
+      }
+    }
+
     // 2. Parse input field values
     const parsedInputs: Record<string, unknown> = {};
     for (const f of inputSchema) {
-      parsedInputs[f.name] = parseFieldValue(fieldValues[f.name] ?? "", f.type);
+      const name = f.name?.trim();
+      if (!name) continue;
+      parsedInputs[name] = parseFieldValue(fieldValues[f.name] ?? "", f.type);
     }
 
     // 3. Run the transformer with injected package bindings
@@ -318,7 +432,9 @@ export const TransformerTestingSection: React.FC<TransformerTestingSectionProps>
     if (!saveLabel.trim()) return;
     const parsedInputs: Record<string, unknown> = {};
     for (const f of inputSchema) {
-      parsedInputs[f.name] = parseFieldValue(fieldValues[f.name] ?? "", f.type);
+      const name = f.name?.trim();
+      if (!name) continue;
+      parsedInputs[name] = parseFieldValue(fieldValues[f.name] ?? "", f.type);
     }
     const tc: TransformerTestCase = {
       id: `tc-${Date.now()}`,
