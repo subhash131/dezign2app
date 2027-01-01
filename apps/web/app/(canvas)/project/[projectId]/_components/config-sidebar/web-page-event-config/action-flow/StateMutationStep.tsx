@@ -24,6 +24,7 @@ import {
   formatEventTargetExpr,
 } from "./eventTargetProps";
 import { ResponseFieldPicker } from "./ResponseFieldPicker";
+import { FrontendFieldSourceInput } from "./FrontendFieldSourceInput";
 import { StepCombobox } from "../../pipeline-step-editor/StepCombobox";
 import { ActionFlowCombobox, type ComboboxOption } from "./ActionFlowCombobox";
 import {
@@ -133,8 +134,12 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
       selectedField.customReducerCode,
     );
 
-    if (Array.isArray(selectedField.actions) && selectedField.actions.length > 0) {
-      selectedField.actions.forEach((actName) => {
+    const explicitFieldActions = [
+      ...(Array.isArray(selectedField.actions) ? selectedField.actions : []),
+      ...(Array.isArray(selectedField.reducerActions) ? selectedField.reducerActions : []),
+    ];
+    if (explicitFieldActions.length > 0) {
+      explicitFieldActions.forEach((actName) => {
         if (!actions.some((a) => a.action === actName || a.aliases?.includes(actName))) {
           actions.push(getActionMetadata(actName, selectedField.type));
         }
@@ -159,6 +164,7 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
         stateTargetKind: "local",
         stateStoreNodeId: undefined,
         stateTargetFieldId: undefined,
+        statePayloadBindings: undefined,
         edgeId: undefined,
         stateActionName: "set",
         stateUpdateType: "set",
@@ -209,7 +215,12 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
     }
 
     const firstFieldActions = firstField
-      ? getActionsForReducer(firstField.type, firstField.reducer, firstField.customReducerCode)
+      ? [
+          ...getActionsForReducer(firstField.type, firstField.reducer, firstField.customReducerCode),
+          ...(Array.isArray(firstField.reducerActions)
+            ? firstField.reducerActions.map((a) => getActionMetadata(a, firstField.type))
+            : []),
+        ]
       : [];
     const defaultAction = firstFieldActions[0]?.action || "set";
 
@@ -221,6 +232,7 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
       stateActionName: defaultAction,
       stateUpdateType: defaultAction,
       stateReducerName: firstField?.reducer || getChannelReducerName(firstField?.name),
+      statePayloadBindings: undefined,
       edgeId,
     });
   };
@@ -242,7 +254,12 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
     }
 
     const fieldActions = fieldObj
-      ? getActionsForReducer(fieldObj.type, fieldObj.reducer, fieldObj.customReducerCode)
+      ? [
+          ...getActionsForReducer(fieldObj.type, fieldObj.reducer, fieldObj.customReducerCode),
+          ...(Array.isArray(fieldObj.reducerActions)
+            ? fieldObj.reducerActions.map((a) => getActionMetadata(a, fieldObj.type))
+            : []),
+        ]
       : [];
     const defaultAction = fieldActions.some((a) => a.action === draft.stateActionName)
       ? draft.stateActionName
@@ -255,6 +272,7 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
       stateActionName: defaultAction,
       stateUpdateType: defaultAction,
       stateReducerName: fieldObj?.reducer || getChannelReducerName(fieldObj?.name),
+      statePayloadBindings: undefined,
       edgeId,
     });
   };
@@ -273,6 +291,56 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
   };
   const valueSource =
     normalizeFieldSourceForUi(rawValueSource) || rawValueSource;
+
+  const reducerInputFields =
+    targetKind === "store" && Array.isArray(selectedField?.reducerInputFields)
+      ? selectedField.reducerInputFields.filter((f) => Boolean(f?.name?.trim()))
+      : [];
+  const hasReducerPayloadSchema = reducerInputFields.length > 0;
+  const payloadBindings = Array.isArray(draft.statePayloadBindings)
+    ? draft.statePayloadBindings
+    : [];
+
+  const getPayloadBindingSource = (fieldName: string): FrontendFieldSource => {
+    const existing = payloadBindings.find(
+      (b) => b.argName?.trim().toLowerCase() === fieldName.trim().toLowerCase(),
+    );
+    if (existing?.source) {
+      return normalizeFieldSourceForUi(existing.source) || existing.source;
+    }
+    if (reducerInputFields.length === 1 && draft.stateValueSource) {
+      return valueSource;
+    }
+    return { kind: "literal", value: "" };
+  };
+
+  const handlePayloadBindingChange = (
+    fieldName: string,
+    nextSource: FrontendFieldSource,
+  ) => {
+    const nextBindings = reducerInputFields.map((pf) => {
+      if (pf.name.trim().toLowerCase() === fieldName.trim().toLowerCase()) {
+        return {
+          argName: pf.name,
+          source: nextSource,
+        };
+      }
+      const kept = payloadBindings.find(
+        (b) => b.argName?.trim().toLowerCase() === pf.name.trim().toLowerCase(),
+      );
+      return (
+        kept || {
+          argName: pf.name,
+          source: getPayloadBindingSource(pf.name),
+        }
+      );
+    });
+    onChange({
+      ...draft,
+      statePayloadBindings: nextBindings,
+      ...(reducerInputFields.length === 1 ? { stateValueSource: nextSource } : {}),
+    });
+  };
 
   return (
     <div className="space-y-3 pt-1 text-xs">
@@ -398,7 +466,7 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
           </Select>
         </div>
 
-        {!isValueless && (
+        {!isValueless && !hasReducerPayloadSchema && (
           <div className="space-y-1">
             <Label className="text-[10px] text-muted-foreground">
               Value Source
@@ -493,6 +561,53 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
         <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-secondary/40 border border-border text-muted-foreground text-[11px] font-mono">
           <Info className="w-3.5 h-3.5 text-muted-foreground/70 shrink-0" />
           <span>No value required for &ldquo;{currentAction}&rdquo; (dispatches action without payload)</span>
+        </div>
+      ) : hasReducerPayloadSchema ? (
+        <div className="space-y-2 pt-1">
+          <div className="flex items-center justify-between">
+            <Label className="text-[10px] text-muted-foreground">
+              Reducer Payload Mapping (next.payload)
+            </Label>
+            <span className="text-[9.5px] font-mono text-purple-400">
+              {reducerInputFields.length} field{reducerInputFields.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          <div className="space-y-2 rounded-md border border-border/60 bg-secondary/15 p-2">
+            {reducerInputFields.map((pf) => (
+              <div key={pf.name} className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[11px] font-semibold text-foreground">
+                      {pf.name}
+                    </span>
+                    {pf.required && (
+                      <span className="text-red-400 text-[10px] font-bold" title="Required payload field">
+                        *
+                      </span>
+                    )}
+                  </div>
+                  <Badge variant="outline" className="text-[9px] h-4 px-1 font-mono font-normal">
+                    {pf.type || "string"}
+                  </Badge>
+                </div>
+                <FrontendFieldSourceInput
+                  source={getPayloadBindingSource(pf.name)}
+                  onChange={(nextSrc) => handlePayloadBindingChange(pf.name, nextSrc)}
+                  allNodes={allNodes}
+                  allSteps={allSteps}
+                  stepIndex={stepIndex}
+                  endpoints={endpoints}
+                  webPageNodeId={webPageNodeId}
+                  actionId={actionId}
+                  incomingPaths={incomingPaths}
+                  eventType={effectiveEventType}
+                  defaultTargetRef={defaultTargetRef}
+                  mappingContext={mappingCtx}
+                  compact
+                />
+              </div>
+            ))}
+          </div>
         </div>
       ) : (
         <div className="pt-1">

@@ -850,4 +850,81 @@ describe("state_mutation reducer action & value mapping validation", () => {
 
     expect(mismatches).toEqual([]);
   });
+
+  it("validates statePayloadBindings against reducerInputFields instead of rejecting scalar inputs on array store fields", () => {
+    const storeWithPayloadFields: BackendNode = {
+      id: "store-app",
+      type: "state_store",
+      fractionalIndex: "a0",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "useAppStore",
+        storeName: "useAppStore",
+        fields: [
+          {
+            id: "f-messages",
+            name: "messages",
+            type: "ChatMessage[]",
+            isArray: true,
+            reducerActions: ["appendUserMessage", "appendAssistantMessage", "reset"],
+            reducerInputFields: [{ name: "content", type: "string", required: true }],
+          },
+        ],
+        actions: [],
+      },
+    };
+
+    const validMismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "step-append",
+          order: 1,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-app",
+          stateKey: "messages",
+          stateActionName: "appendUserMessage",
+          statePayloadBindings: [
+            {
+              argName: "content",
+              source: { kind: "state_var", sourceType: "local", stateKey: "chatInput" },
+            },
+          ],
+        },
+      ],
+      [storeWithPayloadFields],
+      {
+        actionName: "handleChatSubmit",
+        localHooks: [{ name: "chatInput", hookType: "useState", valueType: "string" }],
+      },
+    );
+    expect(validMismatches).toEqual([]);
+
+    const missingReqMismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "step-append",
+          order: 1,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-app",
+          stateKey: "messages",
+          stateActionName: "appendUserMessage",
+          statePayloadBindings: [
+            {
+              argName: "other",
+              source: { kind: "literal", value: "hi" },
+            },
+          ],
+        },
+      ],
+      [storeWithPayloadFields],
+      { actionName: "handleChatSubmit" },
+    );
+    expect(
+      missingReqMismatches.some((m) =>
+        m.message.includes('missing required payload field "content"'),
+      ),
+    ).toBe(true);
+  });
 });

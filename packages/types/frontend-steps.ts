@@ -136,6 +136,7 @@ export type FrontendActionStepDraft = {
   stateActionName?: string;
   stateTargetFieldId?: string;
   stateValueSource?: FrontendFieldSource;
+  statePayloadBindings?: FrontendTransformBinding[];
 
   // --- For type === "navigation" ---
   navType?: "route" | "page";
@@ -303,6 +304,7 @@ export type FrontendActionStepLike = Omit<
   | "parallelBranches"
   | "requestBindings"
   | "stateValueSource"
+  | "statePayloadBindings"
   | "functionRef"
 > & {
   type: FrontendActionStepType | (string & {});
@@ -315,6 +317,11 @@ export type FrontendActionStepLike = Omit<
     source: { kind: string;[k: string]: unknown };
   }>;
   stateValueSource?: { kind: string;[k: string]: unknown };
+  statePayloadBindings?: Array<{
+    id?: string;
+    argName: string;
+    source: { kind: string;[k: string]: unknown };
+  }>;
   functionRef?: { name?: string; importPath?: string;[k: string]: unknown };
   thenSteps?: FrontendActionStepLike[];
   elseSteps?: FrontendActionStepLike[];

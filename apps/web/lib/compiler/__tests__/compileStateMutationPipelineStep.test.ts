@@ -2,6 +2,10 @@ import { describe, it, expect } from "vitest";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { compileWebPageNode } from "../compileWebPageNode";
 import { compileNextjsV16WebClient } from "../webClients/nextjs/v16";
+import {
+  generateStoreUpdatesCode,
+  inferStoreBindingsFromActionSteps,
+} from "../webClients/nextjs/v16/event-generators/storeBindingHelpers";
 
 describe("compileStateMutationPipelineStep", () => {
   it("compiles state_mutation step into Zustand store update code block and imports useAppStore", () => {
@@ -567,5 +571,51 @@ describe("compileStateMutationPipelineStep", () => {
       'useAppStore.getState().setStatus(typeof resData === "string" ? resData : (resData !== null && resData !== undefined ? String(resData) : ""));',
     );
     expect(content).not.toContain("useAppStore.getState().setStatus(resData);");
+  });
+
+  it("compiles statePayloadBindings into a structured payload object dispatch", () => {
+    const actionSteps = [
+      {
+        id: "step-1",
+        order: 1,
+        type: "state_mutation" as const,
+        name: "appendUserMessage",
+        stateTargetKind: "store" as const,
+        stateStoreNodeId: "node-app-store",
+        stateKey: "messages",
+        stateTargetFieldId: "f-messages",
+        stateActionName: "appendUserMessage",
+        stateUpdateType: "appendUserMessage",
+        stateReducerName: "messages_reducer",
+        statePayloadBindings: [
+          {
+            argName: "content",
+            source: { kind: "state_var" as const, sourceType: "local" as const, stateKey: "chatInput" },
+          },
+          {
+            argName: "role",
+            source: { kind: "literal" as const, value: "user" },
+          },
+        ],
+      },
+    ];
+
+    const bindings = inferStoreBindingsFromActionSteps(actionSteps).map((b) => ({
+      ...b,
+      storeName: "AppStore",
+    }));
+
+    const out = generateStoreUpdatesCode({
+      bindings,
+      hasApiUrl: false,
+      payloadVar: "bodyFields",
+      hasPayload: true,
+      actionSteps,
+    });
+
+    expect(out.preTrigger).toContain(
+      'useAppStore.getState().appendUserMessage({ content: bodyFields?.["chatInput"], role: "user" });',
+    );
+    expect(out.postTrigger).toBe("");
   });
 });
