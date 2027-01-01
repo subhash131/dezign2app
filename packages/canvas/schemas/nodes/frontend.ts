@@ -120,6 +120,15 @@ export const globalStoreFieldSchema = z.object({
   typeImports: z.array(reducerTypeImportSchema).optional(),
   actions: z.array(z.string()).optional(),
   reducerActions: z.array(z.string()).optional(),
+  reducerInputFields: z
+    .array(
+      z.object({
+        name: z.string(),
+        type: z.string(),
+        required: z.boolean().optional(),
+      }),
+    )
+    .optional(),
   customTypeId: z.string().optional(),
   customTypeGroupId: z.string().optional(),
   suggestedComponent: z.string().optional(),

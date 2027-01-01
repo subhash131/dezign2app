@@ -792,6 +792,16 @@ export const stateStoreConvexDataValidator = v.object({
         reducer: v.optional(v.string()),
         customReducerCode: v.optional(v.string()),
         actions: v.optional(v.array(v.string())),
+        reducerActions: v.optional(v.array(v.string())),
+        reducerInputFields: v.optional(
+          v.array(
+            v.object({
+              name: v.string(),
+              type: v.string(),
+              required: v.optional(v.boolean()),
+            }),
+          ),
+        ),
         customTypeId: v.optional(v.string()),
         customTypeGroupId: v.optional(v.string()),
         suggestedComponent: v.optional(v.string()),

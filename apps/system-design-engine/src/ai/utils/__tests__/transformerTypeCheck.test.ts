@@ -317,4 +317,54 @@ describe("checkWebPagesWithTsc", () => {
     expect(pageErrors.some((d) => d.code === 2322 && d.targetLabel?.includes("handleChatSubmit"))).toBe(true);
     expect(pageErrors.some((d) => d.targetLabel?.includes("Send Guard"))).toBe(false);
   });
+
+  it("allows state_store reducers to define arbitrary payload fields independent of the state variable type", async () => {
+    const storeNode = {
+      nodeId: "store_payload_flex",
+      type: "state_store",
+      data: {
+        fields: [
+          {
+            id: "f_items",
+            name: "items",
+            type: "string[]",
+            isArray: true,
+            reducerActions: ["remove_at", "add_label"],
+            customReducerCode: `(prev, next) => {
+  const list = Array.isArray(prev) ? prev : [];
+  if (typeof next === "object" && next !== null && "action" in next) {
+    if (next.action === "remove_at" && typeof next.payload?.index === "number") {
+      return list.filter((_, idx) => idx !== next.payload?.index);
+    }
+    if (next.action === "add_label" && typeof next.payload?.label === "string") {
+      return [...list, next.payload.label.trim()];
+    }
+  }
+  return list;
+}`,
+          },
+          {
+            id: "f_count",
+            name: "count",
+            type: "number",
+            reducerActions: ["parse"],
+            reducerInputFields: [
+              { name: "text", type: "string", required: true },
+              { name: "radix", type: "number", required: false },
+            ],
+            customReducerCode: `(prev, next) => {
+  if (typeof next === "object" && next !== null && "action" in next && next.action === "parse") {
+    const text = next.payload?.text?.trim() ?? "";
+    return text ? parseInt(text, next.payload?.radix ?? 10) || prev : prev;
+  }
+  return prev;
+}`,
+          },
+        ],
+      },
+    };
+
+    const diagnostics = await checkNodeReducersAndHooksWithTsc([storeNode]);
+    expect(diagnostics["store_payload_flex"]).toBeUndefined();
+  });
 });

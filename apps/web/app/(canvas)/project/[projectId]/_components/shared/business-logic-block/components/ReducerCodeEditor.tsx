@@ -86,6 +86,7 @@ function mapInputFieldTsType(rawType?: string): string {
   const lower = t.toLowerCase();
   if (lower === "array") return "string[]";
   if (lower === "object" || lower === "json") return "Record<string, string>";
+  if (lower === "enum") return "string";
   return t;
 }
 
@@ -281,16 +282,20 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
       validActions.length > 0
         ? validActions.map((a) => JSON.stringify(a)).join(" | ")
         : "string";
-    const extraLines = (reducerInputFields || [])
-      .filter((f) => f.name?.trim() && f.name.trim() !== "action" && f.name.trim() !== "value")
+    const payloadLines = (reducerInputFields || [])
+      .filter((f) => f.name?.trim() && f.name.trim() !== "action")
       .map(
         (f) =>
           `    ${f.name.trim()}${f.required ? "" : "?"}: ${mapInputFieldTsType(f.type)};`,
       );
+    const payloadTypeBlock =
+      payloadLines.length > 0
+        ? `//   payload?: {\n${payloadLines.map((l) => `// ${l}`).join("\n")}\n//   };\n`
+        : `//   payload?: Record<string, any>;\n`;
 
     const typeBlock =
       usesAction && updateType !== prevType
-        ? `\n// Defined in src/state.ts:\n// export type ${updateType} = ${prevType} | {\n//   action?: ${actionUnion};\n//   payload?: {\n//     value?: ${prevType};\n${extraLines.length > 0 ? extraLines.map((l) => `// ${l}`).join("\n") + "\n" : ""}//   };\n// };\n`
+        ? `\n// Defined in src/state.ts:\n// export type ${updateType} = ${prevType} | {\n//   action?: ${actionUnion};\n${payloadTypeBlock}// };\n`
         : "";
 
     const fnDef =
