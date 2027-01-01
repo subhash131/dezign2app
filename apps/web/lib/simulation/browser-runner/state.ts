@@ -17,6 +17,7 @@ import type {
   AppliedStateUpdateRecord,
   BrowserAddLogFn,
 } from "./types";
+import { transpileTypeScriptExpression } from "@/lib/utils/transpileTypeScriptBrowser";
 
 export function isLangGraphLLMNode(
   node: LangGraphCanvasNode | null | undefined,
@@ -197,12 +198,13 @@ export function reduceBrowserStateChannelValue(params: {
 
   if (effectiveCode && effectiveCode.trim()) {
     try {
+      const jsExpr = transpileTypeScriptExpression(effectiveCode);
       const fn = new Function(
         "prev",
         "next",
         "state",
         `"use strict";
-        const customFn = (${effectiveCode});
+        const customFn = (${jsExpr});
         if (typeof customFn === "function") {
           return customFn(prev, next, state);
         }
@@ -376,6 +378,7 @@ export function applyAgentStateUpdates(params: {
     // Execute reducer:
     if (targetChannel?.customReducerCode) {
       try {
+        const jsExpr = transpileTypeScriptExpression(targetChannel.customReducerCode);
         const fn = new Function(
           "prev",
           "next",
@@ -385,7 +388,7 @@ export function applyAgentStateUpdates(params: {
           "AIMessage",
           "BaseMessage",
           `"use strict";
-          const customFn = (${targetChannel.customReducerCode});
+          const customFn = (${jsExpr});
           if (typeof customFn === "function") {
             return customFn(prev, next, state);
           }

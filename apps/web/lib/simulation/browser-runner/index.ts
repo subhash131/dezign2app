@@ -30,6 +30,45 @@ import type {
   BrowserExecutionResult,
   GraphChatMessage,
 } from "./types";
+import { buildTranspiledTransformerBody } from "@/lib/utils/transpileTypeScriptBrowser";
+
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+  ...args: string[]
+) => (...args: unknown[]) => Promise<unknown>;
+
+async function runInputChannelTransformer(
+  nodes: BrowserExecutionParams["nodes"],
+  transformerRef: string | undefined,
+  val: unknown,
+  state: Record<string, unknown>,
+): Promise<{ applied: boolean; value: unknown }> {
+  if (!transformerRef) return { applied: false, value: val };
+  const tNode = nodes.find(
+    (n) =>
+      isTransformerCanvasNode(n) &&
+      (n.data.functionName === transformerRef ||
+        n.data.label === transformerRef ||
+        n.id === transformerRef),
+  );
+  const tCode = tNode && isTransformerCanvasNode(tNode) ? tNode.data.code : undefined;
+  if (!tCode || typeof tCode !== "string" || !tCode.trim()) {
+    return { applied: false, value: val };
+  }
+  const inputKeys =
+    val && typeof val === "object" && !Array.isArray(val)
+      ? Object.keys(val as Record<string, unknown>)
+      : [];
+  const fnName = (tNode && isTransformerCanvasNode(tNode) ? tNode.data.functionName || tNode.data.label : undefined) || transformerRef;
+  const body = buildTranspiledTransformerBody({
+    code: tCode,
+    functionName: fnName,
+    inputsVarName: "input",
+    inputKeys,
+    awaitCall: true,
+  });
+  const fn = new AsyncFunction("input", "state", body);
+  return { applied: true, value: await fn(val, state) };
+}
 
 // Re-export modular components and types
 export * from "./types";
@@ -145,21 +184,11 @@ export async function executeBrowserLangGraph(
             payloadVal = val;
           }
         } else if (transition === "transformer" && inputCh.transformerRef) {
-          const tNode = nodes.find(
-            (n) =>
-              isTransformerCanvasNode(n) &&
-              (n.data.functionName === inputCh.transformerRef ||
-                n.data.label === inputCh.transformerRef ||
-                n.id === inputCh.transformerRef),
-          );
-          const tCode = tNode && isTransformerCanvasNode(tNode) ? tNode.data.code : undefined;
-          if (tCode && typeof tCode === "string" && tCode.trim()) {
-            try {
-              const fn = new Function("input", "state", tCode);
-              payloadVal = fn(val, state);
-            } catch (err) {
-              console.warn(`[sim] Error in transformer "${inputCh.transformerRef}":`, err);
-            }
+          try {
+            const res = await runInputChannelTransformer(nodes, inputCh.transformerRef, val, state);
+            if (res.applied) payloadVal = res.value;
+          } catch (err) {
+            console.warn(`[sim] Error in transformer "${inputCh.transformerRef}":`, err);
           }
         }
 
@@ -227,19 +256,10 @@ export async function executeBrowserLangGraph(
           break;
         }
         case "transformer": {
-          // If transformer is referenced, check for matching transformer node code
-          const tNode = nodes.find(
-            (n) =>
-              isTransformerCanvasNode(n) &&
-              (n.data.functionName === inputCh.transformerRef ||
-                n.data.label === inputCh.transformerRef ||
-                n.id === inputCh.transformerRef),
-          );
-          const tCode = tNode && isTransformerCanvasNode(tNode) ? tNode.data.code : undefined;
-          if (tCode && typeof tCode === "string" && tCode.trim()) {
-            try {
-              const fn = new Function("input", "state", tCode);
-              const transformed = fn(val, state);
+          try {
+            const res = await runInputChannelTransformer(nodes, inputCh.transformerRef, val, state);
+            if (res.applied) {
+              const transformed = res.value;
               if (targetStateKey === "messages") {
                 const msgs = extractMessages(state.messages);
                 state.messages = Array.isArray(transformed)
@@ -248,11 +268,11 @@ export async function executeBrowserLangGraph(
               } else {
                 state[targetStateKey] = transformed;
               }
-            } catch (err) {
-              console.warn(`[sim] Error in transformer "${inputCh.transformerRef}":`, err);
+            } else {
               state[targetStateKey] = val;
             }
-          } else {
+          } catch (err) {
+            console.warn(`[sim] Error in transformer "${inputCh.transformerRef}":`, err);
             state[targetStateKey] = val;
           }
           break;
