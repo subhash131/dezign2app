@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { toast } from "sonner";
 import {
   BusinessLogicBlockProps,
   LogicMode,
@@ -67,12 +68,21 @@ export const BusinessLogicBlock = React.memo(function BusinessLogicBlock({
 
   const handleGenerateCodeAction = async () => {
     if (!onGenerateCode || isGenerating) return;
+    if (!prompt || !prompt.trim()) {
+      toast.error("Please enter a prompt before generating code.");
+      if (activeMode !== "natural_language") {
+        handleModeSwitch("natural_language");
+      }
+      return;
+    }
     try {
       setInternalIsGenerating(true);
       await onGenerateCode();
       handleModeSwitch("code");
     } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to generate code";
       console.error("Error generating code:", err);
+      toast.error(msg);
     } finally {
       setInternalIsGenerating(false);
     }

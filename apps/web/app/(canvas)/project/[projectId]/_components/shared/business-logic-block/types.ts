@@ -3,6 +3,23 @@ import { CanvasEntityColumn } from "@workspace/canvas/types";
 
 export type LogicMode = "natural_language" | "code";
 
+export type BusinessLogicContextType =
+  | "endpoint"
+  | "db_operation"
+  | "transformer"
+  | "langgraph"
+  | "auth_hook"
+  | "middleware";
+
+export interface AuthHookGenContext {
+  hookType: "endpoint" | "db";
+  event?: string;
+  model?: string;
+  operation?: string;
+  phase: "before" | "after";
+  modelColumns?: Array<{ name: string; type?: string }>;
+}
+
 export type CrudOperation = "create" | "read" | "update" | "delete" | string;
 
 export interface TableCrudConfig {
@@ -97,7 +114,7 @@ export interface BusinessLogicBlockProps {
   packageImports?: import("@workspace/canvas").TransformerPackageImport[];
 
   // Database Operation Context Props
-  contextType?: "endpoint" | "db_operation" | "transformer" | "langgraph";
+  contextType?: BusinessLogicContextType;
   dbType?: string;
   tableName?: string;
   tableSchema?: {

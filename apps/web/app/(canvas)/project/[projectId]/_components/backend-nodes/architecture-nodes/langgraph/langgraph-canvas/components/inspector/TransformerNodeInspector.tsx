@@ -54,6 +54,8 @@ import {
 import { LocalInput } from "../../../../common";
 import { InputSchemaSection } from "../../../../../../config-sidebar/transformer-config/InputSchemaSection";
 import { LogicSection } from "../../../../../../config-sidebar/transformer-config/LogicSection";
+import { generateCodeWithAIResult } from "../../../../../../shared/business-logic-block/generator";
+import { cleanInnerFunctionBody } from "@/lib/utils/entityOperationsHelper";
 import { ReturnSchemaSection } from "../../../../../../config-sidebar/transformer-config/ReturnSchemaSection";
 import { TransformerPackageImportsSection } from "../../../../../../config-sidebar/transformer-config/TransformerPackageImportsSection";
 import { TransformerTestingSection } from "../../../../../../config-sidebar/transformer-config/TransformerTestingSection";
@@ -567,23 +569,34 @@ export function TransformerNodeInspector({
             packageImports={packageImports}
             onModeChange={(mode) => onUpdateTransformer({ logicMode: mode })}
             onPromptChange={(prompt) => onUpdateTransformer({ prompt })}
-            onGenerateCode={() => {
-              const generatedCode = generateDefaultTransformerCode({
+            onGenerateCode={async () => {
+              const result = await generateCodeWithAIResult({
+                contextType: "transformer",
+                projectId,
+                nodeId: selectedNodeId || undefined,
+                prompt: data.prompt,
                 functionName,
+                isAsync,
+                inputTypeName,
+                outputTypeName,
                 inputSchema,
                 returnSchema,
-                outputTypeName,
-                prompt: data.prompt,
                 packageImports,
               });
-              const inferred = inferReturnSchemaFromCode(generatedCode, inputSchema);
+              const cleanedCode = cleanInnerFunctionBody(result.code, functionName);
+              const inferred = inferReturnSchemaFromCode(cleanedCode, inputSchema);
               onUpdateTransformer({
-                code: generatedCode,
+                code: cleanedCode,
                 logicMode: "code",
                 ...(inferred.length > 0 && (!data.returnSchema || data.returnSchema.length === 0)
                   ? { returnSchema: inferred }
                   : {}),
               });
+              if (result.isFallback) {
+                toast.info("Generated transformer template (AI service unavailable)");
+              } else {
+                toast.success("Transformer code generated");
+              }
             }}
             onCodeChange={(code) => {
               const inferred = inferReturnSchemaFromCode(code, inputSchema);

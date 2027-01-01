@@ -39,7 +39,7 @@ export function HeaderToolbar({
           variant="outline"
           disabled={isGenerating}
           onClick={onGenerateCode}
-          className="h-7 text-[11px] font-semibold shadow-xs gap-1.5 px-2.5 border-border hover:bg-secondary transition-all"
+          className="h-7 text-[11px] font-semibold shadow-xs gap-1.5 px-2.5 border-border hover:bg-secondary transition-all cursor-pointer disabled:cursor-not-allowed"
           title="Use AI to transform your natural language description into executable code logic"
         >
           {isGenerating ? (
