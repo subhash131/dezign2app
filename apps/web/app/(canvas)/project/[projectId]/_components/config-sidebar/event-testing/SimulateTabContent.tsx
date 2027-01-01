@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@workspace/ui/components/select";
-import { Loader2, Send } from "lucide-react";
+import { Loader2, RotateCcw, Send } from "lucide-react";
 import type { SimulationTestCase } from "@/types/canvas";
 import type { Endpoint, Parameter, JSONValue } from "@/types/canvas";
 import { JsonPayloadEditor } from "../../backend-nodes/architecture-nodes/Editors";
@@ -31,6 +31,7 @@ interface SimulateTabContentProps {
   response: SimulatedResponseData | null;
   isExecutionFinished: boolean;
   activeIndex: number;
+  canResetSimulation?: boolean;
   onClearResponse: () => void;
 }
 
@@ -50,6 +51,7 @@ export const SimulateTabContent: React.FC<SimulateTabContentProps> = ({
   response,
   isExecutionFinished,
   activeIndex,
+  canResetSimulation = false,
   onClearResponse,
 }) => {
   return (
@@ -149,7 +151,7 @@ export const SimulateTabContent: React.FC<SimulateTabContentProps> = ({
         )}
 
         <div className="mt-4 flex flex-col gap-2 pt-4 border-t">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <Button
               size="sm"
               className="text-xs font-medium h-8 px-5"
@@ -168,6 +170,20 @@ export const SimulateTabContent: React.FC<SimulateTabContentProps> = ({
                 </>
               )}
             </Button>
+
+            {canResetSimulation && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="text-xs font-medium h-8 px-3 gap-1.5"
+                onClick={onClearResponse}
+                title="Reset simulation and restore canvas view"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+              </Button>
+            )}
           </div>
         </div>
       </div>
