@@ -178,6 +178,50 @@ describe("checkNodeReducersAndHooksWithTsc", () => {
     const diagnostics = await checkNodeReducersAndHooksWithTsc([storeNode], [storeNode, typesNode]);
     expect(diagnostics["store_chat"]).toBeUndefined();
   });
+
+  it("resolves explicit typeImports against @workspace/types without false TS errors", async () => {
+    const typesNode = {
+      nodeId: "types_chat",
+      type: "types",
+      data: {
+        types: [
+          {
+            id: "type_chat_msg",
+            name: "ChatMessage",
+            fields: [
+              { name: "id", type: "string", required: true },
+              { name: "role", type: "string", required: true },
+              { name: "content", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+    };
+    const storeNode = {
+      nodeId: "store_chat_imp",
+      type: "state_store",
+      data: {
+        fields: [
+          {
+            id: "f_msgs",
+            name: "messages",
+            type: "ChatMessage[]",
+            isArray: true,
+            typeImports: [{ id: "imp-1", name: "ChatMessage", typesNodeId: "type_chat_msg" }],
+            customReducerCode: `(prev, next) => {
+  const list = Array.isArray(prev) ? prev : [];
+  const isChatMessage = (v: unknown): v is ChatMessage =>
+    typeof v === "object" && v !== null && "id" in v && typeof v.id === "string";
+  return isChatMessage(next) ? [...list, next] : list;
+}`,
+          },
+        ],
+      },
+    };
+
+    const diagnostics = await checkNodeReducersAndHooksWithTsc([storeNode], [storeNode, typesNode]);
+    expect(diagnostics["store_chat_imp"]).toBeUndefined();
+  });
 });
 
 describe("checkWebPagesWithTsc", () => {

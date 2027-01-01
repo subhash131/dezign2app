@@ -15,6 +15,107 @@ import { formatPackageImportStatement } from "./packageExportsRegistry";
 let monacoConfigured = false;
 let monacoInitPromise: Promise<Monaco> | null = null;
 const extraLibDisposables = new Map<string, { dispose: () => void }>();
+const WORKSPACE_TYPES_LIB_URI = "file:///virtual-workspace-types-env.d.ts";
+const registeredWorkspaceTypeDecls = new Map<string, string>();
+
+const VALID_TS_IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+function formatCustomFieldTsType(
+  rawType?: string,
+  isArray?: boolean,
+  enumValues?: string[],
+): string {
+  const raw = (rawType || "string").trim();
+  const isArr = Boolean(isArray || raw.endsWith("[]"));
+  const base = raw.replace(/\[\]$/, "").trim();
+  if (base === "enum") {
+    const vals =
+      enumValues && enumValues.length > 0
+        ? enumValues.map((v) => JSON.stringify(v)).join(" | ")
+        : "string";
+    return isArr ? `(${vals})[]` : vals;
+  }
+  if (!isArr) return base || "unknown";
+  const needsParens =
+    (base.includes("|") || base.includes("&")) && !base.startsWith("(");
+  return needsParens ? `(${base})[]` : `${base || "unknown"}[]`;
+}
+
+function renderCustomTypeDeclaration(
+  ct: CustomTypeItem,
+  options?: { exported?: boolean; indent?: string },
+): string | null {
+  const typeName = ct?.name?.trim();
+  if (!typeName || !VALID_TS_IDENTIFIER_RE.test(typeName)) return null;
+  const indent = options?.indent ?? "";
+  const exportPrefix = options?.exported ? "export " : "";
+
+  if (ct.rawCode?.trim()) {
+    const raw = ct.rawCode.trim();
+    const lines = raw.split("\n").map((line, idx) => {
+      if (idx === 0) {
+        if (options?.exported && !/^\s*export\b/.test(line)) {
+          return `${indent}export ${line}`;
+        }
+        if (!options?.exported && /^\s*export\s+/.test(line)) {
+          return `${indent}${line.replace(/^\s*export\s+/, "")}`;
+        }
+      }
+      return `${indent}${line}`;
+    });
+    return lines.join("\n");
+  }
+
+  if (ct.kind === "enum" && Array.isArray(ct.enumValues) && ct.enumValues.length > 0) {
+    const members = ct.enumValues
+      .map((v) => `${indent}  ${VALID_TS_IDENTIFIER_RE.test(v) ? v : JSON.stringify(v)} = ${JSON.stringify(v)},`)
+      .join("\n");
+    return `${indent}${exportPrefix}enum ${typeName} {\n${members}\n${indent}}`;
+  }
+
+  if (ct.kind === "type" && ct.typeAliasValue?.trim()) {
+    return `${indent}${exportPrefix}type ${typeName} = ${ct.typeAliasValue.trim()};`;
+  }
+
+  const validFields = (ct.fields || []).filter(
+    (f) => !f.isOmitted && f.name && VALID_TS_IDENTIFIER_RE.test(f.name.trim()),
+  );
+  if (validFields.length > 0) {
+    const fieldsStr = validFields
+      .map((f) => {
+        const opt = f.required === false ? "?" : "";
+        const tsType = formatCustomFieldTsType(f.type, f.isArray, f.enumValues);
+        return `${indent}  ${f.name.trim()}${opt}: ${tsType};`;
+      })
+      .join("\n");
+    const ext =
+      ct.extendedFrom && VALID_TS_IDENTIFIER_RE.test(ct.extendedFrom.trim())
+        ? ` extends ${ct.extendedFrom.trim()}`
+        : "";
+    return `${indent}${exportPrefix}interface ${typeName}${ext} {\n${fieldsStr}\n${indent}}`;
+  }
+
+  if (ct.extendedFrom && VALID_TS_IDENTIFIER_RE.test(ct.extendedFrom.trim())) {
+    return `${indent}${exportPrefix}interface ${typeName} extends ${ct.extendedFrom.trim()} {}`;
+  }
+
+  return `${indent}${exportPrefix}type ${typeName} = Record<string, unknown>;`;
+}
+
+function buildTypesNodeLocalDecls(availableCustomTypes?: CustomTypeItem[]): string[] {
+  const decls: string[] = [];
+  const seen = new Set<string>();
+  for (const ct of availableCustomTypes || []) {
+    const typeName = ct?.name?.trim();
+    if (!typeName || seen.has(typeName)) continue;
+    const rendered = renderCustomTypeDeclaration(ct, { exported: false });
+    if (rendered) {
+      seen.add(typeName);
+      decls.push(rendered);
+    }
+  }
+  return decls;
+}
 
 async function getConfiguredMonaco(): Promise<Monaco> {
   if (typeof window === "undefined") {
@@ -86,41 +187,71 @@ function offsetToLineCol(
   return { line, column: safeOffset - lastNewline };
 }
 
+function syncWorkspaceTypesExtraLib(
+  monaco: Monaco,
+  options: {
+    typeImports?: ReducerTypeImport[];
+    availableCustomTypes?: CustomTypeItem[];
+  },
+): void {
+  let changed = false;
+
+  for (const ct of options.availableCustomTypes || []) {
+    const typeName = ct?.name?.trim();
+    if (!typeName || !VALID_TS_IDENTIFIER_RE.test(typeName)) continue;
+    const decl = renderCustomTypeDeclaration(ct, {
+      exported: true,
+      indent: "  ",
+    });
+    if (decl && registeredWorkspaceTypeDecls.get(typeName) !== decl) {
+      registeredWorkspaceTypeDecls.set(typeName, decl);
+      changed = true;
+    }
+  }
+
+  for (const t of options.typeImports || []) {
+    const typeName = t?.name?.trim();
+    if (!typeName || !VALID_TS_IDENTIFIER_RE.test(typeName)) continue;
+    const matched = (options.availableCustomTypes || []).find(
+      (ct) => (t.typesNodeId && ct.id === t.typesNodeId) || ct.name === typeName,
+    );
+    const decl = matched
+      ? renderCustomTypeDeclaration(matched, { exported: true, indent: "  " })
+      : registeredWorkspaceTypeDecls.get(typeName) ||
+        `  export type ${typeName} = Record<string, unknown>;`;
+    if (decl && registeredWorkspaceTypeDecls.get(typeName) !== decl) {
+      registeredWorkspaceTypeDecls.set(typeName, decl);
+      changed = true;
+    }
+  }
+
+  if (!changed && extraLibDisposables.has(WORKSPACE_TYPES_LIB_URI)) {
+    return;
+  }
+  if (registeredWorkspaceTypeDecls.size === 0) return;
+
+  const prev = extraLibDisposables.get(WORKSPACE_TYPES_LIB_URI);
+  if (prev) {
+    prev.dispose();
+    extraLibDisposables.delete(WORKSPACE_TYPES_LIB_URI);
+  }
+  const moduleContent = `declare module "@workspace/types" {\n${Array.from(
+    registeredWorkspaceTypeDecls.values(),
+  ).join("\n")}\n}`;
+  const disposable =
+    monaco.languages.typescript.typescriptDefaults.addExtraLib(
+      moduleContent,
+      WORKSPACE_TYPES_LIB_URI,
+    );
+  extraLibDisposables.set(WORKSPACE_TYPES_LIB_URI, disposable);
+}
+
 function buildAmbientDeclarations(options: {
   packageImports?: TransformerPackageImport[];
-  typeImports?: ReducerTypeImport[];
-  availableCustomTypes?: CustomTypeItem[];
   importedTransformers?: ImportedTransformerItem[];
   isDbOp?: boolean;
 }): string {
   const lines: string[] = [];
-
-  const validTypeImports = (options.typeImports || []).filter(
-    (t) => t?.name && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(t.name.trim()),
-  );
-  if (validTypeImports.length > 0) {
-    const typeDecls = Array.from(
-      new Map(validTypeImports.map((t) => [t.name.trim(), t])).values(),
-    ).map((t) => {
-      const typeName = t.name.trim();
-      const matched = (options.availableCustomTypes || []).find(
-        (ct) => (t.typesNodeId && ct.id === t.typesNodeId) || ct.name === typeName,
-      );
-      if (matched?.fields && matched.fields.length > 0) {
-        const fieldsStr = matched.fields
-          .filter((f) => f.name && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(f.name.trim()))
-          .map((f) => {
-            const opt = f.required === false ? "?" : "";
-            const tsType = f.isArray && !f.type.endsWith("[]") ? `${f.type}[]` : f.type;
-            return `    ${f.name.trim()}${opt}: ${tsType || "unknown"};`;
-          })
-          .join("\n");
-        return `  export interface ${typeName} {\n${fieldsStr}\n  }`;
-      }
-      return `  export type ${typeName} = Record<string, unknown>;`;
-    });
-    lines.push(`declare module "@/types" {\n${typeDecls.join("\n")}\n}`);
-  }
 
   for (const pkg of options.packageImports || []) {
     if (!pkg?.packageName) continue;
@@ -256,6 +387,11 @@ export async function checkTypeScriptDiagnostics(
   const fileUri = monaco.Uri.parse(`file:///virtual-${safeKey}.ts`);
   const libUri = `file:///virtual-${safeKey}-env.d.ts`;
 
+  syncWorkspaceTypesExtraLib(monaco, {
+    typeImports,
+    availableCustomTypes,
+  });
+
   // Update ambient declarations for imports
   const prevLib = extraLibDisposables.get(libUri);
   if (prevLib) {
@@ -264,8 +400,6 @@ export async function checkTypeScriptDiagnostics(
   }
   const ambientContent = buildAmbientDeclarations({
     packageImports,
-    typeImports,
-    availableCustomTypes,
     importedTransformers,
     isDbOp,
   });
@@ -421,7 +555,11 @@ export function buildTransformerFileContent(params: {
   };
 }
 
-function mapSimpleFieldTypeToTs(fieldType?: string, isArray?: boolean): string {
+function mapSimpleFieldTypeToTs(
+  fieldType?: string,
+  isArray?: boolean,
+  knownTypeNames?: Set<string>,
+): string {
   const raw = (fieldType || "string").trim();
   const rawIsArray = raw.endsWith("[]");
   const baseRaw = rawIsArray ? raw.slice(0, -2).trim() : raw;
@@ -435,8 +573,12 @@ function mapSimpleFieldTypeToTs(fieldType?: string, isArray?: boolean): string {
   } else if (lower === "array") {
     base = "string[]";
   } else if (baseRaw && lower !== "string") {
-    // Custom type or explicit TS type
-    base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(baseRaw) ? "Record<string, string>" : baseRaw;
+    if (knownTypeNames?.has(baseRaw)) {
+      base = baseRaw;
+    } else {
+      // Custom type or explicit TS type
+      base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(baseRaw) ? "Record<string, string>" : baseRaw;
+    }
   }
   if ((isArray || rawIsArray) && !base.endsWith("[]")) {
     return `${base}[]`;
@@ -452,8 +594,10 @@ export function buildReducerFileContent(params: {
   reducerCode: string;
   fieldType?: string;
   isArray?: boolean;
+  customTypeName?: string;
   packageImports?: TransformerPackageImport[];
   typeImports?: ReducerTypeImport[];
+  availableCustomTypes?: CustomTypeItem[];
   reducerType?: string;
   reducerActions?: string[];
   reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
@@ -468,12 +612,30 @@ export function buildReducerFileContent(params: {
     reducerCode,
     fieldType,
     isArray,
+    customTypeName,
+    availableCustomTypes,
     reducerType,
     reducerActions,
     reducerInputFields,
   } = params;
   const safeName = toVarName(reducerName || "reducer");
-  const prevType = mapSimpleFieldTypeToTs(fieldType, isArray);
+  const knownTypeNames = new Set<string>();
+  for (const ct of availableCustomTypes || []) {
+    const name = ct?.name?.trim();
+    if (name && VALID_TS_IDENTIFIER_RE.test(name)) {
+      knownTypeNames.add(name);
+    }
+  }
+  for (const t of params.typeImports || []) {
+    const name = t?.name?.trim();
+    if (name && VALID_TS_IDENTIFIER_RE.test(name)) {
+      knownTypeNames.add(name);
+    }
+  }
+  if (customTypeName && VALID_TS_IDENTIFIER_RE.test(customTypeName.trim())) {
+    knownTypeNames.add(customTypeName.trim());
+  }
+  const prevType = mapSimpleFieldTypeToTs(fieldType, isArray, knownTypeNames);
   const trimmed = (reducerCode || "").trim();
   const validActions = Array.from(
     new Set(
@@ -597,13 +759,31 @@ export function buildReducerFileContent(params: {
     new Set(
       typeImports
         .map((t) => t?.name?.trim())
-        .filter((n): n is string => Boolean(n && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n))),
+        .filter((n): n is string => Boolean(n && VALID_TS_IDENTIFIER_RE.test(n))),
     ),
   );
+  const importedNamesSet = new Set<string>(validTypeNames);
+  for (const pkg of packageImports) {
+    if (pkg.defaultImport?.trim()) importedNamesSet.add(pkg.defaultImport.trim());
+    if (pkg.namespaceImport?.trim()) {
+      importedNamesSet.add(pkg.namespaceImport.replace(/^\*\s+as\s+/, "").trim());
+    }
+    for (const named of pkg.namedImports || []) {
+      if (named?.trim()) importedNamesSet.add(named.trim());
+    }
+  }
+  const localTypeDecls = buildTypesNodeLocalDecls(availableCustomTypes)
+    .filter((decl) => {
+      const m = decl.match(
+        /^\s*(?:export\s+)?(?:interface|type|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)/,
+      );
+      return !m?.[1] || !importedNamesSet.has(m[1]);
+    })
+    .flatMap((decl) => decl.split("\n"));
   const importLines = [
     ...packageImports.map(formatPackageImportStatement).filter(Boolean),
     ...(validTypeNames.length > 0
-      ? [`import type { ${validTypeNames.join(", ")} } from "@/types";`]
+      ? [`import type { ${validTypeNames.join(", ")} } from "@workspace/types";`]
       : []),
   ];
 
@@ -619,6 +799,7 @@ export function buildReducerFileContent(params: {
 
   const prefixLines = [
     ...importLines,
+    ...localTypeDecls,
     ...messagesTypeLines,
     `type ReducerPrev = ${prevType};`,
     `type ReducerUpdate = ${updateType};`,

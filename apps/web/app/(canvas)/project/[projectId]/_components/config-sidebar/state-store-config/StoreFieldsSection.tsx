@@ -970,7 +970,7 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
 
               {/* Next / Action Input Schema (Next.action + Next.payload) */}
               <ReducerInputFieldsSection
-                variableType={isArray ? `${field.type || "string"}[]` : field.type || "string"}
+                variableType={isArray ? `${baseType === "array" ? "unknown" : baseType || "string"}[]` : baseType || "string"}
                 actions={field.reducerActions ?? extractActionsFromReducerCode(currentCode)}
                 onActionsChange={(nextActions) =>
                   onUpdateField(field.id, { reducerActions: nextActions })

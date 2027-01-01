@@ -65,7 +65,7 @@ export const ReducerTypeImportsSection: React.FC<
 
   const handleCopyImportLine = () => {
     if (typeImports.length === 0) return;
-    const stmt = `import type { ${typeImports.map((t) => t.name).join(", ")} } from "@/types";`;
+    const stmt = `import type { ${typeImports.map((t) => t.name).join(", ")} } from "@workspace/types";`;
     navigator.clipboard.writeText(stmt);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
@@ -94,7 +94,7 @@ export const ReducerTypeImportsSection: React.FC<
               size="sm"
               onClick={handleCopyImportLine}
               className="h-5 px-1.5 text-[9px] text-muted-foreground hover:text-foreground cursor-pointer"
-              title="Copy import type statement"
+              title={`Copy import type { ... } from "@workspace/types"`}
             >
               {copied ? (
                 <Check className="w-2.5 h-2.5 text-emerald-500" />
@@ -123,8 +123,9 @@ export const ReducerTypeImportsSection: React.FC<
               key={imp.id}
               variant="secondary"
               className="text-[9px] h-5 pl-1.5 pr-1 gap-1 font-mono bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20"
+              title={`import type { ${imp.name} } from "@workspace/types"`}
             >
-              <span>import type {imp.name}</span>
+              <span>import type &#123; {imp.name} &#125; from &quot;@workspace/types&quot;</span>
               <button
                 type="button"
                 onClick={() => handleRemoveType(imp.id)}

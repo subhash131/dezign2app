@@ -127,7 +127,13 @@ export function useNodeCodeDiagnostics(params: {
 }): TsDiagnosticItem[] {
   const { nodeId, snippets, debounceMs = 800 } = params;
   const serializedKey = snippets
-    .map((s) => `${s.key}:${s.fullFileContent}`)
+    .map((s) => {
+      const typeNames = (s.typeImports || []).map((t) => t.name).join(",");
+      const customSig = (s.availableCustomTypes || [])
+        .map((ct) => `${ct.name}:${(ct.fields || []).map((f) => `${f.name}:${f.type}:${f.isArray ? "1" : "0"}:${f.required === false ? "?" : ""}`).join(",")}`)
+        .join("|");
+      return `${s.key}:${typeNames}:${customSig}:${s.fullFileContent}`;
+    })
     .join("\n---\n");
 
   useEffect(() => {

@@ -202,6 +202,8 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
         reducerCode: code,
         fieldType: channelType,
         isArray,
+        customTypeName,
+        availableCustomTypes,
         packageImports,
         typeImports,
         reducerType,
@@ -213,6 +215,8 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
       code,
       channelType,
       isArray,
+      customTypeName,
+      availableCustomTypes,
       packageImports,
       typeImports,
       reducerType,
@@ -233,19 +237,25 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
 
   // Human-readable full compiled TypeScript file preview (matching src/reducers/<name>.ts)
   const fullFilePreview = useMemo(() => {
+    const isStateStore = modelKey.startsWith("state-field-");
     const validTypeNames = Array.from(
-      new Set(
-        (diagnosticsBuild.typeImports || [])
+      new Set([
+        ...(diagnosticsBuild.typeImports || [])
           .map((t) => t?.name?.trim())
           .filter((n): n is string => Boolean(n && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n))),
-      ),
+        ...(isStateStore &&
+        customTypeName &&
+        /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(customTypeName.trim())
+          ? [customTypeName.trim()]
+          : []),
+      ]),
     );
     const importLines = [
       ...(diagnosticsBuild.packageImports || [])
         .map(formatPackageImportStatement)
         .filter(Boolean),
       ...(validTypeNames.length > 0
-        ? [`import type { ${validTypeNames.join(", ")} } from "@/types";`]
+        ? [`import type { ${validTypeNames.join(", ")} } from "@workspace/types";`]
         : []),
     ];
 
@@ -292,6 +302,8 @@ export const ReducerCodeEditor = React.memo(function ReducerCodeEditor({
 
     return `${importLines.join("\n")}${importLines.length > 0 ? "\n" : ""}${typeBlock}\n${fnDef}\n`;
   }, [
+    modelKey,
+    customTypeName,
     diagnosticsBuild.packageImports,
     diagnosticsBuild.typeImports,
     prevType,

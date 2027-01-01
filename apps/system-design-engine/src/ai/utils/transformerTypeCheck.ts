@@ -668,7 +668,7 @@ function buildReducerTsSource(params: {
   const importedTypeSet = new Set(importedTypeNames);
   const typeImportLine =
     importedTypeNames.length > 0
-      ? `import type { ${importedTypeNames.join(", ")} } from "@/types";`
+      ? `import type { ${importedTypeNames.join(", ")} } from "@workspace/types";`
       : "";
   const filteredTypesDecls = (params.typesDecls || []).filter((decl) => {
     const m = decl.match(/^\s*(?:export\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
@@ -898,7 +898,7 @@ export async function checkNodeReducersAndHooksWithTsc(
     });
     const typeModuleDts =
       typeModuleExports.length > 0
-        ? `declare module "@/types" {\n${typeModuleExports.join("\n")}\n}`
+        ? `declare module "@workspace/types" {\n${typeModuleExports.join("\n")}\n}`
         : "";
     const ambientDts = [buildAmbientDeclarations(allPackages, []), typeModuleDts]
       .filter(Boolean)

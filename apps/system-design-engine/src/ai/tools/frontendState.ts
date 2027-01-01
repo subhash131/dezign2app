@@ -242,7 +242,7 @@ export const upsertStateStoreTool = tool(
   {
     name: "upsert_state_store",
     description:
-      "Create or update a Zustand StateStoreNode (`storeName`, typed `fields[]`, reducer `actions[]`, optional `customDependencies[]`) for shared cross-page, layout-to-page, or multi-section client state (NOT for single-page form inputs or ephemeral UI toggles, which belong in WebPage `section.localHooks[]`), and optionally bind its state variables directly to a WebPage section (`section-state-in-<sectionId>-<stateId>`). For custom reducers (`fields[].customReducerCode`), NEVER write inline `import` statements inside `customReducerCode`: configure NPM package imports (including `isTypeOnly: true` for `import type`) via `fields[].packageImports` + `customDependencies[]`, and import `TypesNode` interfaces via `fields[].typeImports` (emits `import type { ... } from \"@/types\"`).",
+      "Create or update a Zustand StateStoreNode (`storeName`, typed `fields[]`, reducer `actions[]`, optional `customDependencies[]`) for shared cross-page, layout-to-page, or multi-section client state (NOT for single-page form inputs or ephemeral UI toggles, which belong in WebPage `section.localHooks[]`), and optionally bind its state variables directly to a WebPage section (`section-state-in-<sectionId>-<stateId>`). For custom reducers (`fields[].customReducerCode`), NEVER write inline `import` statements inside `customReducerCode`: configure NPM package imports (including `isTypeOnly: true` for `import type`) via `fields[].packageImports` + `customDependencies[]`, and import `TypesNode` interfaces via `fields[].typeImports` (emits `import type { ... } from \"@workspace/types\"`).",
     schema: z.object({
       nodeId: z.string().optional(),
       label: z.string().optional(),
@@ -285,7 +285,7 @@ export const upsertStateStoreTool = tool(
             .array(reducerTypeImportSchema)
             .optional()
             .describe(
-              "Canvas TypesNode interfaces imported into this field's reducer as `import type { ... } from \"@/types\"` (e.g. [{ id: 'typeimp-1', name: 'ChatMessage', typesNodeId: '...' }]).",
+              "Canvas TypesNode interfaces imported into this field's reducer as `import type { ... } from \"@workspace/types\"` (e.g. [{ id: 'typeimp-1', name: 'ChatMessage', typesNodeId: '...' }]).",
             ),
         }),
       ),

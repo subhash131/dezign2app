@@ -314,5 +314,145 @@ describe("buildReducerFileContent", () => {
         }),
       }),
     );
+
+    const chatMessageType = {
+      id: "type-chat-msg",
+      name: "ChatMessage",
+      kind: "interface" as const,
+      fields: [
+        { id: "id", name: "id", type: "string", required: true },
+        { id: "role", name: "role", type: "string", required: true },
+        { id: "content", name: "content", type: "string", required: true },
+        { id: "timestamp", name: "timestamp", type: "string", required: false },
+      ],
+    };
+
+    const chatMessagesReducerCode = `(prev, next) => {
+  const list = Array.isArray(prev) ? prev : [];
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = Array.isArray(next) ? "set" : (hasObjNext && "action" in next ? next.action : undefined);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  const payload = hasObjNext
+    ? (payloadObj && "value" in payloadObj && payloadObj.value !== undefined
+        ? payloadObj.value
+        : (payloadObj && payloadObj !== next
+            ? payloadObj
+            : ("value" in next ? next.value : next)))
+    : next;
+
+  const isChatMessage = (v: unknown): v is ChatMessage =>
+    typeof v === "object" &&
+    v !== null &&
+    !Array.isArray(v) &&
+    "id" in v &&
+    typeof v.id === "string" &&
+    "role" in v &&
+    typeof v.role === "string" &&
+    "content" in v &&
+    typeof v.content === "string";
+
+  const rawList =
+    payload == null ? [] :
+    Array.isArray(payload) ? payload :
+    (typeof payload === "object" && Object.keys(payload).length === 0 ? [] : [payload]);
+
+  const items: ChatMessage[] = rawList.filter(isChatMessage);
+
+  if (action === "reset" || action === "clear") {
+    return list.length === 0 ? list : [];
+  }
+  if (action === "set" || action === "replace") {
+    return items.length === list.length && items.every((x, i) => Object.is(x, list[i])) ? list : items;
+  }
+  if (action === "append" || action === "add") {
+    return items.length ? [...list, ...items] : list;
+  }
+  if (action === "update" || action === "upsert") {
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return list;
+    const targetId = "id" in payload && typeof payload.id === "string" ? payload.id : undefined;
+    if (targetId === undefined) return list;
+    const i = list.findIndex((m) => typeof m === "object" && m !== null && "id" in m && m.id === targetId);
+    if (i === -1) return isChatMessage(payload) ? [...list, payload] : list;
+    const existing = list[i];
+    if (typeof existing !== "object" || existing === null) return list;
+    const merged: ChatMessage = {
+      ...existing,
+      ...payload,
+      id: existing.id,
+      role: "role" in payload && typeof payload.role === "string" ? payload.role : existing.role,
+      content: "content" in payload && typeof payload.content === "string" ? payload.content : existing.content,
+    };
+    const unchanged = Object.keys(merged).every((k) => Object.is(Reflect.get(merged, k), Reflect.get(existing, k)));
+    return unchanged ? list : list.map((m, j) => (j === i ? merged : m));
+  }
+  if (action === "stream") {
+    return [...list, { id: "msg_1", role: "assistant", content: "hi" }];
+  }
+  return list;
+}`;
+
+    const withoutManualTypeImports = buildReducerFileContent({
+      reducerName: "messagesReducer",
+      fieldType: "ChatMessage[]",
+      isArray: true,
+      customTypeName: "ChatMessage",
+      availableCustomTypes: [chatMessageType],
+      reducerCode: chatMessagesReducerCode,
+    });
+    expect(withoutManualTypeImports.fullFileContent).toContain("type ReducerPrev = ChatMessage[];");
+    expect(withoutManualTypeImports.fullFileContent).toContain("interface ChatMessage {");
+    check("customArrayWithoutTypeImports", withoutManualTypeImports);
+
+    const withExplicitTypeImport = buildReducerFileContent({
+      reducerName: "messagesReducer",
+      fieldType: "ChatMessage[]",
+      isArray: true,
+      customTypeName: "ChatMessage",
+      availableCustomTypes: [chatMessageType],
+      typeImports: [{ id: "imp-chat", name: "ChatMessage", typesNodeId: "type-chat-msg" }],
+      reducerCode: chatMessagesReducerCode,
+    });
+    expect(withExplicitTypeImport.fullFileContent).toContain(
+      'import type { ChatMessage } from "@workspace/types";',
+    );
+    expect(withExplicitTypeImport.fullFileContent).not.toContain('from "@/types"');
+    expect(withExplicitTypeImport.fullFileContent).not.toContain("interface ChatMessage {");
+
+    const workspaceTypesAmbient = `declare module "@workspace/types" {
+  export interface ChatMessage {
+    id: string;
+    role: string;
+    content: string;
+    timestamp?: string;
+  }
+}`;
+    const filesWithWorkspaceTypes: Record<string, string> = {
+      "reducer.ts": withExplicitTypeImport.fullFileContent,
+      "workspace-types.d.ts": workspaceTypesAmbient,
+    };
+    const wtOpts: ts.CompilerOptions = {
+      strict: true,
+      noUncheckedIndexedAccess: true,
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      noEmit: true,
+      skipLibCheck: true,
+    };
+    const wtHost = ts.createCompilerHost(wtOpts);
+    const origWtGetSourceFile = wtHost.getSourceFile.bind(wtHost);
+    wtHost.getSourceFile = (fileName, lang) =>
+      filesWithWorkspaceTypes[fileName] !== undefined
+        ? ts.createSourceFile(fileName, filesWithWorkspaceTypes[fileName]!, lang, true)
+        : origWtGetSourceFile(fileName, lang);
+    wtHost.fileExists = (f) => filesWithWorkspaceTypes[f] !== undefined || ts.sys.fileExists(f);
+    wtHost.readFile = (f) => filesWithWorkspaceTypes[f] ?? ts.sys.readFile(f);
+    const wtProg = ts.createProgram(["reducer.ts", "workspace-types.d.ts"], wtOpts, wtHost);
+    const wtSf = wtProg.getSourceFile("reducer.ts")!;
+    const wtDiags = ts.getPreEmitDiagnostics(wtProg, wtSf);
+    expect(wtDiags).toHaveLength(0);
   }, 20000);
 });

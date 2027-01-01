@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 import type { TsDiagnosticItem } from "@/lib/stores/transformerDiagnosticsStore";
-import type { TransformerPackageImport } from "@workspace/canvas";
+import type { CustomTypeItem, ReducerTypeImport, TransformerPackageImport } from "@workspace/canvas";
 import { buildReducerFileContent, buildAuthHookFileContent } from "@/lib/utils/tsDiagnosticsService";
 import { useTypeScriptDiagnostics } from "../hooks/useTypeScriptDiagnostics";
 
@@ -81,7 +81,10 @@ interface ReducerTsDiagnosticsBannerProps {
   code: string;
   fieldType?: string;
   isArray?: boolean;
+  customTypeName?: string;
   packageImports?: TransformerPackageImport[];
+  typeImports?: ReducerTypeImport[];
+  availableCustomTypes?: CustomTypeItem[];
   reducerType?: string;
   reducerActions?: string[];
   reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
@@ -94,7 +97,10 @@ export const ReducerTsDiagnosticsBanner: React.FC<ReducerTsDiagnosticsBannerProp
   code,
   fieldType,
   isArray,
+  customTypeName,
   packageImports,
+  typeImports,
+  availableCustomTypes,
   reducerType,
   reducerActions,
   reducerInputFields,
@@ -104,6 +110,7 @@ export const ReducerTsDiagnosticsBanner: React.FC<ReducerTsDiagnosticsBannerProp
     fullFileContent,
     headerLineCount,
     packageImports: resolvedPackageImports,
+    typeImports: resolvedTypeImports,
   } = useMemo(
     () =>
       buildReducerFileContent({
@@ -111,7 +118,10 @@ export const ReducerTsDiagnosticsBanner: React.FC<ReducerTsDiagnosticsBannerProp
         reducerCode: code,
         fieldType,
         isArray,
+        customTypeName,
         packageImports,
+        typeImports,
+        availableCustomTypes,
         reducerType,
         reducerActions,
         reducerInputFields,
@@ -121,7 +131,10 @@ export const ReducerTsDiagnosticsBanner: React.FC<ReducerTsDiagnosticsBannerProp
       code,
       fieldType,
       isArray,
+      customTypeName,
       packageImports,
+      typeImports,
+      availableCustomTypes,
       reducerType,
       reducerActions,
       reducerInputFields,
@@ -134,6 +147,8 @@ export const ReducerTsDiagnosticsBanner: React.FC<ReducerTsDiagnosticsBannerProp
     fullFileContent,
     headerLineCount,
     packageImports: resolvedPackageImports,
+    typeImports: resolvedTypeImports,
+    availableCustomTypes,
   });
 
   return (
