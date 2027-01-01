@@ -196,6 +196,9 @@ importers:
       groq-sdk:
         specifier: ^1.3.0
         version: 1.3.0
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
       zod:
         specifier: ^3.25.76
         version: 3.25.76
@@ -221,9 +224,6 @@ importers:
       tsx:
         specifier: ^4.19.2
         version: 4.21.0
-      typescript:
-        specifier: ^7.1.2
-        version: 7.1.2
       vitest:
         specifier: ^3.0.7
         version: 3.2.4(@types/debug@4.1.12)(@types/node@20.19.30)(@vitest/ui@3.2.4)(jiti@2.6.1)(jsdom@26.1.0)(lightningcss@1.32.0)(sass@1.97.3)(terser@5.36.0)(tsx@4.21.0)(yaml@2.9.1)
