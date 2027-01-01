@@ -22,25 +22,17 @@ import {
 import { Parameter } from "@/types/canvas";
 import { TransformerTestCase, TransformerPackageImport } from "@workspace/canvas";
 import { cn } from "@workspace/ui/lib/utils";
-import { transpileTypeScriptForBrowser } from "@/lib/utils/transpileTypeScriptBrowser";
+import {
+  buildTranspiledTransformerBody,
+  isSafeJsIdentifier,
+} from "@/lib/utils/transpileTypeScriptBrowser";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-const VALID_IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-
-const JS_RESERVED_WORDS = new Set([
-  "break", "case", "catch", "class", "const", "continue", "debugger", "default",
-  "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for",
-  "function", "if", "import", "in", "instanceof", "new", "null", "return", "super",
-  "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while",
-  "with", "await", "yield", "let", "static", "implements", "interface", "package",
-  "private", "protected", "public", "arguments", "eval",
-]);
-
 function isSafeBindingIdent(name: string): boolean {
-  return name !== "__inputs__" && VALID_IDENT_RE.test(name) && !JS_RESERVED_WORDS.has(name);
+  return isSafeJsIdentifier(name, "__inputs__");
 }
 
 /**
@@ -132,29 +124,13 @@ function buildExecutableTransformerFn(
   fn: (__inputs__: Record<string, unknown>, ...bindingValues: unknown[]) => Promise<unknown>;
   bindingArgValues: unknown[];
 } {
-  const { jsCode, topLevelFunction } = transpileTypeScriptForBrowser(code, functionName);
-
-  const safeInputNames = inputKeys.filter(isSafeBindingIdent);
-  const bodyLines: string[] = [];
-
-  if (topLevelFunction) {
-    bodyLines.push(jsCode);
-    const inputSet = new Set(safeInputNames);
-    const canPassPositional =
-      !topLevelFunction.isDestructured &&
-      topLevelFunction.paramNames.length > 0 &&
-      topLevelFunction.paramNames.every((p) => inputSet.has(p));
-
-    const callArgs = canPassPositional
-      ? topLevelFunction.paramNames.map((p) => `__inputs__[${JSON.stringify(p)}]`).join(", ")
-      : "__inputs__";
-    bodyLines.push(`return await ${topLevelFunction.name}(${callArgs});`);
-  } else {
-    if (safeInputNames.length > 0) {
-      bodyLines.push(`const { ${safeInputNames.join(", ")} } = __inputs__ ?? {};`);
-    }
-    bodyLines.push(jsCode);
-  }
+  const body = buildTranspiledTransformerBody({
+    code,
+    functionName,
+    inputsVarName: "__inputs__",
+    inputKeys,
+    awaitCall: true,
+  });
 
   const bindingEntries = Object.entries(injectedBindings).filter(([name]) =>
     isSafeBindingIdent(name),
@@ -163,7 +139,7 @@ function buildExecutableTransformerFn(
   const bindingArgValues = bindingEntries.map(([, value]) => value);
 
   const AsyncFn = Object.getPrototypeOf(async function () {}).constructor as FunctionConstructor;
-  const fn = new AsyncFn("__inputs__", ...bindingArgNames, bodyLines.join("\n")) as (
+  const fn = new AsyncFn("__inputs__", ...bindingArgNames, body) as (
     __inputs__: Record<string, unknown>,
     ...bindingValues: unknown[]
   ) => Promise<unknown>;

@@ -11,6 +11,7 @@ import type {
   LangGraphStateChannel,
   AgentNodeData,
 } from "@workspace/canvas";
+import { transpileTypeScriptExpression } from "@/lib/utils/transpileTypeScriptBrowser";
 
 export function buildGraphAnnotationSchema(
   nodes: LangGraphCanvasNode[],
@@ -35,6 +36,7 @@ export function buildGraphAnnotationSchema(
         !["replace", "add_messages", "append", "concat_array", "merge_object"].includes(ch.reducer))
     ) {
       try {
+        const jsExpr = transpileTypeScriptExpression(ch.customReducerCode);
         const fn = new Function(
           "prev",
           "next",
@@ -42,7 +44,7 @@ export function buildGraphAnnotationSchema(
           "SystemMessage",
           "AIMessage",
           "BaseMessage",
-          `return (${ch.customReducerCode})(prev, next);`,
+          `return (${jsExpr})(prev, next);`,
         );
         schemaSpec[ch.key] = Annotation<unknown>({
           reducer: (x, y) =>

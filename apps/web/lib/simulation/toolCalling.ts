@@ -13,6 +13,7 @@ import {
   type StepStateRecord,
   type StepStateValue,
 } from "./transformerRuntime";
+import { transpileTypeScriptForBrowser } from "@/lib/utils/transpileTypeScriptBrowser";
 
 export interface LLMToolDefinition {
   id: string;
@@ -488,7 +489,8 @@ export async function executeConnectedToolCall(params: {
             cloneFn,
           });
         } else if (step.type === "custom_code" && step.customCode?.trim()) {
-          const fn = new AsyncFunction("input", "state", "clone", "steps", step.customCode);
+          const { jsCode } = transpileTypeScriptForBrowser(step.customCode);
+          const fn = new AsyncFunction("input", "state", "clone", "steps", jsCode);
           lastVal = await fn(parsedArgs, state, cloneFn, Object.fromEntries(stepOutputs));
         } else if (step.type === "variable") {
           const valBinding = step.inputBindings?.find(

@@ -1141,6 +1141,22 @@ function findTopLevelFunctionDecl(
   return candidates[0];
 }
 
+const VALID_JS_IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+const JS_RESERVED_KEYWORDS = new Set([
+  "break", "case", "catch", "class", "const", "continue", "debugger", "default",
+  "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for",
+  "function", "if", "import", "in", "instanceof", "new", "null", "return", "super",
+  "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while",
+  "with", "await", "yield", "let", "static", "implements", "interface", "package",
+  "private", "protected", "public", "arguments", "eval",
+]);
+
+/** Checks if a name is a safe JavaScript parameter/destructuring identifier. */
+export function isSafeJsIdentifier(name: string, disallowVarName = "__inputs__"): boolean {
+  return name !== disallowVarName && VALID_JS_IDENT_RE.test(name) && !JS_RESERVED_KEYWORDS.has(name);
+}
+
 /**
  * Strips TypeScript syntax from transformer code so it can execute inside
  * an in-browser `AsyncFunction` sandbox.
@@ -1155,4 +1171,57 @@ export function transpileTypeScriptForBrowser(
     : findTopLevelFunctionDecl(jsCode, preferredFunctionName);
 
   return { jsCode, topLevelFunction };
+}
+
+/**
+ * Transpiles a TypeScript expression (e.g. an inline reducer arrow function)
+ * for safe embedding inside `(...)`.
+ */
+export function transpileTypeScriptExpression(code: string): string {
+  return stripTypeScriptSyntax(code).trim().replace(/;+\s*$/, "");
+}
+
+/**
+ * Builds an executable JavaScript function body for transformer code,
+ * supporting both inner body statements (with input destructuring) and
+ * full top-level function declarations.
+ */
+export function buildTranspiledTransformerBody(options: {
+  code: string;
+  functionName?: string;
+  inputsVarName?: string;
+  inputKeys: string[];
+  awaitCall?: boolean;
+}): string {
+  const {
+    code,
+    functionName,
+    inputsVarName = "__inputs__",
+    inputKeys,
+    awaitCall = true,
+  } = options;
+
+  const { jsCode, topLevelFunction } = transpileTypeScriptForBrowser(code, functionName);
+  const safeInputNames = inputKeys.filter((k) => isSafeJsIdentifier(k, inputsVarName));
+
+  if (topLevelFunction) {
+    const inputSet = new Set(safeInputNames);
+    const canPassPositional =
+      !topLevelFunction.isDestructured &&
+      topLevelFunction.paramNames.length > 0 &&
+      topLevelFunction.paramNames.every((p) => inputSet.has(p));
+
+    const callArgs = canPassPositional
+      ? topLevelFunction.paramNames.map((p) => `${inputsVarName}[${JSON.stringify(p)}]`).join(", ")
+      : inputsVarName;
+    const callPrefix = awaitCall ? "return await " : "return ";
+    return `${jsCode}\n${callPrefix}${topLevelFunction.name}(${callArgs});`;
+  }
+
+  const lines: string[] = [];
+  if (safeInputNames.length > 0) {
+    lines.push(`const { ${safeInputNames.join(", ")} } = ${inputsVarName} ?? {};`);
+  }
+  lines.push(jsCode);
+  return lines.join("\n");
 }

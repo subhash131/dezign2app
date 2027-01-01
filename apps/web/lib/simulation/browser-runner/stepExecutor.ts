@@ -22,6 +22,7 @@ import type {
   GraphChatMessage,
   LangGraphSimulationProvider,
 } from "./types";
+import { transpileTypeScriptForBrowser } from "@/lib/utils/transpileTypeScriptBrowser";
 
 /**
  * Execute a LangGraph step node (LLM call, tool node, custom code, router, or human gate) in the browser preview.
@@ -217,7 +218,8 @@ export async function executeBrowserStepNode(
           addLog("error", `[console.error] ${msg}`);
         },
       };
-      const runner = new Function("state", "clone", "console", stepData.customCode.body);
+      const { jsCode } = transpileTypeScriptForBrowser(stepData.customCode.body);
+      const runner = new Function("state", "clone", "console", jsCode);
       const res = await runner(state, clone, customConsole);
       if (res && typeof res === "object") {
         Object.assign(state, res);
