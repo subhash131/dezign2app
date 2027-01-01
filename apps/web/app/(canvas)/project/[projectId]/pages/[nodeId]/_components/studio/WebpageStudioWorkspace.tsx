@@ -35,7 +35,6 @@ import { useStudioPreviewState } from "./workspace/useStudioPreviewState";
 import { useStudioPreviewRuntime } from "./workspace/useStudioPreviewRuntime";
 import { useStudioPersistence } from "./workspace/useStudioPersistence";
 import { useStudioTreeMutations } from "./workspace/useStudioTreeMutations";
-import { useStudioCompilerSync } from "./workspace/useStudioCompilerSync";
 import { useStudioKeyboardShortcuts } from "./workspace/useStudioKeyboardShortcuts";
 
 export { STUDIO_GENERATED_DIR };
@@ -47,8 +46,6 @@ export function WebpageStudioWorkspace({
   webAppNode,
   allNodes,
   allEdges,
-  outputDir,
-  onFilesSynced,
   externalStudioSyncVersion,
   onActiveTargetChange,
   onViewportChange,
@@ -287,22 +284,6 @@ export function WebpageStudioWorkspace({
     setActiveOverlayNodeId,
   });
 
-  // Compile & disk sync handlers
-  const compilerSync = useStudioCompilerSync({
-    activeTargetNode,
-    studioRoot,
-    effectiveWebAppNode,
-    effectiveAllNodes,
-    appRouterEntries,
-    endpoints,
-    events,
-    allEdges,
-    projectName,
-    themeTokens,
-    outputDir,
-    onFilesSynced,
-  });
-
   const selectedNode = useMemo(
     () =>
       (selectedNodeId ? findStudioNodeById(studioRoot, selectedNodeId) : studioRoot) ??
@@ -406,8 +387,6 @@ export function WebpageStudioWorkspace({
           preview.setDarkPreview((d) => !d);
         }}
         onReplayMotion={() => preview.setMotionReplayKey((k) => k + 1)}
-        isSyncing={compilerSync.isSyncing}
-        isRemoving={compilerSync.isRemoving}
         typeMismatches={pageTypeMismatches}
         onSelectMismatch={(m) => {
           const targetStudioId = m.studioNodeId || m.itemId;
@@ -421,8 +400,6 @@ export function WebpageStudioWorkspace({
             }));
           }
         }}
-        onRemoveGeneratedFiles={compilerSync.handleRemoveGeneratedFiles}
-        onCompileAndSyncToDisk={compilerSync.handleCompileAndSyncToDisk}
       />
 
       {preview.devicePreview && (

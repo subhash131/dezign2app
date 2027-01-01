@@ -27,16 +27,13 @@ import {
   Play,
   Redo2,
   Rows,
-  Save,
   Smartphone,
   Square,
   Sun,
   Tablet,
-  Trash2,
   Type,
   Undo2,
 } from "lucide-react";
-import { STUDIO_GENERATED_DIR } from "./constants";
 
 const VIEWPORT_OPTIONS = [
   { id: "desktop", icon: Laptop, label: "Desktop" },
@@ -76,12 +73,8 @@ export interface StudioWorkspaceToolbarProps {
   darkPreview: boolean;
   onToggleDarkPreview: () => void;
   onReplayMotion: () => void;
-  isSyncing: boolean;
-  isRemoving: boolean;
   typeMismatches?: SectionTypeMismatch[];
   onSelectMismatch?: (mismatch: SectionTypeMismatch) => void;
-  onRemoveGeneratedFiles: () => void;
-  onCompileAndSyncToDisk: () => void;
 }
 
 export function StudioWorkspaceToolbar({
@@ -104,12 +97,8 @@ export function StudioWorkspaceToolbar({
   darkPreview,
   onToggleDarkPreview,
   onReplayMotion,
-  isSyncing,
-  isRemoving,
   typeMismatches = [],
   onSelectMismatch,
-  onRemoveGeneratedFiles,
-  onCompileAndSyncToDisk,
 }: StudioWorkspaceToolbarProps) {
   return (
     <div className="h-10 px-3 border-b border-sidebar-border bg-sidebar/70 flex items-center justify-between gap-2 shrink-0 select-none">
@@ -341,29 +330,6 @@ export function StudioWorkspaceToolbar({
             </PopoverContent>
           </Popover>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isSyncing || isRemoving}
-          onClick={onRemoveGeneratedFiles}
-          title={`Remove generated Studio files from ${STUDIO_GENERATED_DIR}/`}
-          className="h-7 px-2.5 text-[11px] gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10 border-destructive/30"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-          <span>{isRemoving ? "Removing..." : "Remove Generated Files"}</span>
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          disabled={isSyncing || isRemoving}
-          onClick={onCompileAndSyncToDisk}
-          title="Generate Studio code & UI files into apps/ and packages/ui/"
-          className="h-7 px-3 text-[11px] gap-1.5"
-        >
-          <Save className="w-3.5 h-3.5" />
-          <span>{isSyncing ? "Compiling..." : "Generate Code & UI Files"}</span>
-        </Button>
         <Button
           type="button"
           variant={rightSidebarCollapsed ? "ghost" : "secondary"}
