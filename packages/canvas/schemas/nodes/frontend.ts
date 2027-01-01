@@ -112,6 +112,7 @@ export const globalStoreFieldSchema = z.object({
   reducer: z.string().optional(),
   customReducerCode: z.string().optional(),
   actions: z.array(z.string()).optional(),
+  reducerActions: z.array(z.string()).optional(),
   customTypeId: z.string().optional(),
   customTypeGroupId: z.string().optional(),
   suggestedComponent: z.string().optional(),

@@ -1675,4 +1675,69 @@ describe("Frontend prior-step resolution, unique step IDs, and state variable ty
     });
     expect(auditWarnings.some((w) => w.includes('uses untyped "any[]"'))).toBe(true);
   });
+
+  it("selects stateTargetFieldId, stateReducerName, and canonical stateActionName from StateStoreNode field reducer/actions", () => {
+    const customStoreNode = {
+      id: "store-chat",
+      type: "state_store",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "useChatStore",
+        storeName: "useChatStore",
+        fields: [
+          {
+            id: "f-sending",
+            name: "isSending",
+            type: "boolean",
+            reducer: "isSending_reducer",
+            actions: ["replace", "toggle", "reset"],
+          },
+          {
+            id: "f-messages",
+            name: "messages",
+            type: "ChatMessage[]",
+            isArray: true,
+            reducer: "messages_reducer",
+            customReducerCode: `(prev, next) => { if (next?.action === "push_msg") return [...prev, next.payload]; return prev; }`,
+          },
+        ],
+      },
+    };
+
+    const steps = enrichActionSteps(
+      [
+        {
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "useChatStore",
+          stateKey: "isSending",
+          stateUpdateType: "set",
+          stateValueSource: { kind: "literal", value: "true" },
+        },
+        {
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-chat",
+          stateKey: "messages",
+          stateValueSource: { kind: "state_var", sourceType: "local", stateKey: "userMsg" },
+        },
+      ],
+      {
+        nodes: [customStoreNode],
+        endpoints: [],
+        sectionStates: [],
+      },
+    );
+
+    expect(steps[0]?.stateStoreNodeId).toBe("store-chat");
+    expect(steps[0]?.stateTargetFieldId).toBe("f-sending");
+    expect(steps[0]?.stateReducerName).toBe("isSending_reducer");
+    expect(steps[0]?.stateActionName).toBe("replace");
+    expect(steps[0]?.stateUpdateType).toBe("replace");
+
+    expect(steps[1]?.stateTargetFieldId).toBe("f-messages");
+    expect(steps[1]?.stateReducerName).toBe("messages_reducer");
+    expect(steps[1]?.stateActionName).toBe("push_msg");
+    expect(steps[1]?.stateUpdateType).toBe("push_msg");
+  });
 });

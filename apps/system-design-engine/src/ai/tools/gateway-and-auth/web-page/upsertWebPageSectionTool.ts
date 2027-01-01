@@ -618,7 +618,7 @@ function deriveStoreActionBindings(
       ...(targetField?.name || typeof step.stateKey === "string"
         ? { targetFieldName: targetField?.name || String(step.stateKey) }
         : {}),
-      actionType: normalizeStoreActionType(step.stateUpdateType),
+      actionType: normalizeStoreActionType(step.stateActionName || step.stateUpdateType),
       updateSource: "response",
     });
   }

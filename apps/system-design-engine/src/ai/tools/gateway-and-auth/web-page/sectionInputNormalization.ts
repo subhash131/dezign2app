@@ -803,7 +803,7 @@ const frontendFieldSourceInputSchema = z
   .object({ kind: z.string() })
   .passthrough()
   .describe(
-    "Value mapping source. Kinds: 'state_var' ({ kind: 'state_var', stateKey, sourceType: 'local' | 'store', storeName? }) to read bound local useState hooks or Zustand store fields (use for submit/auth/API steps); 'event_target' ({ kind: 'event_target', targetRef: 'currentTarget' | 'target' | 'event', propPath }) ONLY for DOM event/element properties during change/input/keydown (e.g. propPath: 'value', 'checked', 'dataset.id', 'key') or 'formData.<field>' on uncontrolled <form> submit (NEVER e.currentTarget.email); 'prev_response' ({ kind: 'prev_response', stepId, fieldPath }); 'literal' ({ kind: 'literal', value }); 'route_param' | 'query_param' ({ paramName }); 'local_storage' | 'session_storage' ({ key }).",
+    "Value mapping source. Kinds: 'state_var' ({ kind: 'state_var', stateKey, sourceType: 'local' | 'store', storeName? }) to read bound local useState hooks or Zustand store fields (use for submit/auth/API steps); 'event_target' ({ kind: 'event_target', targetRef: 'currentTarget' | 'target' | 'event', propPath }) ONLY for DOM event/element properties during change/input/keydown (e.g. propPath: 'value', 'checked', 'dataset.id', 'key') or 'formData.<field>' on uncontrolled <form> submit (NEVER e.currentTarget.email); 'prev_response' ({ kind: 'prev_response', stepId, fieldPath }); 'literal' ({ kind: 'literal', value }, e.g. value: '' to clear/reset a string state — do not wrap strings in extra quotes); 'route_param' | 'query_param' ({ paramName }); 'local_storage' | 'session_storage' ({ key }).",
   );
 
 const functionSchemaFieldInputSchema = z.object({
@@ -899,10 +899,22 @@ const webPageActionLeafStepInputSchema = z.object({
   stateTargetKind: z.enum(["local", "store"]).optional(),
   stateStoreNodeId: z.string().optional(),
   stateKey: z.string().optional(),
-  stateUpdateType: z.string().optional(),
-  stateReducerName: z.string().optional(),
-  stateActionName: z.string().optional(),
-  stateTargetFieldId: z.string().optional(),
+  stateUpdateType: z
+    .string()
+    .optional()
+    .describe("State mutation / reducer dispatch action (should match stateActionName for store targets)"),
+  stateReducerName: z
+    .string()
+    .optional()
+    .describe("Target field's reducer name on the StateStoreNode (e.g. 'messages_reducer')"),
+  stateActionName: z
+    .string()
+    .optional()
+    .describe("Reducer action to dispatch for the target StateStoreNode field (e.g. 'set', 'replace', 'append', 'toggle', 'reset', or custom action)"),
+  stateTargetFieldId: z
+    .string()
+    .optional()
+    .describe("Target field ID on the StateStoreNode"),
   stateValueSource: frontendFieldSourceInputSchema
     .optional()
     .describe(
