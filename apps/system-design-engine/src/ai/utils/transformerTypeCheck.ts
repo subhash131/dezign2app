@@ -307,12 +307,38 @@ async function resolveTscBin(): Promise<string | null> {
     };
     const relBin =
       typeof pkgJson.bin === "string" ? pkgJson.bin : pkgJson.bin?.tsc;
-    if (!relBin) return null;
-    cachedTscBin = path.join(path.dirname(pkgJsonPath), relBin);
-    return cachedTscBin;
+    if (relBin) {
+      cachedTscBin = path.join(path.dirname(pkgJsonPath), relBin);
+      return cachedTscBin;
+    }
   } catch {
-    return null;
+    // Fall through to directory walk
   }
+
+  // Fallback for bundled/packaged MCP environments: walk up from cwd and module dir
+  const startDirs = [process.cwd()];
+  try {
+    startDirs.push(path.dirname(new URL(import.meta.url).pathname));
+  } catch {
+    // ignore
+  }
+  for (const startDir of startDirs) {
+    let dir = path.resolve(startDir);
+    for (let depth = 0; depth < 8; depth++) {
+      const candidate = path.join(dir, "node_modules", "typescript", "bin", "tsc");
+      try {
+        await fs.access(candidate);
+        cachedTscBin = candidate;
+        return cachedTscBin;
+      } catch {
+        // continue walking up
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return null;
 }
 
 /**
@@ -449,7 +475,11 @@ export async function checkTransformersWithTsc(
   }
 }
 
-function mapSimpleFieldTypeToTs(fieldType?: string, isArray?: boolean): string {
+function mapSimpleFieldTypeToTs(
+  fieldType?: string,
+  isArray?: boolean,
+  knownTypeNames?: Set<string>,
+): string {
   const raw = (fieldType || "string").trim();
   const rawIsArray = raw.endsWith("[]");
   const baseRaw = rawIsArray ? raw.slice(0, -2).trim() : raw;
@@ -459,11 +489,15 @@ function mapSimpleFieldTypeToTs(fieldType?: string, isArray?: boolean): string {
   else if (lower === "boolean" || lower === "bool") base = "boolean";
   else if (lower === "messages") base = "BaseMessage[]";
   else if (lower === "object" || lower === "json" || lower === "record") {
-    base = "Record<string, string>";
+    base = "Record<string, unknown>";
   } else if (lower === "array") {
     base = "string[]";
   } else if (baseRaw && lower !== "string") {
-    base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(baseRaw) ? "Record<string, string>" : baseRaw;
+    if (knownTypeNames?.has(baseRaw)) {
+      base = baseRaw;
+    } else {
+      base = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(baseRaw) ? "Record<string, unknown>" : baseRaw;
+    }
   }
   if ((isArray || rawIsArray) && !base.endsWith("[]")) return `${base}[]`;
   return base;
@@ -478,13 +512,19 @@ function buildReducerTsSource(params: {
   reducerType?: string;
   reducerActions?: string[];
   reducerInputFields?: Array<{ name?: string; type?: string; required?: boolean }>;
+  knownTypeNames?: Set<string>;
+  typesDecls?: string[];
 }): {
   fullFileContent: string;
   headerLineCount: number;
   packageImports: PackageImportItem[];
 } {
   const safeName = toVarName(params.reducerName || "reducer");
-  const prevType = mapSimpleFieldTypeToTs(params.fieldType, params.isArray);
+  const prevType = mapSimpleFieldTypeToTs(
+    params.fieldType,
+    params.isArray,
+    params.knownTypeNames,
+  );
   const trimmed = (params.reducerCode || "").trim();
   const validActions = Array.from(
     new Set(
@@ -618,6 +658,7 @@ function buildReducerTsSource(params: {
 
   const prefixLines = [
     ...(importsStr ? importsStr.split("\n") : []),
+    ...(params.typesDecls || []),
     ...messagesTypeLines,
     `type ReducerPrev = ${prevType};`,
     `type ReducerUpdate = ${updateType};`,
@@ -676,7 +717,22 @@ function buildHookTsSource(params: {
  */
 export async function checkNodeReducersAndHooksWithTsc(
   targetNodes: TransformerNodeLike[],
+  allNodes: TransformerNodeLike[] = [],
 ): Promise<Record<string, TransformerTsDiagnostic[]>> {
+  const typesDecls = buildTypesNodeAmbientDecls(allNodes);
+  const knownTypeNames = new Set<string>();
+  for (const n of allNodes) {
+    if (n.type !== "types") continue;
+    const typesArr = Array.isArray(n.data?.types)
+      ? (n.data.types as Array<Record<string, unknown>>)
+      : [];
+    for (const t of typesArr) {
+      const name = typeof t.name === "string" ? t.name.trim() : "";
+      if (name && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) {
+        knownTypeNames.add(name);
+      }
+    }
+  }
   const snippets: Array<{
     nodeId: string;
     targetLabel: string;
@@ -706,6 +762,8 @@ export async function checkNodeReducersAndHooksWithTsc(
             reducerActions: Array.isArray(f.reducerActions)
               ? (f.reducerActions as string[])
               : undefined,
+            knownTypeNames,
+            typesDecls,
           });
           allPackages.push(...built.packageImports);
           snippets.push({
