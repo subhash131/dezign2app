@@ -135,7 +135,9 @@ export function useNodeCodeDiagnostics(params: {
             packageImports: s.packageImports,
             importedTransformers: s.importedTransformers,
             isDbOp: s.isDbOp,
-          }).catch(() => [] as TsDiagnosticItem[]),
+          })
+            .then((items) => items.map((item) => ({ ...item, snippetKey: s.key })))
+            .catch(() => [] as TsDiagnosticItem[]),
         ),
       ).then((allLists) => {
         if (cancelled) return;
