@@ -139,6 +139,7 @@ export function Terminal({
     projectId,
     outputDir,
     terminalRefs,
+    isOpen,
   });
 
   // 4. Real-time scoped auto-save + on-demand Hard Sync (Electron mode)
@@ -182,9 +183,9 @@ export function Terminal({
     }
   }, [outputDir, formattedProjectName]);
 
-  // Handle first-time automatic creation of starter terminal
+  // Handle first-time automatic creation of starter terminal when opened
   useEffect(() => {
-    if (hasCreatedInitialRef.current) return;
+    if (!isOpen || hasCreatedInitialRef.current) return;
     if (sessions.length === 0 && (inElectron || files.length > 0)) {
       hasCreatedInitialRef.current = true;
       createTerminal({
@@ -192,7 +193,7 @@ export function Terminal({
         title: "Main Terminal",
       });
     }
-  }, [files, formattedProjectName, sessions.length, inElectron, createTerminal]);
+  }, [isOpen, files, formattedProjectName, sessions.length, inElectron, createTerminal]);
 
   // Raw combined list of endpoints & detected process ports
   const rawPorts = useMemo(() => {
