@@ -1119,3 +1119,23 @@ export const transformerHelperInputSchema = transformerHelperSchema.extend({
   importedTransformerIds: z.array(z.string()).optional(),
   customDependencies: z.array(transformerHelperDependencySchema).optional(),
 });
+
+export const transformerPackageImportSchema = z.object({
+  id: z.string(),
+  packageName: z.string(),
+  namedImports: z.array(z.string()).optional(),
+  defaultImport: z.string().optional(),
+  namespaceImport: z.string().optional(),
+  isTypeOnly: z.boolean().optional(),
+});
+
+export const transformerPackageImportInputSchema = transformerPackageImportSchema.extend({
+  id: z.string().optional(),
+});
+
+export const reducerTypeImportSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  typesNodeId: z.string().optional(),
+  typesNodeLabel: z.string().optional(),
+});

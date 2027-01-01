@@ -115,6 +115,7 @@ export const LangGraphCanvasStateNode = ({
             reducerCode: ch.customReducerCode || "",
             fieldType: ch.type,
             packageImports: ch.packageImports,
+            typeImports: ch.typeImports,
             reducerType: ch.reducer,
             reducerActions: ch.reducerActions,
             reducerInputFields: ch.reducerInputFields,
@@ -122,9 +123,10 @@ export const LangGraphCanvasStateNode = ({
           return {
             key: `channel-${ch.key}`,
             ...built,
+            availableCustomTypes,
           };
         }),
-    [channels],
+    [channels, availableCustomTypes],
   );
   const reducerDiagnostics = useNodeCodeDiagnostics({
     nodeId: id,

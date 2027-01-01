@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { baseNodeDataSchema } from "../base";
 import { customTypeItemSchema } from "../typesNode/item";
-import { transformerPackageImportSchema } from "../transformer";
+import { reducerTypeImportSchema, transformerPackageImportSchema } from "../../shared";
 import { nodeDependencyItemSchema } from "../services";
 import { graphEdgeSchema } from "./conditionsAndEdges";
 import {
@@ -111,6 +111,7 @@ export const langgraphDataBaseSchema = baseNodeDataSchema.extend({
             .optional(),
           customReducerCode: z.string().optional(),
           packageImports: z.array(transformerPackageImportSchema).optional(),
+          typeImports: z.array(reducerTypeImportSchema).optional(),
           customTypeId: z.string().optional(),
           customTypeName: z.string().optional(),
           customTypeSchema: z.record(z.unknown()).optional(),

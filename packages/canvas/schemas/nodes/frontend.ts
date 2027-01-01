@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { baseNodeDataSchema } from "./base";
-import { parameterSchema, parameterInputSchema } from "../shared";
+import {
+  parameterSchema,
+  parameterInputSchema,
+  reducerTypeImportSchema,
+  transformerPackageImportSchema,
+} from "../shared";
 import { frontendActionStepSchema } from "../frontendSteps";
 
 export const reactHookTypeSchema = z.enum([
@@ -111,6 +116,8 @@ export const globalStoreFieldSchema = z.object({
   description: z.string().optional(),
   reducer: z.string().optional(),
   customReducerCode: z.string().optional(),
+  packageImports: z.array(transformerPackageImportSchema).optional(),
+  typeImports: z.array(reducerTypeImportSchema).optional(),
   actions: z.array(z.string()).optional(),
   reducerActions: z.array(z.string()).optional(),
   customTypeId: z.string().optional(),

@@ -26,6 +26,13 @@ export interface TransformerPackageImport {
   isTypeOnly?: boolean;
 }
 
+export interface ReducerTypeImport {
+  id: string;
+  name: string;
+  typesNodeId?: string;
+  typesNodeLabel?: string;
+}
+
 /**
  * A small, pure data-transformation helper function.
  * 3-section model: Input | Logic | Return.

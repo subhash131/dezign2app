@@ -21,6 +21,7 @@ import {
   langgraphDataSchema,
   memoryDefinitionSchema,
   middlewareDefinitionSchema,
+  reducerTypeImportSchema,
   transformerPackageImportSchema,
 } from "@workspace/canvas/schemas";
 import { computeNextTierPosition } from "../layout/tierLayout";
@@ -359,8 +360,24 @@ export const langGraphStateChannelInputSchema = z.object({
       z.record(langGraphStateDefaultScalarSchema),
     ])
     .optional(),
-  customReducerCode: z.string().optional(),
-  packageImports: z.array(transformerPackageImportSchema).optional(),
+  customReducerCode: z
+    .string()
+    .optional()
+    .describe(
+      "Optional custom TypeScript reducer `(prev, next) => ...` without inline `import` statements; declare imports via `packageImports` and `typeImports`.",
+    ),
+  packageImports: z
+    .array(transformerPackageImportSchema)
+    .optional()
+    .describe(
+      "NPM package imports for this channel's reducer (supports `isTypeOnly: true` for `import type`).",
+    ),
+  typeImports: z
+    .array(reducerTypeImportSchema)
+    .optional()
+    .describe(
+      "Canvas TypesNode interfaces imported into this channel's reducer as `import type { ... } from \"@/types\"`.",
+    ),
   customTypeId: z.string().optional(),
   customTypeName: z.string().optional(),
 });
@@ -382,6 +399,7 @@ function mergeStateChannelsWithExisting(
       description: ch.description ?? prev.description,
       customReducerCode: ch.customReducerCode ?? prev.customReducerCode,
       packageImports: ch.packageImports ?? prev.packageImports,
+      typeImports: ch.typeImports ?? prev.typeImports,
       customTypeId: ch.customTypeId ?? prev.customTypeId,
       customTypeName: ch.customTypeName ?? prev.customTypeName,
     };
@@ -934,7 +952,7 @@ export const upsertLangGraphStudioGraphTool = tool(
   {
     name: "upsert_langgraph_studio_graph",
     description:
-      "Configure or update the inner LangGraphStudioView graph (`graphSteps`, `graphEdges` with conditional/router branches, `toolDefinitions` including `inputFields[]` and `pipelineSteps[]`, `middlewareDefinitions`, `memoryDefinitions`, `agentDefinitions`, `customLlmNodes`, `customReducers`, `stateChannels`, `inputChannels`, `outputChannels`) on an existing `langgraph` node. Merges `toolDefinitions` by `id`/`toolId`/`name` to preserve sibling tools; for targeted updates to a single tool's pipeline steps, prefer `upsert_langgraph_tool_pipeline_steps`.",
+      "Configure or update the inner LangGraphStudioView graph (`graphSteps`, `graphEdges` with conditional/router branches, `toolDefinitions` including `inputFields[]` and `pipelineSteps[]`, `middlewareDefinitions`, `memoryDefinitions`, `agentDefinitions`, `customLlmNodes`, `customReducers`, `stateChannels`, `inputChannels`, `outputChannels`) on an existing `langgraph` node. Merges `toolDefinitions` by `id`/`toolId`/`name` to preserve sibling tools; for targeted updates to a single tool's pipeline steps, prefer `upsert_langgraph_tool_pipeline_steps`. For custom channel reducers (`stateChannels[].customReducerCode`), never write inline `import` statements inside `customReducerCode`: configure NPM package imports (including `isTypeOnly`) via `stateChannels[].packageImports` and `TypesNode` interfaces via `stateChannels[].typeImports`.",
     verboseParsingErrors: true,
     schema: z.preprocess(
       normalizeUpsertLangGraphStudioGraphInput,

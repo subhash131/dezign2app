@@ -509,6 +509,7 @@ function buildReducerTsSource(params: {
   fieldType?: string;
   isArray?: boolean;
   packageImports?: PackageImportItem[];
+  typeImports?: Array<{ id?: string; name?: string; typesNodeId?: string; typesNodeLabel?: string }>;
   reducerType?: string;
   reducerActions?: string[];
   reducerInputFields?: Array<{ name?: string; type?: string; required?: boolean }>;
@@ -518,6 +519,7 @@ function buildReducerTsSource(params: {
   fullFileContent: string;
   headerLineCount: number;
   packageImports: PackageImportItem[];
+  importedTypeNames: string[];
 } {
   const safeName = toVarName(params.reducerName || "reducer");
   const prevType = mapSimpleFieldTypeToTs(
@@ -656,9 +658,27 @@ function buildReducerTsSource(params: {
         ]
       : [];
 
+  const importedTypeNames = Array.from(
+    new Set(
+      (params.typeImports || [])
+        .map((t) => (typeof t?.name === "string" ? t.name.trim() : ""))
+        .filter((n) => Boolean(n && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n))),
+    ),
+  );
+  const importedTypeSet = new Set(importedTypeNames);
+  const typeImportLine =
+    importedTypeNames.length > 0
+      ? `import type { ${importedTypeNames.join(", ")} } from "@/types";`
+      : "";
+  const filteredTypesDecls = (params.typesDecls || []).filter((decl) => {
+    const m = decl.match(/^\s*(?:export\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+    return !m?.[1] || !importedTypeSet.has(m[1]);
+  });
+
   const prefixLines = [
     ...(importsStr ? importsStr.split("\n") : []),
-    ...(params.typesDecls || []),
+    ...(typeImportLine ? [typeImportLine] : []),
+    ...filteredTypesDecls,
     ...messagesTypeLines,
     `type ReducerPrev = ${prevType};`,
     `type ReducerUpdate = ${updateType};`,
@@ -674,6 +694,7 @@ function buildReducerTsSource(params: {
       fullFileContent: `${header}${rest};\n`,
       headerLineCount: prefixLines.length,
       packageImports,
+      importedTypeNames,
     };
   }
   const header = `${prefixLines.join("\n")}\nexport const ${safeName}: (prev: ReducerPrev, next: ReducerUpdate) => ReducerPrev = `;
@@ -681,6 +702,7 @@ function buildReducerTsSource(params: {
     fullFileContent: `${header}${trimmed || "(prev, next) => next"};\n`,
     headerLineCount: prefixLines.length,
     packageImports,
+    importedTypeNames,
   };
 }
 
@@ -742,6 +764,7 @@ export async function checkNodeReducersAndHooksWithTsc(
     isReducer: boolean;
   }> = [];
   const allPackages: PackageImportItem[] = [];
+  const allImportedTypes = new Set<string>();
 
   for (const node of targetNodes) {
     const data = (node.data || {}) as Record<string, unknown>;
@@ -756,6 +779,9 @@ export async function checkNodeReducersAndHooksWithTsc(
             packageImports: Array.isArray(f.packageImports)
               ? (f.packageImports as PackageImportItem[])
               : undefined,
+            typeImports: Array.isArray(f.typeImports)
+              ? (f.typeImports as Array<{ id?: string; name?: string; typesNodeId?: string; typesNodeLabel?: string }>)
+              : undefined,
             reducerInputFields: Array.isArray(f.reducerInputFields)
               ? (f.reducerInputFields as Array<{ name?: string; type?: string; required?: boolean }>)
               : undefined,
@@ -766,6 +792,7 @@ export async function checkNodeReducersAndHooksWithTsc(
             typesDecls,
           });
           allPackages.push(...built.packageImports);
+          for (const tName of built.importedTypeNames) allImportedTypes.add(tName);
           snippets.push({
             nodeId: node.nodeId,
             targetLabel: `state "${String(f.name || f.id || "unnamed")}"`,
@@ -809,6 +836,9 @@ export async function checkNodeReducersAndHooksWithTsc(
             packageImports: Array.isArray(ch.packageImports)
               ? (ch.packageImports as PackageImportItem[])
               : undefined,
+            typeImports: Array.isArray(ch.typeImports)
+              ? (ch.typeImports as Array<{ id?: string; name?: string; typesNodeId?: string; typesNodeLabel?: string }>)
+              : undefined,
             reducerType: typeof ch.reducer === "string" ? ch.reducer : undefined,
             reducerInputFields: Array.isArray(ch.reducerInputFields)
               ? (ch.reducerInputFields as Array<{ name?: string; type?: string; required?: boolean }>)
@@ -816,8 +846,11 @@ export async function checkNodeReducersAndHooksWithTsc(
             reducerActions: Array.isArray(ch.reducerActions)
               ? (ch.reducerActions as string[])
               : undefined,
+            knownTypeNames,
+            typesDecls,
           });
           allPackages.push(...built.packageImports);
+          for (const tName of built.importedTypeNames) allImportedTypes.add(tName);
           snippets.push({
             nodeId: node.nodeId,
             targetLabel: `channel "${String(ch.key || "unnamed")}"`,
@@ -853,7 +886,23 @@ export async function checkNodeReducersAndHooksWithTsc(
       await fs.writeFile(path.join(tmpDir, s.fileName), s.fullFileContent, "utf8");
     }
 
-    const ambientDts = buildAmbientDeclarations(allPackages, []);
+    const typeModuleExports = Array.from(allImportedTypes).map((tName) => {
+      const matchedDecl = typesDecls.find((decl) => {
+        const m = decl.match(/^\s*(?:export\s+)?(?:interface|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+        return m?.[1] === tName;
+      });
+      if (matchedDecl) {
+        return matchedDecl.replace(/^\s*(?:export\s+)?/, "  export ");
+      }
+      return `  export type ${tName} = Record<string, unknown>;`;
+    });
+    const typeModuleDts =
+      typeModuleExports.length > 0
+        ? `declare module "@/types" {\n${typeModuleExports.join("\n")}\n}`
+        : "";
+    const ambientDts = [buildAmbientDeclarations(allPackages, []), typeModuleDts]
+      .filter(Boolean)
+      .join("\n\n");
     if (ambientDts) {
       await fs.writeFile(path.join(tmpDir, "env.d.ts"), ambientDts, "utf8");
     }
