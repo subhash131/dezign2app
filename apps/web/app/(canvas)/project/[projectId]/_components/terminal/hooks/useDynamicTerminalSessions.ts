@@ -189,12 +189,14 @@ interface UseDynamicTerminalSessionsProps {
   projectId: string;
   outputDir: string;
   terminalRefs?: React.RefObject<Map<string, XTermTerminalHandle | null>>;
+  isOpen?: boolean;
 }
 
 export function useDynamicTerminalSessions({
   projectId,
   outputDir,
   terminalRefs,
+  isOpen = true,
 }: UseDynamicTerminalSessionsProps) {
   const inElectron = isElectron();
   const store = useTerminalSessionStore();
@@ -259,10 +261,10 @@ export function useDynamicTerminalSessions({
 
       const exitCleanup = api.terminal.onExit(sessionId, (exitCode: number) => {
         store.updateSession(projectId, sessionId, { status: "stopped" });
+        const exitMessage = `\r\n\x1b[33m[Process exited with code ${exitCode}]\x1b[0m\r\n`;
+        appendToLogBuffer(sessionId, exitMessage);
         const handle = activeTerminalHandleGetters.get(sessionId)?.() ?? terminalRefs?.current?.get(sessionId);
-        handle?.write(
-          `\r\n\x1b[33m[Process exited with code ${exitCode}]\x1b[0m\r\n`,
-        );
+        handle?.write(exitMessage);
       });
 
       activeListeners.set(sessionId, { dataCleanup, exitCleanup });
@@ -426,12 +428,14 @@ export function useDynamicTerminalSessions({
 
     const currentSessions = store.getSessions(projectId);
 
-    // If no terminal sessions exist yet, automatically spawn one rooted in the chosen directory
+    // If no terminal sessions exist yet, only spawn when drawer is open (otherwise Terminal.tsx spawns on open with the latest outputDir)
     if (currentSessions.length === 0) {
-      createTerminal({
-        type: inElectron ? "shell" : "bash",
-        title: "Main Terminal",
-      });
+      if (isOpen) {
+        createTerminal({
+          type: inElectron ? "shell" : "bash",
+          title: "Main Terminal",
+        });
+      }
       return;
     }
 
@@ -453,35 +457,46 @@ export function useDynamicTerminalSessions({
     // In Electron Desktop mode:
     const api = getElectronAPI();
     const sendCdCommand = (session: TerminalSession) => {
-      const shellLower = (session.shell || "").toLowerCase();
+      const latestSession = store.getSessions(projectId).find((item) => item.id === session.id);
+      if (!latestSession || latestSession.status !== "running") return;
+
+      const shellLower = (latestSession.shell || "").toLowerCase();
       let cdCmd = "";
       if (shellLower.includes("powershell") || shellLower.includes("pwsh")) {
         // -LiteralPath prevents PowerShell wildcard interpretation on brackets [ ]
-        cdCmd = `Set-Location -LiteralPath '${cleanDir.replace(/'/g, "''")}'`;
+        cdCmd = `Set-Location -LiteralPath '${cleanDir.replace(/'/g, "''")}'\r`;
       } else if (shellLower.includes("cmd")) {
         // /d flag ensures drive switch on Windows CMD
-        cdCmd = `cd /d "${cleanDir}"`;
+        cdCmd = `cd /d "${cleanDir}"\r`;
       } else {
-        // POSIX shells (bash, zsh) require forward slashes
-        cdCmd = `cd "${cleanDir.replace(/\\/g, "/")}"`;
+        // POSIX shells (bash, zsh): Ctrl+U clears any partial line without sending SIGINT
+        cdCmd = `\x15cd "${cleanDir.replace(/\\/g, "/")}"\r`;
       }
-      // Send Ctrl+C (\x03) first to clear any current line buffer, then the cd command
-      api?.terminal?.write?.(session.id, `\x03\r\n${cdCmd}\r\n`);
+      // Never send Ctrl+C (\x03): on Windows ConPTY it kills an initializing PowerShell
+      // process with STATUS_CONTROL_C_EXIT (-1073741510).
+      api?.terminal?.write?.(latestSession.id, cdCmd);
     };
 
+    const pendingTimers: ReturnType<typeof setTimeout>[] = [];
     currentSessions.forEach((s) => {
       if (s.status === "running") {
-        sendCdCommand(s);
-        // If session was recently created, send again after 600ms to ensure prompt was ready
         const age = Date.now() - (s.createdAt || 0);
-        if (age < 2500) {
-          setTimeout(() => {
+        // If session was just spawned, wait briefly for shell startup before writing cd
+        if (age < 1200) {
+          const timer = setTimeout(() => {
             sendCdCommand(s);
-          }, 600);
+          }, 1200 - age);
+          pendingTimers.push(timer);
+        } else {
+          sendCdCommand(s);
         }
       }
     });
-  }, [inElectron, outputDir, projectId, store, createTerminal, terminalRefs]);
+
+    return () => {
+      pendingTimers.forEach((t) => clearTimeout(t));
+    };
+  }, [inElectron, isOpen, outputDir, projectId, store, createTerminal, terminalRefs]);
 
   // Close and terminate a specific terminal session
   const closeTerminal = useCallback(

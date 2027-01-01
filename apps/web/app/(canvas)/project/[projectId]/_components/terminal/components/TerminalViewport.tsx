@@ -513,10 +513,12 @@ export function TerminalViewport({
                     className={`w-1.5 h-1.5 rounded-full ${
                       s.status === "error"
                         ? "bg-red-400"
-                        : "bg-emerald-400 animate-pulse"
+                        : s.status === "stopped"
+                          ? "bg-zinc-500"
+                          : "bg-emerald-400 animate-pulse"
                     }`}
                   />
-                  {sessions.length > 1 && onCloseSession && (
+                  {(sessions.length > 1 || s.status !== "running") && onCloseSession && (
                     <button
                       type="button"
                       onClick={(e) => {
