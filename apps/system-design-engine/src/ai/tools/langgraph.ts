@@ -376,7 +376,7 @@ export const langGraphStateChannelInputSchema = z.object({
     .array(reducerTypeImportSchema)
     .optional()
     .describe(
-      "Canvas TypesNode interfaces imported into this channel's reducer as `import type { ... } from \"@/types\"`.",
+      "Canvas TypesNode interfaces imported into this channel's reducer as `import type { ... } from \"@workspace/types\"`.",
     ),
   customTypeId: z.string().optional(),
   customTypeName: z.string().optional(),

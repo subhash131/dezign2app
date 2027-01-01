@@ -110,10 +110,13 @@ export const LangGraphCanvasStateNode = ({
             ch.customReducerCode.trim().length > 0,
         )
         .map((ch) => {
+          const activeSchema = resolveChannelTypeSchema(ch, availableCustomTypes);
           const built = buildReducerFileContent({
             reducerName: `${ch.key || "channel"}Reducer`,
             reducerCode: ch.customReducerCode || "",
             fieldType: ch.type,
+            customTypeName: ch.customTypeName || activeSchema?.name,
+            availableCustomTypes,
             packageImports: ch.packageImports,
             typeImports: ch.typeImports,
             reducerType: ch.reducer,

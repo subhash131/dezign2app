@@ -60,4 +60,26 @@ describe("ReducerCodeEditor", () => {
     expect(pre?.textContent).toContain("): BaseMessage[] => {");
     expect(pre?.textContent).toContain("xyz: number;");
   });
+
+  it("imports custom types from @workspace/types in Full File view for state store reducers", () => {
+    render(
+      <ReducerCodeEditor
+        modelKey="state-field-messages"
+        reducerName="messagesReducer"
+        channelKey="messages"
+        channelType="ChatMessage[]"
+        customTypeName="ChatMessage"
+        isArray
+        code={`(prev, next) => prev`}
+        onChange={vi.fn()}
+        typeImports={[{ id: "imp-1", name: "ChatMessage" }]}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Full File"));
+    const pre = document.querySelector("pre");
+    expect(pre?.textContent).toContain('import type { ChatMessage } from "@workspace/types";');
+    expect(pre?.textContent).not.toContain('@/types');
+    expect(pre?.textContent).toContain("prev: ChatMessage[],");
+  });
 });
