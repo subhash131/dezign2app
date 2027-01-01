@@ -2,9 +2,10 @@ import React from "react";
 import { Panel } from "@xyflow/react";
 import { Button } from "@workspace/ui/components/button";
 import { Badge } from "@workspace/ui/components/badge";
-import { LayoutTemplate, Users } from "lucide-react";
+import { LayoutTemplate, RotateCcw, Users } from "lucide-react";
 import { useBackendCanvasStore } from "@/lib/stores/backendCanvasStore";
 import { useSidebarStore } from "@/lib/stores/sidebarStore";
+import { useSimulationStore } from "@/lib/stores/simulationStore";
 import { useTestUsersStore } from "../test-users/useTestUsersStore";
 
 interface TopToolbarPanelProps {
@@ -21,6 +22,8 @@ export const TopToolbarPanel: React.FC<TopToolbarPanelProps> = React.memo(({
   const paletteOpen = useSidebarStore((s) => s.paletteOpen);
   const paletteWidth = useSidebarStore((s) => s.paletteWidth);
   const topBannerHeight = useSidebarStore((s) => s.topBannerHeight);
+  const simulationStatus = useSimulationStore((s) => s.status);
+  const clearSimulation = useSimulationStore((s) => s.clear);
 
   return (
     <Panel
@@ -70,6 +73,23 @@ export const TopToolbarPanel: React.FC<TopToolbarPanelProps> = React.memo(({
             {personas.length}
           </Badge>
         </Button>
+
+        {simulationStatus !== "idle" && (
+          <>
+            <div className="w-px h-4 bg-sidebar-border mx-0.5" />
+
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2.5 text-xs text-amber-500 hover:text-amber-400 hover:bg-amber-500/10 gap-1.5"
+              onClick={clearSimulation}
+              title="Reset simulation and restore canvas view"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset simulation</span>
+            </Button>
+          </>
+        )}
       </div>
     </Panel>
   );

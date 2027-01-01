@@ -11,7 +11,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { LayoutTemplate, AlertTriangle, ExternalLink, Plus } from "lucide-react";
+import { LayoutTemplate, AlertTriangle, ExternalLink, Plus, RotateCcw } from "lucide-react";
 import { Button } from "@workspace/ui/components/button";
 import { toast } from "sonner";
 import type { BackendCanvasView, BackendNode } from "@/types/canvas";
@@ -628,6 +628,8 @@ export function LangGraphStudioView({
     [graphErrorsMap],
   );
 
+  const simulationStatus = useSimulationStore((s) => s.status);
+  const clearSimulation = useSimulationStore((s) => s.clear);
   const activeNodeIds = useSimulationStore((s) => s.activeNodeIds);
   const activeEdgeIds = useSimulationStore((s) => s.activeEdgeIds);
   const currentNodeId = useSimulationStore((s) => s.currentNodeId);
@@ -1479,6 +1481,21 @@ export function LangGraphStudioView({
                   ⇧A
                 </kbd>
               </Button>
+              {simulationStatus !== "idle" && (
+                <>
+                  <div className="w-px h-4 bg-sidebar-border mx-0.5" />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2.5 text-xs text-amber-500 hover:text-amber-400 hover:bg-amber-500/10 gap-1.5"
+                    onClick={clearSimulation}
+                    title="Reset simulation and restore canvas view"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset simulation</span>
+                  </Button>
+                </>
+              )}
             </Panel>
           </ReactFlow>
         </div>
