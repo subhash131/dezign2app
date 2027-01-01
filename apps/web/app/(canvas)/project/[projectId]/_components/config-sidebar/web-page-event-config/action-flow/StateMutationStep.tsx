@@ -128,6 +128,23 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
       ];
     }
 
+    const hasCustomCode = Boolean(
+      typeof selectedField.customReducerCode === "string" &&
+        selectedField.customReducerCode.trim(),
+    );
+    const hasExplicitReducerActions =
+      Array.isArray(selectedField.reducerActions) &&
+      selectedField.reducerActions.length > 0;
+
+    if (!hasCustomCode && hasExplicitReducerActions) {
+      return [
+        getActionMetadata("default", selectedField.type),
+        ...selectedField.reducerActions!.map((actName) =>
+          getActionMetadata(actName, selectedField.type),
+        ),
+      ];
+    }
+
     const actions = getActionsForReducer(
       selectedField.type,
       selectedField.reducer,

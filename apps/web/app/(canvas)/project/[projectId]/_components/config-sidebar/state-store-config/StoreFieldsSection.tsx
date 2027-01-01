@@ -54,6 +54,7 @@ import { ReducerTypeImportsSection } from "../../shared/business-logic-block/com
 import { TransformerPackageImportsSection } from "../transformer-config/TransformerPackageImportsSection";
 import {
   getSuggestedReducerCodeForChannelType,
+  getSuggestedReducerPayloadSchemaForType,
   extractActionsFromReducerCode,
   extractActionGroupsFromReducerCode,
   generateSchemaAwareReducerCode,
@@ -301,9 +302,22 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
         isArray,
       );
       const standardActions = getSupportedActionsForType(field.type, isArray, field.name, matchedCustomType);
+      const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+        field.type,
+        matchedCustomType,
+        isArray,
+        field.name,
+        suggested,
+      );
       onUpdateField(field.id, {
         customReducerCode: suggested,
         actions: standardActions,
+        ...(typeChanged || field.reducerActions === undefined
+          ? { reducerActions: payloadSchema.reducerActions }
+          : {}),
+        ...(typeChanged || field.reducerInputFields === undefined
+          ? { reducerInputFields: payloadSchema.reducerInputFields }
+          : {}),
         defaultValue: isArray && (field.defaultValue === "" || field.defaultValue === null || field.defaultValue === undefined) ? [] : field.defaultValue,
         customTypeId: matchedCustomType?.id || field.customTypeId,
       });
@@ -353,12 +367,20 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
         customMatch,
         targetIsArray,
       );
+      const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+        newType,
+        customMatch,
+        targetIsArray,
+        field.name,
+        newSuggestedCode,
+      );
 
       const patch: Partial<GlobalStoreField> = {
         type: newType,
         isArray: targetIsArray,
         actions: newActions,
-        reducerActions: undefined,
+        reducerActions: payloadSchema.reducerActions,
+        reducerInputFields: payloadSchema.reducerInputFields,
         customReducerCode: newSuggestedCode,
         customTypeId: customMatch?.id,
         customTypeGroupId: undefined,
@@ -385,12 +407,20 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
       });
       const newActions = getSupportedActionsForType(newType, false, field.name, customMatch);
       const newSuggestedCode = getSuggestedReducerCodeForChannelType(newType, customMatch, false);
+      const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+        newType,
+        customMatch,
+        false,
+        field.name,
+        newSuggestedCode,
+      );
       onUpdateField(field.id, {
         type: newType,
         isArray: false,
         defaultValue: customMatch ? null : "",
         actions: newActions,
-        reducerActions: undefined,
+        reducerActions: payloadSchema.reducerActions,
+        reducerInputFields: payloadSchema.reducerInputFields,
         customReducerCode: newSuggestedCode,
         customTypeId: customMatch?.id || field.customTypeId,
       });
@@ -403,12 +433,20 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
       });
       const newActions = getSupportedActionsForType(newType, true, field.name, customMatch);
       const newSuggestedCode = getSuggestedReducerCodeForChannelType(newType, customMatch, true);
+      const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+        newType,
+        customMatch,
+        true,
+        field.name,
+        newSuggestedCode,
+      );
       onUpdateField(field.id, {
         type: newType,
         isArray: true,
         defaultValue: [],
         actions: newActions,
-        reducerActions: undefined,
+        reducerActions: payloadSchema.reducerActions,
+        reducerInputFields: payloadSchema.reducerInputFields,
         customReducerCode: newSuggestedCode,
         customTypeId: customMatch?.id || field.customTypeId,
       });
@@ -497,10 +535,18 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
       const extracted = extractActionsFromReducerCode(code);
       const standard = getSupportedActionsForType(field.type, isArray, field.name, matchedCustomType);
       const mergedActions = Array.from(new Set([...standard, ...extracted]));
+      const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+        field.type,
+        matchedCustomType,
+        isArray,
+        field.name,
+        code,
+      );
       onUpdateField(field.id, {
         customReducerCode: code,
         actions: mergedActions,
-        reducerActions: undefined,
+        reducerActions: payloadSchema.reducerActions,
+        reducerInputFields: payloadSchema.reducerInputFields,
       });
     },
     [field.id, field.name, field.type, isArray, matchedCustomType, onUpdateField],
@@ -520,10 +566,18 @@ const StoreVariableCard = React.memo(function StoreVariableCard({
   );
 
   const handleResetToSuggested = useCallback(() => {
+    const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+      field.type,
+      matchedCustomType,
+      isArray,
+      field.name,
+      recommendedCode,
+    );
     onUpdateField(field.id, {
       customReducerCode: recommendedCode,
       actions: getSupportedActionsForType(field.type, isArray, field.name, matchedCustomType),
-      reducerActions: undefined,
+      reducerActions: payloadSchema.reducerActions,
+      reducerInputFields: payloadSchema.reducerInputFields,
     });
   }, [field.id, field.name, field.type, isArray, matchedCustomType, recommendedCode, onUpdateField]);
 

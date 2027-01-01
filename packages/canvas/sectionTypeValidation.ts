@@ -1617,7 +1617,8 @@ export function getActionStepTypeMismatches(
           const matchedPf = reducerInputFields.find(
             (pf) => pf.name.trim().toLowerCase() === argLabel.toLowerCase(),
           );
-          const expectedPfType = matchedPf?.type || targetFieldType;
+          const expectedPfType =
+            matchedPf?.type || (targetKind === "store" ? undefined : targetFieldType);
           if (!hasAnySourceConfigured(b.source)) {
             mismatches.push({
               sectionId,
@@ -1641,7 +1642,11 @@ export function getActionStepTypeMismatches(
         }
       } else if (!isValueless && reducerInputFields.length > 0 && hasAnySourceConfigured(src)) {
         const singleExpectedType =
-          reducerInputFields.length === 1 ? reducerInputFields[0]!.type : targetFieldType;
+          reducerInputFields.length === 1
+            ? reducerInputFields[0]!.type
+            : targetKind === "store"
+              ? undefined
+              : targetFieldType;
         validateStateSource(
           src,
           singleExpectedType,
@@ -1657,13 +1662,21 @@ export function getActionStepTypeMismatches(
           itemName: actionName,
           stepId,
           expected:
-            (reducerInputFields.length === 1 ? reducerInputFields[0]!.type : targetFieldType) ||
-            "value",
+            (reducerInputFields.length === 1
+              ? reducerInputFields[0]!.type
+              : targetKind === "store"
+                ? "payload"
+                : targetFieldType) || "value",
           actual: "undefined",
           message: `Action "${actionName}" state mutation "${stateKey || "state"}" (${effectiveOp}) has no value source configured.`,
         });
       } else if (!isValueless) {
-        validateStateSource(src, targetFieldType, effectiveOp, "");
+        validateStateSource(
+          src,
+          targetKind === "store" ? undefined : targetFieldType,
+          effectiveOp,
+          "",
+        );
       }
     } else if (stepType === "auth") {
       checkSourcePrevResponse(step.authEmailSource, "auth email source", stepId);

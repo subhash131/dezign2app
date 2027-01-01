@@ -51,7 +51,7 @@ describe("State Channel Reducer Configuration", () => {
     it("suggests action-aware reducer for number channels with replace, increment, decrement, reset", () => {
       const code = getSuggestedReducerCodeForChannelType("number");
       expect(code).toBe(REDUCER_CODE_PRESETS.number);
-      expect(code).toContain("next?.action");
+      expect(code).toContain('"action" in next');
       expect(code).toContain('action === "replace"');
       expect(code).toContain('action === "increment"');
       expect(code).toContain('action === "decrement"');
@@ -381,6 +381,52 @@ describe("State Channel Reducer Configuration", () => {
       const msgs2 = exec2.result as unknown[];
       expect(msgs2).toHaveLength(4);
       expect(msgs2[3]).toBeInstanceOf(HumanMessage);
+
+      const exec3 = executeReducer(
+        "custom",
+        REDUCER_CODE_PRESETS.chat,
+        msgs2,
+        { action: "addUserMessage", payload: { content: "User question from string input" } },
+      );
+      expect(exec3.success).toBe(true);
+      const msgs3 = Array.isArray(exec3.result) ? exec3.result : [];
+      expect(msgs3).toHaveLength(5);
+      const uMsg = msgs3[4];
+      expect(uMsg).toBeInstanceOf(HumanMessage);
+      if (uMsg instanceof HumanMessage) {
+        expect(uMsg.content).toBe("User question from string input");
+        expect(typeof uMsg.id).toBe("string");
+      }
+
+      const exec4 = executeReducer(
+        "custom",
+        REDUCER_CODE_PRESETS.chat,
+        msgs3,
+        { action: "addAssistantMessage", payload: { content: "Assistant reply" } },
+      );
+      expect(exec4.success).toBe(true);
+      const msgs4 = Array.isArray(exec4.result) ? exec4.result : [];
+      expect(msgs4).toHaveLength(6);
+      const aMsg = msgs4[5];
+      expect(aMsg).toBeInstanceOf(AIMessage);
+      if (aMsg instanceof AIMessage) {
+        expect(aMsg.content).toBe("Assistant reply");
+      }
+
+      const exec5 = executeReducer(
+        "custom",
+        REDUCER_CODE_PRESETS.chat,
+        msgs4,
+        { action: "addSystemMessage", payload: { content: "System rule" } },
+      );
+      expect(exec5.success).toBe(true);
+      const msgs5 = Array.isArray(exec5.result) ? exec5.result : [];
+      expect(msgs5).toHaveLength(7);
+      const sMsg = msgs5[6];
+      expect(sMsg).toBeInstanceOf(SystemMessage);
+      if (sMsg instanceof SystemMessage) {
+        expect(sMsg.content).toBe("System rule");
+      }
     });
   });
 });

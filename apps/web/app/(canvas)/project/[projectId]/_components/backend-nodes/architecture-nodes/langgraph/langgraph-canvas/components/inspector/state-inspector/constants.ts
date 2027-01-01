@@ -113,6 +113,49 @@ export const REDUCER_CODE_PRESETS = {
             : ("value" in next ? next.value : next)))
     : next;
 
+  // Helper for role-specific message actions taking only string content input
+  // Constructing the full BaseMessage instance inside the reducer body
+  const readRoleMsgInput = () => {
+    const rawNextPayload = hasObjNext && "payload" in next ? next.payload : undefined;
+    const rawContent =
+      (payloadObj && "content" in payloadObj && payloadObj.content !== undefined ? payloadObj.content : undefined) ??
+      (payloadObj && "text" in payloadObj && payloadObj.text !== undefined ? payloadObj.text : undefined) ??
+      (payloadObj && "value" in payloadObj && payloadObj.value !== undefined ? payloadObj.value : undefined) ??
+      (hasObjNext && "content" in next && next.content !== undefined ? next.content : undefined) ??
+      (typeof rawNextPayload === "string" ? rawNextPayload : undefined) ??
+      (typeof payload === "string" ? payload : undefined);
+    if (typeof rawContent !== "string") return null;
+    const msgId =
+      payloadObj && "id" in payloadObj && (typeof payloadObj.id === "string" || typeof payloadObj.id === "number")
+        ? String(payloadObj.id)
+        : ("msg_" + list.length + "_" + Date.now());
+    return { msgId, content: rawContent };
+  };
+
+  // 1a. Action: addUserMessage / appendUserMessage - takes string content and builds HumanMessage
+  // e.g. dispatch { action: "addUserMessage", payload: { content: "Hello!" } }
+  if (action === "addUserMessage" || action === "appendUserMessage") {
+    const input = readRoleMsgInput();
+    if (!input) return list;
+    return [...list, new HumanMessage({ id: input.msgId, content: input.content })];
+  }
+
+  // 1b. Action: addAssistantMessage / appendAssistantMessage - takes string content and builds AIMessage
+  // e.g. dispatch { action: "addAssistantMessage", payload: { content: "Hi there!" } }
+  if (action === "addAssistantMessage" || action === "appendAssistantMessage") {
+    const input = readRoleMsgInput();
+    if (!input) return list;
+    return [...list, new AIMessage({ id: input.msgId, content: input.content })];
+  }
+
+  // 1c. Action: addSystemMessage / appendSystemMessage - takes string content and builds SystemMessage
+  // e.g. dispatch { action: "addSystemMessage", payload: { content: "Be helpful." } }
+  if (action === "addSystemMessage" || action === "appendSystemMessage") {
+    const input = readRoleMsgInput();
+    if (!input) return list;
+    return [...list, new SystemMessage({ id: input.msgId, content: input.content })];
+  }
+
   // 1. Action: reset / clear - clears conversation history
   if (action === "reset" || action === "clear") {
     return list.length === 0 ? list : [];
@@ -1007,6 +1050,9 @@ export function generateSchemaAwareArrayReducerCode(
   const hasStreaming = fields.some((f) => f.name === "streaming");
   const contentProp = fields.find((f) => f.name === "content" || f.name === "text" || f.name === "delta")?.name || "content";
 
+  const idFieldType = (fields.find((f) => f.name === idField)?.type || "string").toLowerCase().trim();
+  const isNumericId = idFieldType === "number" || idFieldType === "int" || idFieldType === "integer" || idFieldType === "float";
+
   const senderField = fields.find((f) => f.name === "sender");
   const senderEnumValues = getAllowedEnumValues(senderField);
   const userSenderVal =
@@ -1017,6 +1063,9 @@ export function generateSchemaAwareArrayReducerCode(
     senderEnumValues.find((v) => /ai|assistant|bot|model/i.test(v)) ||
     senderEnumValues[0] ||
     "AI";
+  const systemSenderVal =
+    senderEnumValues.find((v) => /system/i.test(v)) ||
+    (senderEnumValues.length > 0 ? aiSenderVal : (/^[A-Z_]+$/.test(userSenderVal) ? "SYSTEM" : "system"));
   let senderReducerExpr = `(typeof src === "object" && src !== null && "role" in src && typeof src.role === "string" && src.role.toLowerCase() === "user" ? ${JSON.stringify(userSenderVal)} : ${JSON.stringify(aiSenderVal)})`;
   if (senderEnumValues.length > 0) {
     const branches = senderEnumValues
@@ -1034,6 +1083,12 @@ export function generateSchemaAwareArrayReducerCode(
     roleEnumValues.find((v) => /assistant|ai|bot|model/i.test(v)) ||
     roleEnumValues[0] ||
     "assistant";
+  const userRoleVal =
+    roleEnumValues.find((v) => /user|human/i.test(v)) ||
+    (roleEnumValues.length > 0 ? assistantRoleVal : (/^[A-Z_]+$/.test(assistantRoleVal) ? "USER" : "user"));
+  const systemRoleVal =
+    roleEnumValues.find((v) => /system/i.test(v)) ||
+    (roleEnumValues.length > 0 ? assistantRoleVal : (/^[A-Z_]+$/.test(assistantRoleVal) ? "SYSTEM" : "system"));
 
   let roleReducerExpr = `${JSON.stringify(assistantRoleVal)}`;
   if (roleEnumValues.length > 0) {
@@ -1045,6 +1100,80 @@ export function generateSchemaAwareArrayReducerCode(
     roleReducerExpr = `(typeof src === "object" && src !== null && "role" in src && typeof src.role === "string") ? src.role : ${roleReducerExpr}`;
   }
   const roleCode = hasRole ? `          role: ${roleReducerExpr},\n` : "";
+
+  const buildMsgObjectProps = (opts: {
+    indent: string;
+    idExpr: string;
+    contentExpr: string;
+    roleExpr: string;
+    senderExpr: string;
+    streamingExpr: string;
+    srcVar?: string;
+  }): string => {
+    const lines: string[] = [];
+    const seen = new Set<string>();
+    const pushLine = (prop: string, expr: string) => {
+      if (seen.has(prop)) return;
+      seen.add(prop);
+      lines.push(`${opts.indent}${prop}: ${expr},`);
+    };
+
+    if (fields.length > 0) {
+      for (const f of fields) {
+        const fname = f.name;
+        const fType = (f.type || "string").toLowerCase().trim();
+        if (fname === idField) {
+          pushLine(fname, opts.idExpr);
+        } else if (fname === contentProp) {
+          pushLine(fname, opts.contentExpr);
+        } else if (fname === "role") {
+          pushLine(fname, opts.roleExpr);
+        } else if (fname === "sender") {
+          pushLine(fname, opts.senderExpr);
+        } else if (fname === "streaming") {
+          pushLine(fname, opts.streamingExpr);
+        } else if (/^(timestamp|createdat|created_at|updatedat|updated_at)$/i.test(fname)) {
+          const tsFallback = fType === "number" ? "Date.now()" : "new Date().toISOString()";
+          const tsExpr = opts.srcVar
+            ? `("${fname}" in ${opts.srcVar} && typeof ${opts.srcVar}.${fname} === ${JSON.stringify(fType === "number" ? "number" : "string")} ? ${opts.srcVar}.${fname} : ${tsFallback})`
+            : tsFallback;
+          pushLine(fname, tsExpr);
+        } else if (f.required !== false || f.defaultValue !== undefined) {
+          const defVal = getDefaultValueForField(f);
+          const enums = getAllowedEnumValues(f);
+          if (opts.srcVar && enums.length > 0) {
+            const branches = enums
+              .map((v) => `("${fname}" in ${opts.srcVar} && ${opts.srcVar}.${fname} === ${JSON.stringify(v)}) ? ${JSON.stringify(v)} : `)
+              .join("");
+            pushLine(fname, `${branches}${defVal}`);
+          } else if (opts.srcVar && (fType === "string" || fType === "number" || fType === "boolean")) {
+            pushLine(
+              fname,
+              `("${fname}" in ${opts.srcVar} && typeof ${opts.srcVar}.${fname} === ${JSON.stringify(fType)} ? ${opts.srcVar}.${fname} : ${defVal})`,
+            );
+          } else {
+            pushLine(fname, defVal);
+          }
+        }
+      }
+    }
+
+    if (!seen.has(idField)) pushLine(idField, opts.idExpr);
+    if (hasSender && !seen.has("sender")) pushLine("sender", opts.senderExpr);
+    if (hasRole && !seen.has("role")) pushLine("role", opts.roleExpr);
+    if (!seen.has(contentProp)) pushLine(contentProp, opts.contentExpr);
+    if (hasStreaming && !seen.has("streaming")) pushLine("streaming", opts.streamingExpr);
+
+    return lines.join("\n");
+  };
+
+  const roleSrcMExpr = roleEnumValues.length > 0
+    ? `${roleEnumValues.map((v) => `("role" in m && m.role === ${JSON.stringify(v)}) ? ${JSON.stringify(v)} : `).join("")}${JSON.stringify(userRoleVal)}`
+    : `("role" in m && typeof m.role === "string" ? m.role : ${JSON.stringify(userRoleVal)})`;
+  const senderSrcMExpr = senderEnumValues.length > 0
+    ? `${senderEnumValues.map((v) => `("sender" in m && m.sender === ${JSON.stringify(v)}) ? ${JSON.stringify(v)} : `).join("")}${JSON.stringify(userSenderVal)}`
+    : `("sender" in m && typeof m.sender === "string" ? m.sender : ("role" in m && typeof m.role === "string" && (m.role.toLowerCase() === "assistant" || m.role.toLowerCase() === "ai") ? ${JSON.stringify(aiSenderVal)} : ${JSON.stringify(userSenderVal)}))`;
+
   const streamingCode = hasStreaming
     ? `          streaming: true,\n`
     : "";
@@ -1140,12 +1269,13 @@ export function generateSchemaAwareArrayReducerCode(
       ("text" in src && typeof src.text === "string" ? src.text : undefined) ??
       ("value" in src && typeof src.value === "string" ? src.value : "");
     const role = "role" in src && typeof src.role === "string" ? src.role : "assistant";
-    const srcId = "id" in src && src.id !== undefined ? src.id : undefined;
+    const rawSrcId = "id" in src && (typeof src.id === "string" || typeof src.id === "number") ? src.id : undefined;
+    const srcId = ${isNumericId ? 'rawSrcId !== undefined ? Number(rawSrcId) : undefined' : 'rawSrcId !== undefined ? String(rawSrcId) : undefined'};
 
     // Find target: by id if given, otherwise the last message that is actively streaming
     let i = -1;
     if (srcId !== undefined) {
-      i = list.findIndex((m) => typeof m === "object" && m !== null && ("${idField}" in m ? m.${idField} === srcId : ("id" in m && m.id === srcId)));
+      i = list.findIndex((m) => typeof m === "object" && m !== null && (${idField === "id" ? `"id" in m && m.id === srcId` : `"${idField}" in m ? m.${idField} === srcId : ("id" in m && m.id === srcId)`}));
     } else {
       const last = list[list.length - 1];
       if (${targetLastCheck}) i = list.length - 1;
@@ -1165,9 +1295,15 @@ export function generateSchemaAwareArrayReducerCode(
       return [
         ...list,
         {
-          ${idField}: srcId ?? \`msg_\${list.length}_\${Date.now()}\`,
-${senderCode}${roleCode}          ${contentProp}: delta,
-${streamingCode}        },
+${buildMsgObjectProps({
+  indent: "          ",
+  idExpr: isNumericId ? `(typeof srcId === "number" ? srcId : list.length + 1)` : `srcId ?? \`msg_\${list.length}_\${Date.now()}\``,
+  contentExpr: "delta",
+  roleExpr: roleReducerExpr,
+  senderExpr: senderReducerExpr,
+  streamingExpr: "true",
+})}
+        },
       ];
     }
 
@@ -1236,7 +1372,113 @@ ${streamingCode}        },
         items.push(new HumanMessage(msgInit));
       }
     }
-  }` : `const items = rawList;`}
+  }` : isMsg ? `const items = list.slice(0, 0);
+  for (let idx = 0; idx < rawList.length; idx++) {
+    const m = rawList[idx];
+    if (m == null || typeof m === "number" || typeof m === "boolean" || Array.isArray(m)) continue;
+    const fallbackId = ${isNumericId ? "list.length + items.length + 1" : '`msg_${list.length + items.length}_${Date.now()}`'};
+    if (typeof m === "string") {
+      items.push({
+${buildMsgObjectProps({
+  indent: "        ",
+  idExpr: "fallbackId",
+  contentExpr: "m",
+  roleExpr: JSON.stringify(userRoleVal),
+  senderExpr: JSON.stringify(userSenderVal),
+  streamingExpr: "false",
+})}
+      });
+      continue;
+    }
+    if (typeof m === "object") {
+      const resolvedContent =
+        ("${contentProp}" in m && typeof m.${contentProp} === "string" ? m.${contentProp} : undefined) ??
+        ("content" in m && typeof m.content === "string" ? m.content : undefined) ??
+        ("text" in m && typeof m.text === "string" ? m.text : "");
+      items.push({
+${buildMsgObjectProps({
+  indent: "        ",
+  idExpr: isNumericId
+    ? `("${idField}" in m && typeof m.${idField} === "number" ? m.${idField} : ("id" in m && typeof m.id === "number" ? m.id : fallbackId))`
+    : `("${idField}" in m && (typeof m.${idField} === "string" || typeof m.${idField} === "number") ? String(m.${idField}) : ("id" in m && (typeof m.id === "string" || typeof m.id === "number") ? String(m.id) : fallbackId))`,
+  contentExpr: "resolvedContent",
+  roleExpr: roleSrcMExpr,
+  senderExpr: senderSrcMExpr,
+  streamingExpr: `("streaming" in m && typeof m.streaming === "boolean" ? m.streaming : false)`,
+  srcVar: "m",
+})}
+      });
+    }
+  }` : `const items = rawList;`}${isMsg ? `
+
+  // Helper for role-specific message actions taking only string content input
+  // Constructs remaining message fields inside the reducer body
+  const readRoleMsgInput = () => {
+    const rawNextPayload = hasObjNext && "payload" in next ? next.payload : undefined;
+    const rawContent =
+      (payloadObj && "content" in payloadObj && payloadObj.content !== undefined ? payloadObj.content : undefined) ??
+      (payloadObj && "text" in payloadObj && payloadObj.text !== undefined ? payloadObj.text : undefined) ??
+      (payloadObj && "value" in payloadObj && payloadObj.value !== undefined ? payloadObj.value : undefined) ??
+      (hasObjNext && "content" in next && next.content !== undefined ? next.content : undefined) ??
+      (typeof rawNextPayload === "string" ? rawNextPayload : undefined) ??
+      (typeof payload === "string" ? payload : undefined);
+    if (typeof rawContent !== "string") return null;
+    const msgId = ${isNumericId
+      ? `(payloadObj && "id" in payloadObj && typeof payloadObj.id === "number" ? payloadObj.id : (list.length + 1))`
+      : `(payloadObj && "id" in payloadObj && (typeof payloadObj.id === "string" || typeof payloadObj.id === "number") ? String(payloadObj.id) : ("msg_" + list.length + "_" + Date.now()))`};
+    return { msgId, content: rawContent };
+  };
+
+  // 0a. Action: addUserMessage / appendUserMessage - takes string content and builds full message
+  if (action === "addUserMessage" || action === "appendUserMessage") {
+    const input = readRoleMsgInput();
+    if (!input) return list;
+    return [
+      ...list,
+${isLangChainMsg ? `      new HumanMessage({ id: input.msgId, content: input.content }),` : `      {\n${buildMsgObjectProps({
+  indent: "        ",
+  idExpr: "input.msgId",
+  contentExpr: "input.content",
+  roleExpr: JSON.stringify(userRoleVal),
+  senderExpr: JSON.stringify(userSenderVal),
+  streamingExpr: "false",
+})}\n      },`}
+    ];
+  }
+
+  // 0b. Action: addAssistantMessage / appendAssistantMessage - takes string content and builds full message
+  if (action === "addAssistantMessage" || action === "appendAssistantMessage") {
+    const input = readRoleMsgInput();
+    if (!input) return list;
+    return [
+      ...list,
+${isLangChainMsg ? `      new AIMessage({ id: input.msgId, content: input.content }),` : `      {\n${buildMsgObjectProps({
+  indent: "        ",
+  idExpr: "input.msgId",
+  contentExpr: "input.content",
+  roleExpr: JSON.stringify(assistantRoleVal),
+  senderExpr: JSON.stringify(aiSenderVal),
+  streamingExpr: "false",
+})}\n      },`}
+    ];
+  }
+
+  // 0c. Action: addSystemMessage / appendSystemMessage - takes string content and builds full message
+  if (action === "addSystemMessage" || action === "appendSystemMessage") {
+    const input = readRoleMsgInput();
+    if (!input) return list;
+    return [
+      ...list,
+${isLangChainMsg ? `      new SystemMessage({ id: input.msgId, content: input.content }),` : `      {\n${buildMsgObjectProps({
+  indent: "        ",
+  idExpr: "input.msgId",
+  contentExpr: "input.content",
+  roleExpr: JSON.stringify(systemRoleVal),
+  senderExpr: JSON.stringify(systemSenderVal),
+  streamingExpr: "false",
+})}\n      },`}
+    ];
+  }` : ""}
 
   // 1. Action: reset / clear - resets array to empty
   // e.g. dispatch { action: "reset" }
@@ -1281,9 +1523,7 @@ ${streamingCode}        },
 
     const target = payloadObj && "id" in payloadObj
       ? payloadObj.id
-      : (typeof payload === "object" && payload !== null && "${idField}" in payload
-          ? payload.${idField}
-          : (typeof payload === "object" && payload !== null && "id" in payload ? payload.id : payload));
+      : (typeof payload === "object" && payload !== null && ${idField === "id" ? `"id" in payload ? payload.id : payload` : `"${idField}" in payload ? payload.${idField} : ("id" in payload ? payload.id : payload)`});
     if (target === undefined) return list;
 
     const out = list.filter((item) => {
@@ -1327,7 +1567,39 @@ ${streamingCode}        },
     if (i === -1) {
       return [...list, updated];
     }
-    return list.map((m, j) => (j === i ? updated : m));` : `if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return list;
+    return list.map((m, j) => (j === i ? updated : m));` : isMsg ? `if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return list;
+    const rawTargetId = ${idField === "id" ? `"id" in payload ? payload.id : undefined` : `"${idField}" in payload ? payload.${idField} : ("id" in payload ? payload.id : undefined)`};
+    if (rawTargetId === undefined) return list;
+    const i = list.findIndex((m) => typeof m === "object" && m !== null && (${idField === "id" ? `"id" in m && m.id === rawTargetId` : `"${idField}" in m ? m.${idField} === rawTargetId : ("id" in m && m.id === rawTargetId)`}));
+    const nextContent = (${contentProp === "content" ? "" : `"${contentProp}" in payload && typeof payload.${contentProp} === "string" ? payload.${contentProp} : `}"content" in payload && typeof payload.content === "string"
+      ? payload.content
+      : ("text" in payload && typeof payload.text === "string" ? payload.text : undefined));
+    if (i === -1) {
+      if (${isNumericId ? 'typeof rawTargetId !== "number"' : 'typeof rawTargetId !== "string" && typeof rawTargetId !== "number"'}) return list;
+      const m = payload;
+      return [
+        ...list,
+        {
+${buildMsgObjectProps({
+  indent: "          ",
+  idExpr: isNumericId ? "rawTargetId" : "String(rawTargetId)",
+  contentExpr: 'nextContent ?? ""',
+  roleExpr: roleSrcMExpr,
+  senderExpr: senderSrcMExpr,
+  streamingExpr: `("streaming" in m && typeof m.streaming === "boolean" ? m.streaming : false)`,
+  srcVar: "m",
+})}
+        },
+      ];
+    }
+    const existing = list[i];
+    if (typeof existing !== "object" || existing === null) return list;
+    const merged = {
+      ...existing,
+      ...(nextContent !== undefined ? { ${contentProp}: nextContent } : {}),
+${hasStreaming ? `      ...("streaming" in payload && typeof payload.streaming === "boolean" ? { streaming: payload.streaming } : {}),\n` : ""}    };
+    const unchanged = Object.keys(merged).every((k) => Object.is(Reflect.get(merged, k), Reflect.get(existing, k)));
+    return unchanged ? list : list.map((m, j) => (j === i ? merged : m));` : `if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return list;
     const targetId = "${idField}" in payload
       ? payload.${idField}
       : ("id" in payload ? payload.id : undefined);
@@ -1339,13 +1611,13 @@ ${streamingCode}        },
     const merged = { ...existing, ...payload };
     const unchanged = Object.keys(merged).every((k) => Object.is(Reflect.get(merged, k), Reflect.get(existing, k)));
     return unchanged ? list : list.map((m, j) => (j === i ? merged : m));`}
-  }
+  }${streamBlock}
 
   // 8. Default update: appends item(s) or replaces if bare array is passed
   // e.g. dispatch [item1, item2] or dispatch newItem
-  if (!action || action === "" || action === "default") {
+  if (!action || String(action) === "" || String(action) === "default") {
     return items.length ? [...list, ...items] : list;
-  }${streamBlock}
+  }
 
   return list;
 };`;
@@ -1435,6 +1707,90 @@ export function getSuggestedReducerCodeForChannelType(
   }
 
   return DEFAULT_REDUCER_CODE;
+}
+
+export interface SuggestedReducerPayloadSchema {
+  reducerActions?: string[];
+  reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
+}
+
+/**
+ * Returns the recommended `reducerActions` and `reducerInputFields` payload schema
+ * for a reducer preset or state variable/channel type.
+ *
+ * For message/chat arrays (`messages`, `BaseMessage[]`, `ChatMessage[]`, `Message[]`),
+ * actions such as `addUserMessage` / `addAssistantMessage` / `addSystemMessage` take only a string
+ * `content` input while constructing `id`, `role`/`sender`, `timestamp`, `streaming`, etc. in the reducer body.
+ */
+export function getSuggestedReducerPayloadSchemaForType(
+  type?: string,
+  customTypeSchema?: CustomTypeItem | null,
+  isArray?: boolean,
+  name?: string,
+  presetCode?: string,
+): SuggestedReducerPayloadSchema {
+  if (
+    presetCode &&
+    /\baddMessages\b/.test(presetCode) &&
+    !/\baction\b/.test(presetCode)
+  ) {
+    return {
+      reducerActions: undefined,
+      reducerInputFields: undefined,
+    };
+  }
+
+  const effectiveCode =
+    presetCode && presetCode.trim()
+      ? presetCode
+      : getSuggestedReducerCodeForChannelType(type, customTypeSchema, isArray);
+
+  const extractedActions = extractActionsFromReducerCode(effectiveCode);
+  const reducerActions = extractedActions.length > 0 ? extractedActions : undefined;
+
+  const cleanType = (type || "string").trim();
+  const lowerType = cleanType.toLowerCase();
+  const isTargetArray = Boolean(
+    isArray ||
+      cleanType.endsWith("[]") ||
+      lowerType === "array" ||
+      lowerType === "messages" ||
+      lowerType.startsWith("array<"),
+  );
+  const cleanBase = lowerType.replace(/\[\]$/, "").trim();
+  const customNameLower = (customTypeSchema?.name || "").toLowerCase();
+  const isMessageType =
+    isFieldStreamable(type, isTargetArray, name, customTypeSchema) ||
+    lowerType === "messages" ||
+    [
+      "basemessage",
+      "humanmessage",
+      "aimessage",
+      "systemmessage",
+      "chatmessage",
+      "message",
+    ].includes(cleanBase) ||
+    customNameLower.includes("message") ||
+    customNameLower.includes("chat");
+
+  if (isMessageType && isTargetArray) {
+    return {
+      reducerActions,
+      reducerInputFields: [{ name: "content", type: "string", required: true }],
+    };
+  }
+
+  if (!isTargetArray && (lowerType === "string" || lowerType === "number" || lowerType === "boolean")) {
+    return {
+      reducerActions,
+      reducerInputFields: [{ name: "value", type: lowerType, required: true }],
+    };
+  }
+
+  return {
+    reducerActions,
+    reducerInputFields: undefined,
+  };
 }
 
 /**
@@ -1570,6 +1926,9 @@ export function extractActionGroupsFromReducerCode(code?: string): string[][] {
 
     // Prioritize canonical action names to be first in the group
     const preferredOrder = [
+      "addUserMessage",
+      "addAssistantMessage",
+      "addSystemMessage",
       "set",
       "reset",
       "remove",

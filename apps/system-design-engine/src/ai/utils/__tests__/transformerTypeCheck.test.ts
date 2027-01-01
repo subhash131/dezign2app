@@ -222,6 +222,68 @@ describe("checkNodeReducersAndHooksWithTsc", () => {
     const diagnostics = await checkNodeReducersAndHooksWithTsc([storeNode], [storeNode, typesNode]);
     expect(diagnostics["store_chat_imp"]).toBeUndefined();
   });
+
+  it("checks ChatMessage[] reducer constructing ChatMessage fields from content string input with zero TS errors", async () => {
+    const typesNode = {
+      nodeId: "types_chat",
+      type: "types",
+      data: {
+        types: [
+          {
+            id: "type_chat_msg",
+            name: "ChatMessage",
+            fields: [
+              { name: "id", type: "string", required: true },
+              { name: "role", type: '"user" | "assistant" | "system"', required: true },
+              { name: "content", type: "string", required: true },
+              { name: "timestamp", type: "string", required: true },
+              { name: "streaming", type: "boolean", required: false },
+            ],
+          },
+        ],
+      },
+    };
+    const storeNode = {
+      nodeId: "store_chat_payload",
+      type: "state_store",
+      data: {
+        fields: [
+          {
+            id: "f_msgs",
+            name: "messages",
+            type: "ChatMessage[]",
+            isArray: true,
+            reducerActions: ["addUserMessage", "appendUserMessage", "addAssistantMessage", "reset", "clear"],
+            reducerInputFields: [{ name: "content", type: "string", required: true }],
+            customReducerCode: `(prev, next) => {
+  const list = Array.isArray(prev) ? prev : [];
+  const hasObjNext = typeof next === "object" && next !== null && !Array.isArray(next);
+  const action = Array.isArray(next) ? "set" : (hasObjNext && "action" in next ? next.action : undefined);
+  const payloadObj =
+    hasObjNext && "payload" in next && typeof next.payload === "object" && next.payload !== null && !Array.isArray(next.payload)
+      ? next.payload
+      : (hasObjNext ? next : undefined);
+  if (action === "addUserMessage" || action === "appendUserMessage") {
+    const content = payloadObj && "content" in payloadObj && typeof payloadObj.content === "string" ? payloadObj.content : "";
+    if (!content) return list;
+    return [...list, { id: "msg_" + list.length, role: "user", content, timestamp: new Date().toISOString(), streaming: false }];
+  }
+  if (action === "addAssistantMessage") {
+    const content = payloadObj && "content" in payloadObj && typeof payloadObj.content === "string" ? payloadObj.content : "";
+    if (!content) return list;
+    return [...list, { id: "msg_" + list.length, role: "assistant", content, timestamp: new Date().toISOString(), streaming: false }];
+  }
+  if (action === "reset" || action === "clear") return [];
+  return list;
+}`,
+          },
+        ],
+      },
+    };
+
+    const diagnostics = await checkNodeReducersAndHooksWithTsc([storeNode], [storeNode, typesNode]);
+    expect(diagnostics["store_chat_payload"]).toBeUndefined();
+  });
 });
 
 describe("checkWebPagesWithTsc", () => {
