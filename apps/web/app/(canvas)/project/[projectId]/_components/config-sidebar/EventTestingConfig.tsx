@@ -484,6 +484,7 @@ export const EventTestingConfig: React.FC<EventTestingConfigProps> = ({
               response={response}
               isExecutionFinished={isExecutionFinished}
               activeIndex={activeIndex}
+              canResetSimulation={simulationStatus !== "idle"}
               onClearResponse={() => {
                 setResponse(null);
                 clearSimulation();
