@@ -49,6 +49,7 @@ import {
   partitionHookCallSteps,
   collectHookCallCallbacks,
   collectHookCallbackTypeImports,
+  collectActionStepTypeImports,
   buildHooksContextInterfaceField,
   buildHooksContextType,
   renderHookCallInvocationList,
@@ -431,6 +432,10 @@ export function generateInteractiveFormEventTemplate({
     hookCallbacks,
     `${secondaryTypeImports}${typeDefs.join("\n\n")}`,
   );
+  const actionStepTypeImports = collectActionStepTypeImports(
+    actionSteps,
+    `${secondaryTypeImports}${hookTypeImports}${typeDefs.join("\n\n")}`,
+  );
 
   const apiExecutingCode = hasApiUrl
     ? renderApiCallExecutingSteps(apiStep, stepOutputMap, {
@@ -456,7 +461,7 @@ import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@workspace
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Textarea } from "@workspace/ui/components/textarea";
-${libImports}${secondaryTypeImports}${hookTypeImports}${typeDefs.join("\n\n")}
+${libImports}${secondaryTypeImports}${hookTypeImports}${actionStepTypeImports}${typeDefs.join("\n\n")}
 ${fallbackResponseTypeDecl}${secondaryFallbackTypeDecls}export interface ${componentName}ActionContext {
   onTrigger?: ${componentName}Props["onTrigger"];
   router?: { push: (href: string) => void; replace?: (href: string) => void };

@@ -1089,7 +1089,14 @@ function collectActionVariableStepLines(
         const declKind = step.declarationKind === "let" ? "let" : "const";
         const rawType = typeof step.variableDataType === "string" ? step.variableDataType.trim() : "";
         const typeAnn = rawType ? `: ${rawType}` : "";
-        lines.push(`${indent}${declKind} ${varName}${typeAnn} = ${valueExpr};`);
+        let coercedExpr = valueExpr;
+        const srcObj = step.variableSource as Record<string, unknown> | undefined;
+        if (srcObj?.kind !== "literal") {
+          if (rawType === "string") coercedExpr = `String(${valueExpr} ?? "")`;
+          else if (rawType === "number") coercedExpr = `Number(${valueExpr} ?? 0)`;
+          else if (rawType === "boolean") coercedExpr = `Boolean(${valueExpr})`;
+        }
+        lines.push(`${indent}${declKind} ${varName}${typeAnn} = ${coercedExpr};`);
       } else if (step.variableMutationKind === "array_push" || step.variableOperator === "push") {
         lines.push(`${indent}${varName}.push(${valueExpr});`);
       } else {
@@ -1326,6 +1333,7 @@ export async function checkWebPagesWithTsc(
           (typeof act.id === "string" && act.id.trim()) ||
           "action";
         const headerLines = [
+          ...typesDecls,
           `declare const bodyFields: Record<string, string | number | boolean | null | undefined>;`,
           `declare const eventTarget: Record<string, string | undefined>;`,
           `declare const routeParams: Record<string, string | string[] | undefined>;`,

@@ -44,6 +44,7 @@ import {
   partitionHookCallSteps,
   collectHookCallCallbacks,
   collectHookCallbackTypeImports,
+  collectActionStepTypeImports,
   buildHooksContextInterfaceField,
   renderHookCallInvocationList,
   resolveHookCallRequirements,
@@ -202,6 +203,10 @@ export function generateLifecycleHandlerTemplate({
   const hookTypeImports = collectHookCallbackTypeImports(
     hookCallbacks,
     typeDefs.join("\n\n"),
+  );
+  const actionStepTypeImports = collectActionStepTypeImports(
+    actionSteps,
+    `${hookTypeImports}${typeDefs.join("\n\n")}`,
   );
 
   const stepOutputMap = new Map<string, string>();
@@ -471,7 +476,7 @@ export function generateLifecycleHandlerTemplate({
 
   const code = `"use client";
 
-${storeImports}${transformerImportLines}${authImports.importStatement}${toastImportLine}${libImports}${hasApiUrl ? `import { executeApiAction } from "@/lib/api-client";\n` : ""}${hookTypeImports}
+${storeImports}${transformerImportLines}${authImports.importStatement}${toastImportLine}${libImports}${hasApiUrl ? `import { executeApiAction } from "@/lib/api-client";\n` : ""}${hookTypeImports}${actionStepTypeImports}
 ${typeDefs.join("\n\n")}${typeDefs.length > 0 ? "\n\n" : ""}${fallbackResponseTypeDecl}export interface ${componentName}ActionContext {
   router?: { push: (href: string) => void; replace?: (href: string) => void };
   routeParams?: Record<string, string | string[] | undefined>;

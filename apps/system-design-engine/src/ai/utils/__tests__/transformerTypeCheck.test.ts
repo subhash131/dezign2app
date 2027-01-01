@@ -231,7 +231,6 @@ describe("checkWebPagesWithTsc", () => {
     const pageErrors = diagnostics["page-1"] || [];
     expect(pageErrors.some((d) => d.code === 2304 && d.message.includes("msg"))).toBe(true);
     expect(pageErrors.some((d) => d.code === 2322 && d.targetLabel?.includes("handleChatSubmit"))).toBe(true);
-    expect(pageErrors.some((d) => d.code === 2304 && d.message.includes("ChatMessage"))).toBe(true);
     expect(pageErrors.some((d) => d.targetLabel?.includes("Send Guard"))).toBe(false);
   });
 });
