@@ -189,11 +189,19 @@ export const StateStoreNode = ({
       (data.fields || [])
         .filter((f) => typeof f.customReducerCode === "string" && f.customReducerCode.trim().length > 0)
         .map((f) => {
+          const cleanBase = (f.type || "string").replace(/\[\]$/, "").trim();
+          const matchedCustom = resolveCustomType({
+            availableTypes: availableCustomTypes,
+            typeName: cleanBase,
+            typeId: f.customTypeId,
+          });
           const built = buildReducerFileContent({
             reducerName: `${f.name || "field"}Reducer`,
             reducerCode: f.customReducerCode || "",
             fieldType: f.type,
             isArray: f.isArray,
+            customTypeName: matchedCustom?.name,
+            availableCustomTypes,
             packageImports: f.packageImports,
             typeImports: f.typeImports,
             reducerActions: f.reducerActions,
