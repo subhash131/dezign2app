@@ -15,6 +15,7 @@ import { LocalInput } from "../../../../../../common";
 import {
   BUILT_IN_REDUCERS,
   getSuggestedReducerCodeForChannelType,
+  getSuggestedReducerPayloadSchemaForType,
   getChannelReducerName,
   collectLangGraphAvailableTypes,
   resolveChannelTypeSchema,
@@ -298,11 +299,20 @@ export function StateChannelItem({
                 const typeId = v.replace("custom:", "");
                 const targetType = availableCustomTypes.find((t) => t.id === typeId);
                 const suggestedCode = getSuggestedReducerCodeForChannelType("object", targetType);
+                const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+                  "object",
+                  targetType,
+                  false,
+                  ch.key,
+                  suggestedCode,
+                );
                 const reducerName = `${ch.key || targetType?.name || "state"}_reducer`;
                 onUpdateField(idx, {
                   type: "object",
                   reducer: reducerName,
                   customReducerCode: suggestedCode,
+                  reducerActions: payloadSchema.reducerActions,
+                  reducerInputFields: payloadSchema.reducerInputFields,
                   customTypeId: typeId,
                   customTypeName: targetType?.name,
                   customTypeSchema: targetType,
@@ -319,6 +329,13 @@ export function StateChannelItem({
 
               if (isLangGraphChannelType(v)) {
                 const suggestedCode = getSuggestedReducerCodeForChannelType(v);
+                const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+                  v,
+                  undefined,
+                  undefined,
+                  ch.key,
+                  suggestedCode,
+                );
                 const reducerName = `${ch.key || v}_reducer`;
                 const hasMessageImports = ch.packageImports?.some(
                   (p) => p.packageName === "@langchain/core/messages",
@@ -327,6 +344,8 @@ export function StateChannelItem({
                   type: v,
                   reducer: reducerName,
                   customReducerCode: suggestedCode,
+                  reducerActions: payloadSchema.reducerActions,
+                  reducerInputFields: payloadSchema.reducerInputFields,
                   customTypeId: undefined,
                   customTypeName: undefined,
                   customTypeSchema: undefined,

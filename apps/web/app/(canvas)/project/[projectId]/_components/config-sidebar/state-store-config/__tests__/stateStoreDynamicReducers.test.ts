@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   getSuggestedReducerCodeForChannelType,
+  getSuggestedReducerPayloadSchemaForType,
   isReducerCodeCompatibleWithType,
   extractActionsFromReducerCode,
   extractActionGroupsFromReducerCode,
@@ -432,6 +433,104 @@ describe("StateStore Dynamic Reducer Generation", () => {
       const streamed = fn([], { action: "stream", delta: "Hello there!", role: "user" });
       expect(streamed[0].sender).toBe("HUMAN");
       expect(streamed[0].content).toBe("Hello there!");
+
+      // Role-specific action takes only string content and constructs full Message object in reducer body
+      const afterUser = fn([], { action: "addUserMessage", payload: { content: "Hi!" } });
+      expect(afterUser).toHaveLength(1);
+      expect(afterUser[0].sender).toBe("HUMAN");
+      expect(afterUser[0].content).toBe("Hi!");
+      expect(typeof afterUser[0].id).toBe("string");
+
+      const afterAi = fn(afterUser, { action: "addAssistantMessage", payload: { content: "Hello back!" } });
+      expect(afterAi).toHaveLength(2);
+      expect(afterAi[1].sender).toBe("AI");
+      expect(afterAi[1].content).toBe("Hello back!");
+    });
+
+    it("builds full ChatMessage fields inside reducer body from string content input and suggests content payload schema", () => {
+      const chatMessageType: CustomTypeItem = {
+        id: "type-chat-msg",
+        name: "ChatMessage",
+        kind: "interface",
+        fields: [
+          { id: "id", name: "id", type: "string", required: true },
+          {
+            id: "role",
+            name: "role",
+            type: '"user" | "assistant" | "system"',
+            enumValues: ["user", "assistant", "system"],
+            required: true,
+          },
+          { id: "content", name: "content", type: "string", required: true },
+          { id: "timestamp", name: "timestamp", type: "string", required: true },
+          { id: "streaming", name: "streaming", type: "boolean", required: false },
+        ],
+      };
+
+      const code = getSuggestedReducerCodeForChannelType("ChatMessage[]", chatMessageType, true);
+      const schema = getSuggestedReducerPayloadSchemaForType(
+        "ChatMessage[]",
+        chatMessageType,
+        true,
+        "messages",
+        code,
+      );
+      expect(schema.reducerInputFields).toEqual([
+        { name: "content", type: "string", required: true },
+      ]);
+      expect(schema.reducerActions).toEqual(
+        expect.arrayContaining([
+          "addUserMessage",
+          "addAssistantMessage",
+          "addSystemMessage",
+          "stream",
+          "update",
+          "remove",
+          "pop",
+          "set",
+          "reset",
+        ]),
+      );
+
+      const fn = new Function("return " + code)();
+      const s1 = fn([], { action: "addUserMessage", payload: { content: "What is 2+2?" } });
+      expect(s1).toHaveLength(1);
+      expect(s1[0]).toMatchObject({
+        role: "user",
+        content: "What is 2+2?",
+        streaming: false,
+      });
+      expect(typeof s1[0].id).toBe("string");
+      expect(typeof s1[0].timestamp).toBe("string");
+
+      const s2 = fn(s1, { action: "addAssistantMessage", payload: { content: "It is 4." } });
+      expect(s2).toHaveLength(2);
+      expect(s2[1]).toMatchObject({
+        role: "assistant",
+        content: "It is 4.",
+        streaming: false,
+      });
+
+      const s3 = fn(s2, { action: "addSystemMessage", payload: { content: "Calc mode." } });
+      expect(s3).toHaveLength(3);
+      expect(s3[2]).toMatchObject({
+        role: "system",
+        content: "Calc mode.",
+        streaming: false,
+      });
+
+      expect(
+        getSuggestedReducerPayloadSchemaForType(
+          "messages",
+          null,
+          true,
+          "messages",
+          "(prev, next) => addMessages(prev, next)",
+        ),
+      ).toEqual({
+        reducerActions: undefined,
+        reducerInputFields: undefined,
+      });
     });
   });
 

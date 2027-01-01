@@ -740,6 +740,7 @@ describe("state_mutation reducer action & value mapping validation", () => {
           type: "boolean",
           reducer: "isSending_reducer",
           actions: ["set", "toggle", "reset"],
+          reducerInputFields: [{ name: "value", type: "boolean", required: true }],
         },
         {
           id: "f-messages",
@@ -761,7 +762,7 @@ describe("state_mutation reducer action & value mapping validation", () => {
     },
   };
 
-  it("flags missing/unsupported reducer action and incompatible state_var or literal mappings", () => {
+  it("flags missing/unsupported reducer action and incompatible reducerInputFields mappings without forcing state variable type when reducerInputFields is omitted", () => {
     const mismatches = getActionStepTypeMismatches(
       [
         {
@@ -783,7 +784,7 @@ describe("state_mutation reducer action & value mapping validation", () => {
           stateValueSource: { kind: "literal", value: "not-a-bool" },
         },
         {
-          id: "step-msg-bad",
+          id: "step-msg-reducer-ok",
           order: 3,
           type: "state_mutation",
           stateTargetKind: "store",
@@ -809,7 +810,7 @@ describe("state_mutation reducer action & value mapping validation", () => {
 
     expect(mismatches.some((m) => m.stepId === "step-bool-bad" && m.message.includes('unsupported action "unknown_action"'))).toBe(true);
     expect(mismatches.some((m) => m.stepId === "step-bool-bad" && m.message.includes("expects boolean"))).toBe(true);
-    expect(mismatches.some((m) => m.stepId === "step-msg-bad" && m.message.includes('incompatible target type "ChatMessage[][]"'))).toBe(true);
+    expect(mismatches.some((m) => m.stepId === "step-msg-reducer-ok")).toBe(false);
     expect(mismatches.some((m) => m.stepId === "step-custom-bad" && m.message.includes('unsupported action "set"'))).toBe(true);
   });
 
@@ -926,5 +927,50 @@ describe("state_mutation reducer action & value mapping validation", () => {
         m.message.includes('missing required payload field "content"'),
       ),
     ).toBe(true);
+  });
+
+  it("does not compare reducer mutation payload against the store variable type when reducerInputFields is omitted", () => {
+    const storeWithoutPayloadSchema: BackendNode = {
+      id: "store-app",
+      type: "state_store",
+      fractionalIndex: "a0",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "useAppStore",
+        storeName: "useAppStore",
+        fields: [
+          {
+            id: "f-messages",
+            name: "messages",
+            type: "ChatMessage[]",
+            isArray: true,
+            reducer: "messages_reducer",
+            actions: ["append", "set", "reset"],
+          },
+        ],
+        actions: [{ id: "act-append-user", name: "appendUserMessage", actionType: "append", targetFieldId: "f-messages", targetFieldName: "messages" }],
+      },
+    };
+
+    const mismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "step-append-user",
+          order: 1,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-app",
+          stateKey: "messages",
+          stateActionName: "appendUserMessage",
+          stateValueSource: { kind: "state_var", sourceType: "local", stateKey: "chatInput" },
+        },
+      ],
+      [storeWithoutPayloadSchema],
+      {
+        actionName: "handleChatSubmit",
+        localHooks: [{ name: "chatInput", hookType: "useState", valueType: "string" }],
+      },
+    );
+    expect(mismatches).toEqual([]);
   });
 });

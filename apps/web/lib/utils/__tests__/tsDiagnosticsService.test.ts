@@ -8,9 +8,14 @@ import { useTransformerDiagnosticsStore } from "@/lib/stores/transformerDiagnost
 import {
   REDUCER_CODE_PRESETS,
   generateSchemaAwareReducerCode,
+  generateSchemaAwareArrayReducerCode,
   getSuggestedReducerCodeForChannelType,
+  getSuggestedReducerPayloadSchemaForType,
 } from "@/app/(canvas)/project/[projectId]/_components/backend-nodes/architecture-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
-import { DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS } from "@workspace/canvas";
+import {
+  DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+  type CustomTypeItem,
+} from "@workspace/canvas";
 
 describe("buildTransformerFileContent", () => {
   it("builds full file with headerLineCount matching inner body offset", () => {
@@ -454,7 +459,67 @@ describe("buildReducerFileContent", () => {
     const wtSf = wtProg.getSourceFile("reducer.ts")!;
     const wtDiags = ts.getPreEmitDiagnostics(wtProg, wtSf);
     expect(wtDiags).toHaveLength(0);
-  }, 20000);
+
+    // Also typecheck generated ChatMessage[] and BaseMessage[] templates with content-only reducerInputFields + reducerActions
+    const strictChatType: CustomTypeItem = {
+      id: "type-chat-strict",
+      name: "ChatMessage",
+      kind: "interface",
+      fields: [
+        { id: "id", name: "id", type: "string", required: true },
+        {
+          id: "role",
+          name: "role",
+          type: '"user" | "assistant" | "system"',
+          enumValues: ["user", "assistant", "system"],
+          required: true,
+        },
+        { id: "content", name: "content", type: "string", required: true },
+        { id: "timestamp", name: "timestamp", type: "string", required: true },
+        { id: "streaming", name: "streaming", type: "boolean", required: false },
+      ],
+    };
+    const strictChatCode = generateSchemaAwareArrayReducerCode(strictChatType);
+    const strictChatSchema = getSuggestedReducerPayloadSchemaForType(
+      "ChatMessage[]",
+      strictChatType,
+      true,
+      "messages",
+      strictChatCode,
+    );
+    check(
+      "generated ChatMessage[] with content reducerInputFields",
+      buildReducerFileContent({
+        reducerName: "messagesReducer",
+        fieldType: "ChatMessage[]",
+        isArray: true,
+        customTypeName: "ChatMessage",
+        availableCustomTypes: [strictChatType],
+        reducerCode: strictChatCode,
+        reducerActions: strictChatSchema.reducerActions,
+        reducerInputFields: strictChatSchema.reducerInputFields,
+      }),
+    );
+
+    const chatPresetSchema = getSuggestedReducerPayloadSchemaForType(
+      "messages",
+      null,
+      true,
+      "messages",
+      REDUCER_CODE_PRESETS.chat,
+    );
+    check(
+      "messages preset with content reducerInputFields",
+      buildReducerFileContent({
+        reducerName: "messagesReducer",
+        fieldType: "messages",
+        packageImports: DEFAULT_LANGGRAPH_MESSAGE_PACKAGE_IMPORTS,
+        reducerCode: REDUCER_CODE_PRESETS.chat,
+        reducerActions: chatPresetSchema.reducerActions,
+        reducerInputFields: chatPresetSchema.reducerInputFields,
+      }),
+    );
+  }, 60000);
 
   it("computes payload type dynamically from reducerInputFields without forcing variable type", () => {
     const defaultPayload = buildReducerFileContent({

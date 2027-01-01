@@ -18,6 +18,7 @@ import {
   BUILT_IN_REDUCERS,
   REDUCER_CODE_PRESETS,
   getSuggestedReducerCodeForChannelType,
+  getSuggestedReducerPayloadSchemaForType,
   generateSchemaAwareReducerCode,
   isReducerCodeCompatibleWithType,
   extractActionsFromReducerCode,
@@ -267,6 +268,13 @@ export function ChannelReducerConfig({
       }
     } else if (shouldRegenerate) {
       const suggested = getSuggestedReducerCodeForChannelType(ch.type, activeSchema);
+      const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+        ch.type,
+        activeSchema,
+        undefined,
+        ch.key,
+        suggested,
+      );
       setCustomCode(suggested);
       const newName = reducerName;
       const needsMsgImports =
@@ -277,6 +285,12 @@ export function ChannelReducerConfig({
       onUpdateField(idx, {
         reducer: newName,
         customReducerCode: suggested,
+        ...(typeChanged || ch.reducerActions === undefined
+          ? { reducerActions: payloadSchema.reducerActions }
+          : {}),
+        ...(typeChanged || ch.reducerInputFields === undefined
+          ? { reducerInputFields: payloadSchema.reducerInputFields }
+          : {}),
         ...(needsMsgImports
           ? {
               packageImports: [
@@ -330,9 +344,18 @@ export function ChannelReducerConfig({
               !ch.packageImports?.some((p) => p.packageName === def.packageName),
           )
         : [];
+      const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+        ch.type,
+        activeSchema,
+        undefined,
+        ch.key,
+        presetCode,
+      );
       onUpdateField(idx, {
         reducer: targetName,
         customReducerCode: presetCode,
+        reducerActions: payloadSchema.reducerActions,
+        reducerInputFields: payloadSchema.reducerInputFields,
         ...(missingMsgImports.length > 0
           ? {
               packageImports: [
