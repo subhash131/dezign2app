@@ -1337,7 +1337,10 @@ export const auditCanvasErrorsTool = tool(
           (!filterByNode || requestedIds.has(n.nodeId)),
       );
       if (reducerHookTargets.length > 0) {
-        const rhDiagnostics = await checkNodeReducersAndHooksWithTsc(reducerHookTargets);
+        const rhDiagnostics = await checkNodeReducersAndHooksWithTsc(
+          reducerHookTargets,
+          hydratedSnapshot.rawNodes,
+        );
         for (const [nId, diags] of Object.entries(rhDiagnostics)) {
           for (const d of diags) {
             const targetPrefix = d.targetLabel ? `${d.targetLabel} ` : "";

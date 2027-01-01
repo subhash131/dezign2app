@@ -138,6 +138,46 @@ describe("checkNodeReducersAndHooksWithTsc", () => {
     expect(diagnostics["store_restricted"]).toBeDefined();
     expect(diagnostics["store_restricted"]!.some((d) => d.code === 2367)).toBe(true);
   });
+
+  it("uses TypesNode interface definitions for custom array reducer fields when allNodes is provided", async () => {
+    const typesNode = {
+      nodeId: "types_chat",
+      type: "types",
+      data: {
+        types: [
+          {
+            name: "ChatMessage",
+            fields: [
+              { name: "id", type: "string", required: true },
+              { name: "role", type: "string", required: true },
+              { name: "content", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+    };
+    const storeNode = {
+      nodeId: "store_chat",
+      type: "state_store",
+      data: {
+        fields: [
+          {
+            id: "f_msgs",
+            name: "messages",
+            type: "ChatMessage",
+            isArray: true,
+            customReducerCode: `(prev, next) => {
+  const list = Array.isArray(prev) ? prev : [];
+  return [...list, { id: "1", role: "user", content: "hi" }];
+}`,
+          },
+        ],
+      },
+    };
+
+    const diagnostics = await checkNodeReducersAndHooksWithTsc([storeNode], [storeNode, typesNode]);
+    expect(diagnostics["store_chat"]).toBeUndefined();
+  });
 });
 
 describe("checkWebPagesWithTsc", () => {
