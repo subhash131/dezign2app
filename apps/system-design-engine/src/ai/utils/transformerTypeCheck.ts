@@ -862,3 +862,496 @@ export async function checkNodeReducersAndHooksWithTsc(
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+interface TscSnippetInput {
+  nodeId: string;
+  targetLabel: string;
+  fileName: string;
+  fullFileContent: string;
+  headerLineCount: number;
+}
+
+async function runTscOnSnippets(
+  snippets: TscSnippetInput[],
+  prefix: string,
+): Promise<Record<string, TransformerTsDiagnostic[]>> {
+  if (snippets.length === 0) return {};
+  const tscBin = await resolveTscBin();
+  if (!tscBin) return {};
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  const results: Record<string, TransformerTsDiagnostic[]> = {};
+  const fileToMeta = new Map<
+    string,
+    { nodeId: string; targetLabel: string; headerLineCount: number }
+  >();
+
+  try {
+    for (const s of snippets) {
+      fileToMeta.set(s.fileName, {
+        nodeId: s.nodeId,
+        targetLabel: s.targetLabel,
+        headerLineCount: s.headerLineCount,
+      });
+      await fs.writeFile(path.join(tmpDir, s.fileName), s.fullFileContent, "utf8");
+    }
+
+    await fs.writeFile(
+      path.join(tmpDir, "tsconfig.json"),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            target: "ES2022",
+            module: "NodeNext",
+            moduleResolution: "NodeNext",
+            strict: true,
+            noUncheckedIndexedAccess: true,
+            esModuleInterop: true,
+            isolatedModules: true,
+            skipLibCheck: true,
+            noEmit: true,
+          },
+          include: ["./*.ts"],
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    let output = "";
+    try {
+      const res = await execFileAsync(
+        process.execPath,
+        [tscBin, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"],
+        { cwd: tmpDir, timeout: 10000 },
+      );
+      output = `${res.stdout || ""}\n${res.stderr || ""}`;
+    } catch (err: unknown) {
+      const execErr = err as { stdout?: string; stderr?: string };
+      output = `${execErr.stdout || ""}\n${execErr.stderr || ""}`;
+    }
+
+    const diagRegex = /^(.+?\.ts)\((\d+),(\d+)\):\s+error\s+TS(\d+):\s+(.+)$/gm;
+    let match: RegExpExecArray | null;
+    while ((match = diagRegex.exec(output)) !== null) {
+      const [, rawFile, lineStr, colStr, codeStr, message] = match;
+      if (!rawFile || !lineStr || !colStr || !codeStr || !message) continue;
+      const meta = fileToMeta.get(path.basename(rawFile));
+      if (!meta) continue;
+      const code = Number(codeStr);
+      const line = Number(lineStr);
+      const list = results[meta.nodeId] || [];
+      list.push({
+        code,
+        message: message.trim(),
+        line,
+        bodyLine: Math.max(1, line - meta.headerLineCount),
+        column: Number(colStr),
+        targetLabel: meta.targetLabel,
+      });
+      results[meta.nodeId] = list;
+    }
+
+    return results;
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+function mapStoreOrHookTsType(rawType?: string, isArray?: boolean): string {
+  const t = (rawType || "").trim();
+  if (!t) return isArray ? "unknown[]" : "unknown";
+  const lower = t.toLowerCase();
+  let base = t;
+  if (lower === "array") return "unknown[]";
+  if (lower === "object" || lower === "json") base = "Record<string, unknown>";
+  if (isArray && !base.endsWith("[]")) return `${base}[]`;
+  return base;
+}
+
+function buildTypesNodeAmbientDecls(allNodes: TransformerNodeLike[]): string[] {
+  const decls: string[] = [];
+  for (const n of allNodes) {
+    if (n.type !== "types") continue;
+    const typesArr = Array.isArray(n.data?.types)
+      ? (n.data.types as Array<Record<string, unknown>>)
+      : [];
+    for (const t of typesArr) {
+      const name = typeof t.name === "string" ? t.name.trim() : "";
+      if (!name || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) continue;
+      const fields = Array.isArray(t.fields)
+        ? (t.fields as Array<{ name?: string; type?: string; required?: boolean }>)
+        : [];
+      if (fields.length > 0) {
+        decls.push(`interface ${name} {\n${formatInterfaceFields(fields)}\n}`);
+      } else {
+        decls.push(`type ${name} = Record<string, unknown>;`);
+      }
+    }
+  }
+  return decls;
+}
+
+function resolveActionFieldSourceExpr(
+  source: Record<string, unknown> | undefined,
+  stepOutputMap: Map<string, string>,
+  hasApiCall: boolean,
+): string {
+  if (!source || typeof source !== "object") return "undefined";
+  const kind = typeof source.kind === "string" ? source.kind : "";
+  switch (kind) {
+    case "literal":
+      return JSON.stringify(source.value ?? "");
+    case "state_var": {
+      const storeName = typeof source.storeName === "string" ? source.storeName.trim() : "";
+      const key =
+        (typeof source.stateKey === "string" && source.stateKey.trim()) ||
+        (typeof source.fieldPath === "string" && source.fieldPath.trim()) ||
+        "";
+      if (storeName) {
+        const safeStore = toVarName(storeName);
+        return `__stores.${safeStore}.${key || "value"}`;
+      }
+      return `bodyFields?.[${JSON.stringify(key)}]`;
+    }
+    case "prev_response": {
+      const stepId = typeof source.stepId === "string" ? source.stepId : "";
+      const fieldPath = typeof source.fieldPath === "string" ? source.fieldPath : "";
+      if (stepId && stepOutputMap.has(stepId)) {
+        const varName = stepOutputMap.get(stepId) ?? "undefined";
+        return fieldPath ? `${varName}?.${fieldPath}` : varName;
+      }
+      if (hasApiCall) {
+        return fieldPath ? `resData?.${fieldPath}` : "resData";
+      }
+      return "undefined";
+    }
+    case "user_input": {
+      const fieldName = typeof source.fieldName === "string" ? source.fieldName : "";
+      return `bodyFields?.[${JSON.stringify(fieldName)}]`;
+    }
+    case "route_param": {
+      const paramName = typeof source.paramName === "string" ? source.paramName : "";
+      return `routeParams?.[${JSON.stringify(paramName)}]`;
+    }
+    case "query_param":
+      return `""`;
+    case "event_target": {
+      const ref = typeof source.targetRef === "string" && source.targetRef ? source.targetRef : "currentTarget";
+      const prop = typeof source.propPath === "string" && source.propPath.trim() ? source.propPath.trim() : "value";
+      return `eventTarget?.[${JSON.stringify(`${ref}.${prop}`)}]`;
+    }
+    case "session_storage":
+    case "local_storage":
+      return `(null as string | null)`;
+    case "cookie":
+    case "auth_token":
+      return `""`;
+    case "realtime_payload": {
+      const fieldPath = typeof source.fieldPath === "string" ? source.fieldPath : "";
+      return fieldPath ? `bodyFields?.[${JSON.stringify(fieldPath)}]` : "bodyFields";
+    }
+    default:
+      return "undefined";
+  }
+}
+
+function collectActionVariableStepLines(
+  steps: Array<Record<string, unknown>>,
+  stepOutputMap: Map<string, string>,
+  hasApiCall: boolean,
+  indent = "  ",
+): { lines: string[]; hasVariableSteps: boolean } {
+  const lines: string[] = [];
+  let hasVariableSteps = false;
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    if (!step) continue;
+    const stepType = typeof step.type === "string" ? step.type : "";
+    if (stepType === "api_call") hasApiCall = true;
+
+    if (stepType === "variable") {
+      hasVariableSteps = true;
+      const rawOut = typeof step.outputVariable === "string" ? step.outputVariable : "";
+      const varName = toVarName(rawOut || `var${i + 1}`);
+      if (typeof step.id === "string" && step.id) stepOutputMap.set(step.id, varName);
+      if (rawOut) stepOutputMap.set(rawOut, varName);
+
+      const valueExpr = resolveActionFieldSourceExpr(
+        step.variableSource as Record<string, unknown> | undefined,
+        stepOutputMap,
+        hasApiCall,
+      );
+      const op = typeof step.variableOperation === "string" ? step.variableOperation : "declare";
+      if (op === "declare") {
+        const declKind = step.declarationKind === "let" ? "let" : "const";
+        const rawType = typeof step.variableDataType === "string" ? step.variableDataType.trim() : "";
+        const typeAnn = rawType ? `: ${rawType}` : "";
+        let coercedExpr = valueExpr;
+        const srcObj = step.variableSource as Record<string, unknown> | undefined;
+        if (srcObj?.kind !== "literal") {
+          if (rawType === "string") coercedExpr = `String(${valueExpr} ?? "")`;
+          else if (rawType === "number") coercedExpr = `Number(${valueExpr} ?? 0)`;
+          else if (rawType === "boolean") coercedExpr = `Boolean(${valueExpr})`;
+        }
+        lines.push(`${indent}${declKind} ${varName}${typeAnn} = ${coercedExpr};`);
+      } else if (step.variableMutationKind === "array_push" || step.variableOperator === "push") {
+        lines.push(`${indent}${varName}.push(${valueExpr});`);
+      } else {
+        const propPath = typeof step.variablePropertyPath === "string" ? step.variablePropertyPath.trim() : "";
+        const target = step.variableMutationKind === "property" && propPath ? `${varName}.${propPath}` : varName;
+        const mutOp = typeof step.variableOperator === "string" && step.variableOperator ? step.variableOperator : "=";
+        lines.push(`${indent}${target} ${mutOp} ${valueExpr};`);
+      }
+      continue;
+    }
+
+    if (stepType === "condition") {
+      const thenSteps = Array.isArray(step.thenSteps) ? (step.thenSteps as Array<Record<string, unknown>>) : [];
+      const elseSteps = Array.isArray(step.elseSteps) ? (step.elseSteps as Array<Record<string, unknown>>) : [];
+      const thenRes = collectActionVariableStepLines(thenSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `);
+      const elseRes = collectActionVariableStepLines(elseSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `);
+      if (thenRes.hasVariableSteps || elseRes.hasVariableSteps) {
+        hasVariableSteps = true;
+        lines.push(`${indent}if (Boolean(true)) {`);
+        lines.push(...thenRes.lines);
+        if (elseRes.lines.length > 0) {
+          lines.push(`${indent}} else {`);
+          lines.push(...elseRes.lines);
+        }
+        lines.push(`${indent}}`);
+      }
+      continue;
+    }
+
+    if (stepType === "try_catch") {
+      const trySteps = Array.isArray(step.trySteps) ? (step.trySteps as Array<Record<string, unknown>>) : [];
+      const catchSteps = Array.isArray(step.catchSteps) ? (step.catchSteps as Array<Record<string, unknown>>) : [];
+      const tryRes = collectActionVariableStepLines(trySteps, new Map(stepOutputMap), hasApiCall, `${indent}  `);
+      const catchRes = collectActionVariableStepLines(catchSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `);
+      if (tryRes.hasVariableSteps || catchRes.hasVariableSteps) {
+        hasVariableSteps = true;
+        lines.push(`${indent}try {`);
+        lines.push(...tryRes.lines);
+        lines.push(`${indent}} catch {`);
+        lines.push(...catchRes.lines);
+        lines.push(`${indent}}`);
+      }
+      continue;
+    }
+
+    if (stepType === "loop") {
+      const loopSteps = Array.isArray(step.loopSteps) ? (step.loopSteps as Array<Record<string, unknown>>) : [];
+      const loopRes = collectActionVariableStepLines(loopSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `);
+      if (loopRes.hasVariableSteps) {
+        hasVariableSteps = true;
+        lines.push(`${indent}{`);
+        lines.push(...loopRes.lines);
+        lines.push(`${indent}}`);
+      }
+    }
+  }
+
+  return { lines, hasVariableSteps };
+}
+
+/**
+ * Type-checks `webPage` `visibilityRule` expressions (as emitted in `useStudioPageViewController`)
+ * and `actionSteps` `variable` steps (as emitted in `*Action.tsx`) using `tsc --noEmit`.
+ */
+export async function checkWebPagesWithTsc(
+  webPageNodes: TransformerNodeLike[],
+  allNodes: TransformerNodeLike[],
+): Promise<Record<string, TransformerTsDiagnostic[]>> {
+  if (webPageNodes.length === 0) return {};
+
+  const storeFieldTypes = new Map<string, string>();
+  const storeVarDecls: string[] = [];
+  for (const n of allNodes) {
+    if (n.type !== "state_store") continue;
+    const storeName = typeof n.data?.storeName === "string" ? n.data.storeName.trim() : "";
+    const fields = Array.isArray(n.data?.fields)
+      ? (n.data.fields as Array<Record<string, unknown>>)
+      : [];
+    const fieldProps: string[] = [];
+    for (const f of fields) {
+      const fName = typeof f.name === "string" ? f.name.trim() : "";
+      const fId = typeof f.id === "string" ? f.id.trim() : "";
+      const tsType = mapStoreOrHookTsType(
+        typeof f.type === "string" ? f.type : undefined,
+        Boolean(f.isArray),
+      );
+      if (fName) {
+        storeFieldTypes.set(`${n.nodeId}:${fName}`, tsType);
+        fieldProps.push(`${fName}: unknown;`);
+      }
+      if (fId) storeFieldTypes.set(`${n.nodeId}:${fId}`, tsType);
+    }
+    if (storeName) {
+      storeVarDecls.push(`${toVarName(storeName)}: { ${fieldProps.join(" ")} };`);
+    }
+  }
+
+  const typesDecls = buildTypesNodeAmbientDecls(allNodes);
+  const snippets: TscSnippetInput[] = [];
+  let snippetIdx = 0;
+
+  for (const page of webPageNodes) {
+    if (page.type !== "webPage") continue;
+    const data = (page.data || {}) as Record<string, unknown>;
+    const sections = Array.isArray(data.sections)
+      ? (data.sections as Array<Record<string, unknown>>)
+      : [];
+    const pageLocalHooks = Array.isArray(data.localHooks)
+      ? (data.localHooks as Array<Record<string, unknown>>)
+      : [];
+
+    // 1. Collect controller-scope variables for visibilityRule expressions
+    const controllerDecls = new Map<string, string>();
+    for (const h of pageLocalHooks) {
+      const name = typeof h.name === "string" ? h.name.trim() : "";
+      if (name && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) {
+        controllerDecls.set(
+          name,
+          mapStoreOrHookTsType(typeof h.valueType === "string" ? h.valueType : undefined),
+        );
+      }
+    }
+    for (const sec of sections) {
+      const secHooks = Array.isArray(sec.localHooks)
+        ? (sec.localHooks as Array<Record<string, unknown>>)
+        : [];
+      for (const h of secHooks) {
+        const name = typeof h.name === "string" ? h.name.trim() : "";
+        if (name && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) {
+          controllerDecls.set(
+            name,
+            mapStoreOrHookTsType(typeof h.valueType === "string" ? h.valueType : undefined),
+          );
+        }
+      }
+      const stateObjs = Array.isArray(sec.stateObjects)
+        ? (sec.stateObjects as Array<Record<string, unknown>>)
+        : [];
+      for (const st of stateObjs) {
+        const name = typeof st.name === "string" ? st.name.trim() : "";
+        if (!name || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) continue;
+        const storeId =
+          (typeof st.storeNodeId === "string" && st.storeNodeId) ||
+          (typeof st.storeId === "string" && st.storeId) ||
+          "";
+        const fieldId =
+          (typeof st.storeFieldId === "string" && st.storeFieldId) ||
+          (typeof st.fieldId === "string" && st.fieldId) ||
+          "";
+        const resolvedType =
+          (storeId && fieldId && storeFieldTypes.get(`${storeId}:${fieldId}`)) ||
+          (storeId && storeFieldTypes.get(`${storeId}:${name}`)) ||
+          mapStoreOrHookTsType(
+            typeof st.type === "string"
+              ? st.type
+              : typeof st.dataType === "string"
+                ? st.dataType
+                : undefined,
+          );
+        controllerDecls.set(name, resolvedType);
+      }
+    }
+
+    const seenVisRules = new Set<string>();
+    const addVisibilityRule = (label: string, rule: unknown) => {
+      if (!rule || typeof rule !== "object") return;
+      const vr = rule as Record<string, unknown>;
+      if (vr.mode !== "expression") return;
+      const expr = typeof vr.expression === "string" ? vr.expression.trim() : "";
+      if (!expr) return;
+      const dedupeKey = `${label}::${expr}`;
+      if (seenVisRules.has(dedupeKey)) return;
+      seenVisRules.add(dedupeKey);
+
+      const headerLines: string[] = [
+        ...typesDecls,
+        ...Array.from(controllerDecls.entries()).map(
+          ([vName, vType]) => `declare const ${vName}: ${vType};`,
+        ),
+      ];
+      const header = headerLines.length > 0 ? `${headerLines.join("\n")}\n` : "";
+      const headerLineCount = header ? header.split("\n").length - 1 : 0;
+      snippets.push({
+        nodeId: page.nodeId,
+        targetLabel: `component "${label}" visibilityRule`,
+        fileName: `wp_vis_${snippetIdx++}.ts`,
+        fullFileContent: `${header}const __vis = Boolean(${expr});\n`,
+        headerLineCount,
+      });
+    };
+
+    const walkElements = (items: unknown[]) => {
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        const el = item as Record<string, unknown>;
+        const label =
+          (typeof el.name === "string" && el.name) ||
+          (typeof el.label === "string" && el.label) ||
+          (typeof el.id === "string" && el.id) ||
+          "element";
+        addVisibilityRule(label, el.visibilityRule);
+        if (Array.isArray(el.elements)) walkElements(el.elements);
+        if (Array.isArray(el.children)) walkElements(el.children);
+        if (el.slots && typeof el.slots === "object") {
+          walkElements(Object.values(el.slots as Record<string, unknown>));
+        }
+      }
+    };
+
+    for (const sec of sections) {
+      if (Array.isArray(sec.componentBindings)) {
+        walkElements(sec.componentBindings);
+      }
+    }
+    if (Array.isArray(data.studioNodes)) {
+      walkElements(data.studioNodes);
+    }
+
+    // 2. Check actionSteps variable declarations/assignments (matching *Action.tsx)
+    for (const sec of sections) {
+      const actions = Array.isArray(sec.actions)
+        ? (sec.actions as Array<Record<string, unknown>>)
+        : [];
+      for (const act of actions) {
+        const actionSteps = Array.isArray(act.actionSteps)
+          ? (act.actionSteps as Array<Record<string, unknown>>)
+          : [];
+        if (actionSteps.length === 0) continue;
+        const compiled = collectActionVariableStepLines(actionSteps, new Map(), false);
+        if (!compiled.hasVariableSteps) continue;
+
+        const actionName =
+          (typeof act.name === "string" && act.name.trim()) ||
+          (typeof act.id === "string" && act.id.trim()) ||
+          "action";
+        const headerLines = [
+          ...typesDecls,
+          `declare const bodyFields: Record<string, string | number | boolean | null | undefined>;`,
+          `declare const eventTarget: Record<string, string | undefined>;`,
+          `declare const routeParams: Record<string, string | string[] | undefined>;`,
+          `declare const resData: Record<string, unknown>;`,
+          `declare const __stores: { ${storeVarDecls.join(" ")} };`,
+          `async function __actionCheck() {`,
+        ];
+        const header = `${headerLines.join("\n")}\n`;
+        snippets.push({
+          nodeId: page.nodeId,
+          targetLabel: `action "${actionName}"`,
+          fileName: `wp_act_${snippetIdx++}.ts`,
+          fullFileContent: `${header}${compiled.lines.join("\n")}\n}\n`,
+          headerLineCount: headerLines.length,
+        });
+      }
+    }
+  }
+
+  return runTscOnSnippets(snippets, "sde-wp-tsc-");
+}
