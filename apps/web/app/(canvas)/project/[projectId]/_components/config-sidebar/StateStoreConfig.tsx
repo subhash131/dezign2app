@@ -26,6 +26,7 @@ import {
 import { getSupportedActionsForType } from "../backend-nodes/architecture-nodes/nodes/frontend/StateStoreNode";
 import {
   getSuggestedReducerCodeForChannelType,
+  getSuggestedReducerPayloadSchemaForType,
   getAvailableCustomTypes,
   resolveCustomType,
 } from "../backend-nodes/architecture-nodes/langgraph/langgraph-canvas/components/inspector/state-inspector/constants";
@@ -148,6 +149,8 @@ const StateStoreConfigContent: React.FC<
     }
     const newFieldId = `f-${Date.now()}`;
     const newFieldName = `field${nextNum}`;
+    const initialCode = getSuggestedReducerCodeForChannelType("string", null, false);
+    const initialSchema = getSuggestedReducerPayloadSchemaForType("string", null, false, newFieldName, initialCode);
     const newField: GlobalStoreField = {
       id: newFieldId,
       name: newFieldName,
@@ -155,7 +158,9 @@ const StateStoreConfigContent: React.FC<
       defaultValue: "",
       reducer: `${newFieldName}_reducer`,
       actions: getSupportedActionsForType("string", false),
-      customReducerCode: getSuggestedReducerCodeForChannelType("string", null, false),
+      reducerActions: initialSchema.reducerActions,
+      reducerInputFields: initialSchema.reducerInputFields,
+      customReducerCode: initialCode,
     };
     updateNode(node.id, {
       data: {
@@ -221,6 +226,21 @@ const StateStoreConfigContent: React.FC<
             matchedCustom,
             isArray,
           );
+        }
+        if (
+          (patch.type !== undefined || patch.isArray !== undefined) &&
+          patch.reducerActions === undefined &&
+          patch.reducerInputFields === undefined
+        ) {
+          const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+            res.type,
+            matchedCustom,
+            isArray,
+            res.name,
+            res.customReducerCode,
+          );
+          res.reducerActions = payloadSchema.reducerActions;
+          res.reducerInputFields = payloadSchema.reducerInputFields;
         }
         if (patch.name && (!f.reducer || f.reducer === `${f.name}_reducer` || f.reducer.endsWith("_reducer"))) {
           res.reducer = `${patch.name.trim() || "state"}_reducer`;

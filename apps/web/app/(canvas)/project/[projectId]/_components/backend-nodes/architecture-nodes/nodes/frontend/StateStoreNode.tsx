@@ -50,6 +50,7 @@ import {
 import { TypeCombobox } from "../../../../config-sidebar/TypeCombobox";
 import {
   getSuggestedReducerCodeForChannelType,
+  getSuggestedReducerPayloadSchemaForType,
   isReducerCodeCompatibleWithType,
   getAvailableCustomTypes,
   resolveCustomType,
@@ -315,6 +316,13 @@ export const StateStoreNode = ({
     const newFieldName = `field${nextNum}`;
     const defaultActions = getSupportedActionsForType("string", false);
     const initialReducerCode = getSuggestedReducerCodeForChannelType("string", null, false);
+    const initialPayloadSchema = getSuggestedReducerPayloadSchemaForType(
+      "string",
+      null,
+      false,
+      newFieldName,
+      initialReducerCode,
+    );
     const newField: GlobalStoreField = {
       id: newFieldId,
       name: newFieldName,
@@ -322,6 +330,8 @@ export const StateStoreNode = ({
       defaultValue: "",
       reducer: `${newFieldName}_reducer`,
       actions: defaultActions,
+      reducerActions: initialPayloadSchema.reducerActions,
+      reducerInputFields: initialPayloadSchema.reducerInputFields,
       customReducerCode: initialReducerCode,
     };
     updateNode(id, {
@@ -362,6 +372,21 @@ export const StateStoreNode = ({
           matchedCustom,
           isArray,
         );
+      }
+      if (
+        (patch.type !== undefined || patch.isArray !== undefined) &&
+        patch.reducerActions === undefined &&
+        patch.reducerInputFields === undefined
+      ) {
+        const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+          updated.type,
+          matchedCustom,
+          isArray,
+          updated.name,
+          updated.customReducerCode,
+        );
+        updated.reducerActions = payloadSchema.reducerActions;
+        updated.reducerInputFields = payloadSchema.reducerInputFields;
       }
       if (patch.name && (!f.reducer || f.reducer === `${f.name}_reducer` || f.reducer.endsWith("_reducer"))) {
         updated.reducer = `${patch.name.trim() || "state"}_reducer`;
@@ -597,10 +622,19 @@ export const StateStoreNode = ({
       if (isMissingCode || isMismatched || isSchemaMismatch || isArrayWithObjectReducer || isSenderEnumMismatch || hasActionsMismatch || hasLegacySetterMutate) {
         needsUpdate = true;
         const generated = getSuggestedReducerCodeForChannelType(f.type, matchedCustom, isArray);
+        const payloadSchema = getSuggestedReducerPayloadSchemaForType(
+          f.type,
+          matchedCustom,
+          isArray,
+          f.name,
+          generated,
+        );
         return {
           ...f,
           customReducerCode: generated,
           actions: expectedActions,
+          ...(f.reducerActions === undefined ? { reducerActions: payloadSchema.reducerActions } : {}),
+          ...(f.reducerInputFields === undefined ? { reducerInputFields: payloadSchema.reducerInputFields } : {}),
           defaultValue: isArray && (f.defaultValue === "" || f.defaultValue === null || f.defaultValue === undefined) ? [] : f.defaultValue,
           customTypeId: matchedCustom?.id || f.customTypeId,
         };

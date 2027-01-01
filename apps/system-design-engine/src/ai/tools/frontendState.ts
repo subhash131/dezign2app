@@ -145,7 +145,7 @@ export const upsertStateStoreTool = tool(
                 id: imp.id || generateCanvasId("pkgimp"),
               })),
             }
-          : {}),
+          : { packageImports: undefined }),
         ...(Array.isArray(f.typeImports) ? { typeImports: f.typeImports } : {}),
       };
     });
