@@ -3,7 +3,11 @@ import { Info, Code2, FileCode, Copy, Check, RotateCcw } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
 import { Button } from "@workspace/ui/components/button";
 import { LocalTextarea } from "../../../backend-nodes/architecture-nodes/shared";
-import { LogicMode, ConnectedDbItem } from "../types";
+import {
+  LogicMode,
+  ConnectedDbItem,
+  BusinessLogicContextType,
+} from "../types";
 import { toPascalCase, toVarName } from "../utils";
 import { formatPackageImportStatement } from "@/lib/utils/packageExportsRegistry";
 import { useTypeScriptDiagnostics } from "../hooks/useTypeScriptDiagnostics";
@@ -26,7 +30,7 @@ interface LogicInputSectionProps {
   inputSchema?: Array<{ name: string; type: string; required?: boolean }>;
   returnSchema?: Array<{ name: string; type: string; required?: boolean }>;
   onResetContext?: () => void;
-  contextType?: "endpoint" | "db_operation" | "transformer" | "langgraph";
+  contextType?: BusinessLogicContextType;
   dbType?: string;
   connectedDatabases?: ConnectedDbItem[];
   importedTransformers?: import("../types").ImportedTransformerItem[];

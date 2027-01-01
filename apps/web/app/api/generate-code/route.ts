@@ -8,8 +8,12 @@ import type { AiUsageFeature } from "@workspace/backend/ai/usageUtils";
 import {
   generateSyncedEndpointCode,
   generateSyncedDbOperationCode,
+  generateSyncedAuthHookCode,
+  generateSyncedMiddlewareCode,
+  generateSyncedLangGraphHookCode,
   type GenerateEndpointCodeParams,
 } from "@/app/(canvas)/project/[projectId]/_components/shared/business-logic-block/generator";
+import { generateDefaultTransformerCode } from "@/lib/utils/transformerCodeGenerator";
 
 export interface GenerateCodeRequestBody extends GenerateEndpointCodeParams {
   projectId?: string;
@@ -410,6 +414,201 @@ ${promptText || `Implement standard ${opKind} query for table ${tableName}`}
   });
 }
 
+async function generateTransformerCodeWithGroq(
+  body: GenerateCodeRequestBody,
+  token?: string,
+): Promise<string | null> {
+  const fnName = body.functionName || "transformData";
+  const inputFields = (body.inputSchema || []).filter((f) => f?.name);
+  const returnFields = (body.returnSchema || []).filter((f) => f?.name);
+  const pkgLines = (body.packageImports || [])
+    .filter((p) => p?.packageName && !p.isTypeOnly)
+    .map((p) => {
+      const syms = [
+        p.defaultImport,
+        p.namespaceImport,
+        ...(p.namedImports || []),
+      ].filter(Boolean);
+      return `- "${p.packageName}": [${syms.join(", ") || "imported"}]`;
+    });
+  const trLines = (body.importedTransformers || []).map(
+    (t) =>
+      `- ${t.isAsync ? "async " : ""}${t.name}(${t.inputSignature || ""}): ${t.outputSignature || "Record<string, unknown>"}`,
+  );
+
+  const systemPrompt = `You are an expert TypeScript engineer writing the inner body of a pure data transformation function "${fnName}".
+
+Function Signature (already wrapped around your output):
+export ${body.isAsync ? "async " : ""}function ${fnName}(${
+    inputFields.length > 0
+      ? `{ ${inputFields.map((f) => f.name).join(", ")} }: ${body.inputTypeName || "Input"}`
+      : ""
+  }): ${body.isAsync ? `Promise<${body.outputTypeName || "Output"}>` : body.outputTypeName || "Output"} {
+  // <-- YOUR CODE GOES HERE -->
+}
+
+Input Parameters (already destructured in scope):
+${inputFields.length > 0 ? inputFields.map((f) => `- ${f.name}${f.required === false ? "?" : ""}: ${f.type || "string"}${f.description ? ` (${f.description})` : ""}`).join("\n") : "- None"}
+
+Expected Return Object Fields:
+${returnFields.length > 0 ? returnFields.map((f) => `- ${f.name}${f.required === false ? "?" : ""}: ${f.type || "string"}${f.description ? ` (${f.description})` : ""}`).join("\n") : "- Return an object with meaningful typed keys matching the specification"}
+
+Available Package Imports (already imported at top of file):
+${pkgLines.length > 0 ? pkgLines.join("\n") : "- None"}
+
+Available Imported Transformers (already imported at top of file):
+${trLines.length > 0 ? trLines.join("\n") : "- None"}
+
+Natural Language Specification:
+${body.prompt?.trim() || "Transform the input fields cleanly into the expected return object."}
+
+Strict Rules:
+- Output ONLY the inner function body statements.
+- Do NOT include \`export function\`, \`import\` statements, outer \`{\` / \`}\` braces, or markdown code fences.
+- Do NOT invent undeclared variables; use only the destructured input fields, imported symbols, and standard TypeScript/JS APIs.
+- Always end with a \`return { ... };\` statement matching the expected return shape.`;
+
+  return invokeDirectGroqCodeGen({
+    systemPrompt,
+    userPrompt: `Generate the TypeScript inner function body for transformer "${fnName}".`,
+    feature: "code_generator",
+    operation: "generate_transformer_code",
+    token,
+    projectId: body.projectId,
+    nodeId: body.nodeId,
+    logPrefix: "Invoking Groq SDK for Transformer",
+  });
+}
+
+async function generateAuthHookCodeWithGroq(
+  body: GenerateCodeRequestBody,
+  token?: string,
+): Promise<string | null> {
+  const hook = body.authHook;
+  const hookType = hook?.hookType || "endpoint";
+  const phase = hook?.phase || "after";
+
+  const systemPrompt =
+    hookType === "endpoint"
+      ? `You are an expert TypeScript engineer writing Better Auth v1.6 endpoint middleware logic inside \`createAuthMiddleware(async (ctx) => { ... })\`.
+
+Target Endpoint Path: ${hook?.event || "/sign-up"}
+Hook Phase: hooks.${phase}
+Natural Language Requirement:
+${body.prompt?.trim() || `Implement ${phase} middleware logic for ${hook?.event || "/sign-up"}`}
+
+Context Available in Scope:
+- \`ctx.path\`, \`ctx.body\`, \`ctx.headers\`, \`ctx.request\`
+- \`ctx.context.newSession\`, \`ctx.context.returned\`, \`ctx.context.runInBackground(async () => { ... })\`
+- \`APIError\` from "better-auth/api"
+
+Strict Rules:
+- Output ONLY the inner TypeScript statements to execute inside the \`if (ctx.path === "${hook?.event || "/sign-up"}") { ... }\` branch.
+- Do NOT include \`createAuthMiddleware\`, imports, or markdown code fences.`
+      : `You are an expert TypeScript engineer writing a Better Auth v1.6 \`databaseHooks\` handler for \`databaseHooks.${hook?.model || "user"}.${hook?.operation || "create"}.${phase}\`.
+
+Target Model: ${hook?.model || "user"}
+Operation: ${hook?.operation || "create"}
+Phase: ${phase}
+Model Columns:
+${hook?.modelColumns && hook.modelColumns.length > 0 ? hook.modelColumns.map((c) => `- ${c.name}: ${c.type || "string"}`).join("\n") : "- standard Better Auth model fields (id, email, name, etc.)"}
+
+Natural Language Requirement:
+${body.prompt?.trim() || `Implement ${phase} ${hook?.operation || "create"} hook for ${hook?.model || "user"}`}
+
+Strict Rules:
+- Output ONLY a single TypeScript arrow function: \`async (${hook?.model || "user"}, ctx) => {\n  ...\n}\`
+- In \`before\` hooks: return \`{ data: { ...${hook?.model || "user"}, ... } }\` or \`false\`.
+- Do NOT include \`import\` statements, property keys (\`${phase}:\`), or markdown code fences.`;
+
+  return invokeDirectGroqCodeGen({
+    systemPrompt,
+    userPrompt:
+      hookType === "endpoint"
+        ? `Generate the Better Auth endpoint ${phase} hook body for ${hook?.event || "/sign-up"}.`
+        : `Generate the Better Auth database hook arrow function for ${hook?.model || "user"}.${hook?.operation || "create"}.${phase}.`,
+    feature: "code_generator",
+    operation: "generate_auth_hook_code",
+    token,
+    projectId: body.projectId,
+    nodeId: body.nodeId,
+    logPrefix: "Invoking Groq SDK for Auth Hook",
+  });
+}
+
+async function generateMiddlewareCodeWithGroq(
+  body: GenerateCodeRequestBody,
+  token?: string,
+): Promise<string | null> {
+  const systemPrompt = `You are an expert TypeScript engineer writing custom LangGraph agent middleware body code for "${body.middlewareName || "CustomMiddleware"}".
+
+Available Variables in Scope:
+- \`request\`: the incoming model/tool request object
+- \`state\`: the current LangGraph agent state
+- \`next\`: \`() => Promise<any>\` function to invoke the next step/model and get \`response\`
+
+Natural Language Specification:
+${body.prompt?.trim() || "Log the request, execute next(), and return the response."}
+
+Strict Rules:
+- Output ONLY the inner TypeScript body statements (no outer function wrapper, no imports, no markdown fences).
+- Always call \`const response = await next();\` (unless intentionally short-circuiting) and return \`response\`.`;
+
+  return invokeDirectGroqCodeGen({
+    systemPrompt,
+    userPrompt: `Generate the custom middleware body for "${body.middlewareName || "CustomMiddleware"}".`,
+    feature: "code_generator",
+    operation: "generate_middleware_code",
+    token,
+    projectId: body.projectId,
+    nodeId: body.nodeId,
+    logPrefix: "Invoking Groq SDK for Middleware",
+  });
+}
+
+async function generateLangGraphHookCodeWithGroq(
+  body: GenerateCodeRequestBody,
+  token?: string,
+): Promise<string | null> {
+  const phase = body.langGraphPhase || "pre_invoke";
+  const channels = (body.stateChannels || [])
+    .map((c) => `- ${c.key}: ${c.type || "string"}`)
+    .join("\n");
+
+  const systemPrompt = `You are an expert TypeScript engineer writing Express.js route handler ${
+    phase === "post_invoke" ? "post-processing" : "pre-invoke"
+  } logic around a LangGraph \`graph.invoke(state)\` call for ${body.endpointMethod || "POST"} ${body.endpointPath || "/"}.
+
+Variables Available in Scope:
+${
+  phase === "post_invoke"
+    ? "- `req`, `res`, `state`, `result` (the output returned by `await graph.invoke(state)`)"
+    : "- `req`, `res`, `state` (the mapped LangGraph input state object before `await graph.invoke(state)`)"
+}
+
+LangGraph State Channels:
+${channels || "- messages: BaseMessage[]"}
+
+Natural Language Specification:
+${body.prompt?.trim() || (phase === "post_invoke" ? "Format or filter the graph result before responding." : "Validate req.body and enrich state before invoking the graph.")}
+
+Strict Rules:
+- Output ONLY the inner TypeScript statements to paste inside the Express handler.
+- Do NOT include outer function definitions, imports, or markdown code fences.
+- Do NOT call \`graph.invoke(state)\` yourself; it runs right ${phase === "post_invoke" ? "before" : "after"} your snippet.`;
+
+  return invokeDirectGroqCodeGen({
+    systemPrompt,
+    userPrompt: `Generate the ${phase} TypeScript snippet for ${body.endpointMethod || "POST"} ${body.endpointPath || "/"}.`,
+    feature: "code_generator",
+    operation: `generate_langgraph_${phase}_code`,
+    token,
+    projectId: body.projectId,
+    nodeId: body.nodeId,
+    logPrefix: `Invoking Groq SDK for LangGraph ${phase}`,
+  });
+}
+
 export async function POST(req: NextRequest) {
   log(`[GENERATE_CODE_API] Incoming POST request to /api/generate-code`);
   try {
@@ -420,26 +619,16 @@ export async function POST(req: NextRequest) {
       Boolean(body.dbType) ||
       Boolean(body.tableSchema) ||
       Boolean(body.operation);
+    const isTransformer = body.contextType === "transformer";
+    const isAuthHook = body.contextType === "auth_hook" || Boolean(body.authHook);
+    const isMiddleware = body.contextType === "middleware";
+    const isLangGraph = body.contextType === "langgraph" || Boolean(body.langGraphPhase);
 
     log(
-      `[GENERATE_CODE_API] Request payload parsed. isDbOperation=${isDbOperation}, contextType=${body.contextType}, promptLength=${body.prompt?.length || 0}`,
+      `[GENERATE_CODE_API] Request payload parsed. contextType=${body.contextType || (isDbOperation ? "db_operation" : "endpoint")}, promptLength=${body.prompt?.length || 0}`,
     );
 
-    // Branch 1: Database operation code generation (DO NOT forward to microservice engine)
-    if (isDbOperation) {
-      log(`[GENERATE_CODE_API] Processing database operation code generation...`);
-      const dbCode = await generateDbOperationCodeWithGroq(body, token);
-      if (dbCode) {
-        return NextResponse.json({ code: dbCode, source: "groq-db" });
-      }
-
-      log(`[GENERATE_CODE_API] Falling back to deterministic DB code generator...`);
-      const fallbackDbCode = generateSyncedDbOperationCode(body);
-      log(`[GENERATE_CODE_API] Deterministic DB code generated (length=${fallbackDbCode.length} chars)`);
-      return NextResponse.json({ code: fallbackDbCode, source: "fallback-db" });
-    }
-
-    // Branch 2: Standard microservice endpoint code generation
+    // Try system-design-engine first across all context types so custom llmConfig & platform models work uniformly
     const systemDesignEngineUrl = getServerSystemDesignEngineUrl();
 
     if (systemDesignEngineUrl) {
@@ -455,7 +644,7 @@ export async function POST(req: NextRequest) {
             token,
             convexUrl: process.env.NEXT_PUBLIC_CONVEX_URL,
           }),
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(30000),
         });
 
         log(`[GENERATE_CODE_API] Engine response status: ${response.status} ${response.statusText}`);
@@ -479,17 +668,73 @@ export async function POST(req: NextRequest) {
       log(`[GENERATE_CODE_API] No system design engine URL configured in env.`);
     }
 
-    // Branch 2: Standard microservice endpoint code generation
+    // Fallback to direct Groq SDK in Next.js route handler
+    if (isDbOperation) {
+      const dbCode = await generateDbOperationCodeWithGroq(body, token);
+      if (dbCode) {
+        return NextResponse.json({ code: dbCode, source: "groq-db" });
+      }
+      const fallbackDbCode = generateSyncedDbOperationCode(body);
+      return NextResponse.json({ code: fallbackDbCode, source: "fallback-db" });
+    }
+
+    if (isTransformer) {
+      const trCode = await generateTransformerCodeWithGroq(body, token);
+      if (trCode) {
+        return NextResponse.json({ code: trCode, source: "groq-transformer" });
+      }
+      const fallbackTrCode = generateDefaultTransformerCode({
+        functionName: body.functionName,
+        prompt: body.prompt,
+        inputSchema: body.inputSchema || body.requestBody?.fields,
+        returnSchema: body.returnSchema,
+        outputTypeName: body.outputTypeName,
+        packageImports: body.packageImports,
+        importedTransformers: body.importedTransformers,
+      });
+      return NextResponse.json({ code: fallbackTrCode, source: "fallback-transformer" });
+    }
+
+    if (isAuthHook) {
+      const authCode = await generateAuthHookCodeWithGroq(body, token);
+      if (authCode) {
+        return NextResponse.json({ code: authCode, source: "groq-auth-hook" });
+      }
+      return NextResponse.json({
+        code: generateSyncedAuthHookCode(body),
+        source: "fallback-auth-hook",
+      });
+    }
+
+    if (isMiddleware) {
+      const mwCode = await generateMiddlewareCodeWithGroq(body, token);
+      if (mwCode) {
+        return NextResponse.json({ code: mwCode, source: "groq-middleware" });
+      }
+      return NextResponse.json({
+        code: generateSyncedMiddlewareCode(body),
+        source: "fallback-middleware",
+      });
+    }
+
+    if (isLangGraph) {
+      const lgCode = await generateLangGraphHookCodeWithGroq(body, token);
+      if (lgCode) {
+        return NextResponse.json({ code: lgCode, source: "groq-langgraph" });
+      }
+      return NextResponse.json({
+        code: generateSyncedLangGraphHookCode(body),
+        source: "fallback-langgraph",
+      });
+    }
+
     log(`[GENERATE_CODE_API] Attempting direct Groq endpoint generation in Next.js route handler...`);
     const aiCode = await generateCodeWithGroq(body, token);
     if (aiCode) {
       return NextResponse.json({ code: aiCode, source: "groq" });
     }
 
-    // Fallback to deterministic code generator
-    log(`[GENERATE_CODE_API] Falling back to deterministic endpoint code generator...`);
     const fallbackCode = generateSyncedEndpointCode(body);
-    log(`[GENERATE_CODE_API] Deterministic endpoint code generated (length=${fallbackCode.length} chars)`);
     return NextResponse.json({ code: fallbackCode, source: "fallback" });
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : "Internal Server Error";

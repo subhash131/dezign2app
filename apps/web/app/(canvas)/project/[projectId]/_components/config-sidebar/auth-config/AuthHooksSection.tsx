@@ -1,4 +1,6 @@
-import React from "react";
+import React, { useState } from "react";
+import { useParams } from "next/navigation";
+import { toast } from "sonner";
 import { LocalInput, LocalTextarea } from "./LocalInput";
 
 import { Button } from "@workspace/ui/components/button";
@@ -15,7 +17,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@workspace/ui/components/accordion";
-import { Sparkles, Code2, Zap, Database, Plus, Trash, Wand2 } from "lucide-react";
+import { Sparkles, Code2, Zap, Database, Plus, Trash, Loader2 } from "lucide-react";
 import {
   AuthHookConfig,
   EndpointHookConfig,
@@ -25,6 +27,7 @@ import {
 } from "@workspace/canvas";
 import { AuthConfigSectionProps } from "./types";
 import { AuthHookTsDiagnosticsBanner } from "../../shared/business-logic-block/components/TsDiagnosticsBanner";
+import { generateCodeWithAIResult } from "../../shared/business-logic-block/generator";
 
 const COMMON_ENDPOINTS = [
   { value: "/sign-up", label: "/sign-up" },
@@ -53,33 +56,80 @@ function isDbOperation(val: string): val is "create" | "update" | "delete" {
   return val === "create" || val === "update" || val === "delete";
 }
 
-function generateCodeFromPrompt(hook: AuthHookConfig): string {
-  if (hook.hookType === "endpoint") {
-    const path = hook.event || "/sign-up";
-    const promptComment = hook.prompt ? `// ${hook.prompt}\n  ` : "";
-    if (hook.phase === "before") {
-      return `if (ctx.path === "${path}") {\n  ${promptComment}if (!ctx.body) {\n    throw new APIError("BAD_REQUEST", { message: "Invalid payload" });\n  }\n}`;
-    } else {
-      return `if (ctx.path === "${path}") {\n  ${promptComment}const newSession = ctx.context.newSession;\n  if (newSession) {\n    ctx.context.runInBackground(async () => {\n      // Execute background side-effects\n    });\n  }\n}`;
-    }
-  } else {
-    const model = hook.model || "user";
-    const op = hook.operation || "create";
-    const phase = hook.phase || "after";
-    const promptComment = hook.prompt ? `// ${hook.prompt}\n  ` : "";
-    if (phase === "before") {
-      return `async (${model}, ctx) => {\n  ${promptComment}return { data: { ...${model} } };\n}`;
-    } else {
-      return `async (${model}, ctx) => {\n  ${promptComment}// Perform post-${op} side effects\n}`;
-    }
-  }
+interface AuthHookModeToolbarProps {
+  mode: "naturalLanguage" | "code";
+  codeLabel?: string;
+  isGenerating: boolean;
+  onModeChange: (mode: "naturalLanguage" | "code") => void;
+  onGenerateCode: () => void;
 }
+
+const AuthHookModeToolbar: React.FC<AuthHookModeToolbarProps> = ({
+  mode,
+  codeLabel = "Code",
+  isGenerating,
+  onModeChange,
+  onGenerateCode,
+}) => (
+  <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/30">
+    <div className="flex items-center rounded border border-border/50 bg-muted/40 p-0.5">
+      <button
+        type="button"
+        onClick={() => onModeChange("naturalLanguage")}
+        className={`px-2.5 py-1 text-[10px] font-medium rounded flex items-center gap-1 transition-colors cursor-pointer ${
+          mode === "naturalLanguage"
+            ? "bg-background text-primary shadow-xs font-bold"
+            : "text-muted-foreground hover:text-foreground"
+        }`}
+      >
+        <Sparkles className="w-3 h-3" /> AI Prompt
+      </button>
+      <button
+        type="button"
+        onClick={() => onModeChange("code")}
+        className={`px-2.5 py-1 text-[10px] font-medium rounded flex items-center gap-1 transition-colors cursor-pointer ${
+          mode === "code"
+            ? "bg-background text-primary shadow-xs font-bold"
+            : "text-muted-foreground hover:text-foreground"
+        }`}
+      >
+        <Code2 className="w-3 h-3" /> {codeLabel}
+      </button>
+    </div>
+
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      disabled={isGenerating}
+      className="h-6 text-[10px] font-mono gap-1 text-primary hover:text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20 cursor-pointer disabled:cursor-not-allowed"
+      onClick={onGenerateCode}
+      title="Use AI to transform your natural language description into Better Auth hook code"
+    >
+      {isGenerating ? (
+        <>
+          <Loader2 className="w-3 h-3 animate-spin" />
+          <span>Generating...</span>
+        </>
+      ) : (
+        <>
+          <Sparkles className="w-3 h-3" />
+          <span>Generate Code</span>
+        </>
+      )}
+    </Button>
+  </div>
+);
 
 export const AuthHooksSection: React.FC<AuthConfigSectionProps> = ({
   data,
   updateData,
   allNodes,
+  nodeId,
 }) => {
+  const params = useParams();
+  const projectId = typeof params?.projectId === "string" ? params.projectId : undefined;
+  const [generatingHooks, setGeneratingHooks] = useState<Record<number, boolean>>({});
   const rawHooks: AuthHookConfig[] = data.hooks || [];
 
   // Normalize legacy hooks saved in Convex DB prior to refactor
@@ -197,12 +247,60 @@ export const AuthHooksSection: React.FC<AuthConfigSectionProps> = ({
     setHooks(updated);
   };
 
-  // Generate code action
-  const handleGenerateCode = (index: number) => {
+  // Generate code action via AI
+  const handleGenerateCode = async (index: number) => {
     const targetHook = hooks[index];
-    if (!targetHook) return;
-    const generated = generateCodeFromPrompt(targetHook);
-    handleUpdateHook(index, { code: generated, mode: "code" });
+    if (!targetHook || generatingHooks[index]) return;
+
+    if (!targetHook.prompt || !targetHook.prompt.trim()) {
+      toast.error("Please enter a prompt before generating code.");
+      if ((targetHook.mode || "naturalLanguage") !== "naturalLanguage") {
+        handleUpdateHook(index, { mode: "naturalLanguage" });
+      }
+      return;
+    }
+
+    setGeneratingHooks((prev) => ({ ...prev, [index]: true }));
+    try {
+      const matchedEntity =
+        targetHook.hookType === "db"
+          ? entityNodes.find(
+              (n) => n.data.label?.toLowerCase() === (targetHook.model || "").toLowerCase(),
+            )
+          : undefined;
+      const modelColumns = (matchedEntity?.data?.columns || []).map((c) => ({
+        name: c.name,
+        type: c.type,
+      }));
+
+      const result = await generateCodeWithAIResult({
+        contextType: "auth_hook",
+        projectId,
+        nodeId,
+        prompt: targetHook.prompt,
+        authHook: {
+          hookType: targetHook.hookType === "db" ? "db" : "endpoint",
+          event: targetHook.hookType === "endpoint" ? targetHook.event : undefined,
+          model: targetHook.hookType === "db" ? targetHook.model : undefined,
+          operation: targetHook.hookType === "db" ? targetHook.operation : undefined,
+          phase: targetHook.phase || "after",
+          modelColumns: modelColumns.length > 0 ? modelColumns : undefined,
+        },
+      });
+
+      handleUpdateHook(index, { code: result.code, mode: "code" });
+      if (result.isFallback) {
+        toast.info("Generated auth hook template (AI service unavailable)");
+      } else {
+        toast.success("Auth hook code generated");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to generate auth hook code";
+      console.error("[AuthHooksSection] Failed to generate code:", err);
+      toast.error(msg);
+    } finally {
+      setGeneratingHooks((prev) => ({ ...prev, [index]: false }));
+    }
   };
 
   const activeCount = hooks.filter((h) => h.enabled !== false).length;
@@ -388,47 +486,15 @@ export const AuthHooksSection: React.FC<AuthConfigSectionProps> = ({
                     </div>
 
                     {/* Row 2: Mode Toggle + Generate Button */}
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/30">
-                      <div className="flex items-center rounded border border-border/50 bg-muted/40 p-0.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUpdateHook(globalIdx, { mode: "naturalLanguage" })
-                          }
-                          className={`px-2.5 py-1 text-[10px] font-medium rounded flex items-center gap-1 transition-colors ${
-                            mode === "naturalLanguage"
-                              ? "bg-background text-primary shadow-xs font-bold"
-                              : "text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          <Sparkles className="w-3 h-3" /> AI Prompt
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUpdateHook(globalIdx, { mode: "code" })
-                          }
-                          className={`px-2.5 py-1 text-[10px] font-medium rounded flex items-center gap-1 transition-colors ${
-                            mode === "code"
-                              ? "bg-background text-primary shadow-xs font-bold"
-                              : "text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          <Code2 className="w-3 h-3" /> Code
-                        </button>
-                      </div>
-
-                      {mode === "naturalLanguage" && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="h-6 text-[10px] font-mono gap-1 text-primary hover:text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20"
-                          onClick={() => handleGenerateCode(globalIdx)}
-                        >
-                          <Wand2 className="w-3 h-3" /> Generate Code
-                        </Button>
-                      )}
-                    </div>
+                    <AuthHookModeToolbar
+                      mode={mode}
+                      codeLabel="Code"
+                      isGenerating={Boolean(generatingHooks[globalIdx])}
+                      onModeChange={(nextMode) =>
+                        handleUpdateHook(globalIdx, { mode: nextMode })
+                      }
+                      onGenerateCode={() => void handleGenerateCode(globalIdx)}
+                    />
 
                     {/* Row 3: Content Input Area */}
                     <div>
@@ -645,47 +711,15 @@ export const AuthHooksSection: React.FC<AuthConfigSectionProps> = ({
                     </div>
 
                     {/* Row 2: Mode Toggle + Generate Button */}
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/30">
-                      <div className="flex items-center rounded border border-border/50 bg-muted/40 p-0.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUpdateHook(globalIdx, { mode: "naturalLanguage" })
-                          }
-                          className={`px-2.5 py-1 text-[10px] font-medium rounded flex items-center gap-1 transition-colors ${
-                            mode === "naturalLanguage"
-                              ? "bg-background text-primary shadow-xs font-bold"
-                              : "text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          <Sparkles className="w-3 h-3" /> AI Prompt
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUpdateHook(globalIdx, { mode: "code" })
-                          }
-                          className={`px-2.5 py-1 text-[10px] font-medium rounded flex items-center gap-1 transition-colors ${
-                            mode === "code"
-                              ? "bg-background text-primary shadow-xs font-bold"
-                              : "text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          <Code2 className="w-3 h-3" /> TypeScript Code
-                        </button>
-                      </div>
-
-                      {mode === "naturalLanguage" && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          className="h-6 text-[10px] font-mono gap-1 text-primary hover:text-primary bg-primary/10 hover:bg-primary/20 border border-primary/20"
-                          onClick={() => handleGenerateCode(globalIdx)}
-                        >
-                          <Wand2 className="w-3 h-3" /> Generate Code
-                        </Button>
-                      )}
-                    </div>
+                    <AuthHookModeToolbar
+                      mode={mode}
+                      codeLabel="TypeScript Code"
+                      isGenerating={Boolean(generatingHooks[globalIdx])}
+                      onModeChange={(nextMode) =>
+                        handleUpdateHook(globalIdx, { mode: nextMode })
+                      }
+                      onGenerateCode={() => void handleGenerateCode(globalIdx)}
+                    />
 
                     {/* Row 3: Content Input Area */}
                     <div>

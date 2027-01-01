@@ -1,5 +1,9 @@
 import { SystemMessage, HumanMessage } from "@langchain/core/messages";
-import { createChatModel, resolveLlmConfig } from "./llmFactory";
+import {
+  createChatModel,
+  resolveLlmConfig,
+  type LlmRuntimeOverride,
+} from "./llmFactory";
 import { recordLangChainInvokeUsage, type UsageTrackingContext } from "./usageTracker";
 import type { AiUsageFeature } from "@workspace/backend/ai/usageUtils";
 
@@ -9,12 +13,21 @@ async function invokeLlmWithUsage(params: {
   feature: AiUsageFeature;
   operation: string;
   trackingCtx: UsageTrackingContext;
+  llmOverride?: LlmRuntimeOverride;
 }): Promise<string | null> {
-  const config = resolveLlmConfig();
-  const extraFallbacks = (process.env.LLM_FALLBACK_MODELS || "")
-    .split(",")
-    .map((m) => m.trim())
-    .filter(Boolean);
+  const config = resolveLlmConfig(process.env, params.llmOverride);
+  const hasCustomOverride = Boolean(
+    params.llmOverride &&
+      (params.llmOverride.model ||
+        params.llmOverride.baseURL ||
+        (params.llmOverride.provider && params.llmOverride.provider !== "platform")),
+  );
+  const extraFallbacks = hasCustomOverride
+    ? []
+    : (process.env.LLM_FALLBACK_MODELS || "")
+        .split(",")
+        .map((m) => m.trim())
+        .filter(Boolean);
 
   const modelsToTry = [config.model, ...extraFallbacks].filter(
     (m, idx, arr) => arr.indexOf(m) === idx,
@@ -29,6 +42,7 @@ async function invokeLlmWithUsage(params: {
           model,
           temperature: 0.1,
           streaming: false,
+          llmOverride: params.llmOverride,
         });
         const response = await llm.invoke([params.systemPrompt, params.humanPrompt]);
 
@@ -94,6 +108,7 @@ export interface GenerateCodeParams {
   token?: string;
   projectId?: string;
   nodeId?: string;
+  llmOverride?: LlmRuntimeOverride;
 }
 
 export async function generateBusinessLogicCode(params: GenerateCodeParams): Promise<string> {
@@ -179,6 +194,7 @@ Strict Rules for Output:
       projectId: params.projectId,
       nodeId: params.nodeId,
     },
+    llmOverride: params.llmOverride,
   });
 
   if (generated) {
@@ -220,6 +236,7 @@ export interface GenerateDbOperationParams {
   token?: string;
   projectId?: string;
   nodeId?: string;
+  llmOverride?: LlmRuntimeOverride;
   operation?: {
     id?: string;
     name?: string;
@@ -392,6 +409,7 @@ ${promptText || `Implement standard ${opKind} query for table ${tableName}`}
       projectId: params.projectId,
       nodeId: params.nodeId,
     },
+    llmOverride: params.llmOverride,
   });
 
   if (generated) {
@@ -404,4 +422,351 @@ ${promptText || `Implement standard ${opKind} query for table ${tableName}`}
     return `export async function ${opName}(${formattedParams}): Promise<${returnType}> {\n  ${isBoolean ? 'const res = await query(\'SELECT 1 FROM "' + tableName + '" LIMIT 1\');\n  return (res.rowCount ?? 0) > 0;' : 'const res = await query<any>(\'SELECT * FROM "' + tableName + '" LIMIT 1\');\n  return res.rows[0] || null;'}\n}`;
   }
   return `export function ${opName}(${formattedParams}): ${returnType} {\n  ${isBoolean ? 'const row = db.prepare("SELECT 1 FROM ' + tableName + ' LIMIT 1").get();\n  return Boolean(row);' : 'return db.prepare("SELECT * FROM ' + tableName + ' LIMIT 1").get() as unknown as ' + returnType + ';'}\n}`;
+}
+
+export interface GenerateTransformerCodeParams {
+  prompt?: string;
+  functionName?: string;
+  isAsync?: boolean;
+  inputTypeName?: string;
+  outputTypeName?: string;
+  inputSchema?: Array<{ name: string; type?: string; required?: boolean; description?: string }>;
+  returnSchema?: Array<{ name: string; type?: string; required?: boolean; description?: string }>;
+  packageImports?: Array<{
+    packageName: string;
+    namedImports?: string[];
+    defaultImport?: string;
+    namespaceImport?: string;
+    isTypeOnly?: boolean;
+  }>;
+  importedTransformers?: Array<{
+    name: string;
+    isAsync?: boolean;
+    inputSignature?: string;
+    outputSignature?: string;
+    exampleCall?: string;
+  }>;
+  convexUrl?: string;
+  token?: string;
+  projectId?: string;
+  nodeId?: string;
+  llmOverride?: LlmRuntimeOverride;
+}
+
+export async function generateTransformerCode(
+  params: GenerateTransformerCodeParams,
+): Promise<string> {
+  const fnName = params.functionName || "transformData";
+  const inputFields = (params.inputSchema || []).filter((f) => f?.name);
+  const returnFields = (params.returnSchema || []).filter((f) => f?.name);
+  const pkgLines = (params.packageImports || [])
+    .filter((p) => p?.packageName && !p.isTypeOnly)
+    .map((p) => {
+      const syms = [
+        p.defaultImport,
+        p.namespaceImport,
+        ...(p.namedImports || []),
+      ].filter(Boolean);
+      return `- "${p.packageName}": [${syms.join(", ") || "imported"}]`;
+    });
+  const trLines = (params.importedTransformers || []).map(
+    (t) =>
+      `- ${t.isAsync ? "async " : ""}${t.name}(${t.inputSignature || ""}): ${t.outputSignature || "Record<string, unknown>"}`,
+  );
+
+  const systemPrompt = new SystemMessage(
+    `You are an expert TypeScript engineer writing the inner body of a pure data transformation function "${fnName}".
+
+Function Signature (already wrapped around your output):
+export ${params.isAsync ? "async " : ""}function ${fnName}(${
+      inputFields.length > 0
+        ? `{ ${inputFields.map((f) => f.name).join(", ")} }: ${params.inputTypeName || "Input"}`
+        : ""
+    }): ${params.isAsync ? `Promise<${params.outputTypeName || "Output"}>` : params.outputTypeName || "Output"} {
+  // <-- YOUR CODE GOES HERE -->
+}
+
+Input Parameters (already destructured in scope):
+${inputFields.length > 0 ? inputFields.map((f) => `- ${f.name}${f.required === false ? "?" : ""}: ${f.type || "string"}${f.description ? ` (${f.description})` : ""}`).join("\n") : "- None"}
+
+Expected Return Object Fields:
+${returnFields.length > 0 ? returnFields.map((f) => `- ${f.name}${f.required === false ? "?" : ""}: ${f.type || "string"}${f.description ? ` (${f.description})` : ""}`).join("\n") : "- Return an object with meaningful typed keys matching the specification"}
+
+Available Package Imports (already imported at top of file):
+${pkgLines.length > 0 ? pkgLines.join("\n") : "- None"}
+
+Available Imported Transformers (already imported at top of file):
+${trLines.length > 0 ? trLines.join("\n") : "- None"}
+
+Natural Language Specification:
+${params.prompt?.trim() || "Transform the input fields cleanly into the expected return object."}
+
+Strict Rules:
+- Output ONLY the inner function body statements.
+- Do NOT include \`export function\`, \`import\` statements, outer \`{\` / \`}\` braces, or markdown code fences.
+- Do NOT invent undeclared variables; use only the destructured input fields, imported symbols, and standard TypeScript/JS APIs.
+- Always end with a \`return { ... };\` statement matching the expected return shape.`,
+  );
+
+  const humanPrompt = new HumanMessage(
+    `Generate the TypeScript inner function body for transformer "${fnName}".`,
+  );
+
+  const generated = await invokeLlmWithUsage({
+    systemPrompt,
+    humanPrompt,
+    feature: "code_generator",
+    operation: "generate_transformer_code",
+    trackingCtx: {
+      convexUrl: params.convexUrl,
+      token: params.token,
+      projectId: params.projectId,
+      nodeId: params.nodeId,
+    },
+    llmOverride: params.llmOverride,
+  });
+
+  if (generated) {
+    return generated;
+  }
+
+  const firstField = inputFields[0]?.name;
+  if (returnFields.length > 0) {
+    const entries = returnFields.map((f) =>
+      inputFields.some((inf) => inf.name === f.name)
+        ? `  ${f.name},`
+        : `  ${f.name}: ${firstField || `"transformed"`},`,
+    );
+    return `return {\n${entries.join("\n")}\n};`;
+  }
+  return firstField
+    ? `return {\n  result: ${firstField},\n};`
+    : `return {\n  result: "transformed",\n};`;
+}
+
+export interface GenerateAuthHookCodeParams {
+  prompt?: string;
+  authHook?: {
+    hookType: "endpoint" | "db";
+    event?: string;
+    model?: string;
+    operation?: string;
+    phase: "before" | "after";
+    modelColumns?: Array<{ name: string; type?: string }>;
+  };
+  convexUrl?: string;
+  token?: string;
+  projectId?: string;
+  nodeId?: string;
+  llmOverride?: LlmRuntimeOverride;
+}
+
+export async function generateAuthHookCode(
+  params: GenerateAuthHookCodeParams,
+): Promise<string> {
+  const hook = params.authHook;
+  const hookType = hook?.hookType || "endpoint";
+  const phase = hook?.phase || "after";
+
+  const systemPrompt =
+    hookType === "endpoint"
+      ? new SystemMessage(
+          `You are an expert TypeScript engineer writing Better Auth v1.6 endpoint middleware logic inside \`createAuthMiddleware(async (ctx) => { ... })\`.
+
+Target Endpoint Path: ${hook?.event || "/sign-up"}
+Hook Phase: hooks.${phase}
+Natural Language Requirement:
+${params.prompt?.trim() || `Implement ${phase} middleware logic for ${hook?.event || "/sign-up"}`}
+
+Context Available in Scope:
+- \`ctx.path\`: current auth endpoint path
+- \`ctx.body\`: parsed request JSON body (in \`before\` hooks)
+- \`ctx.headers\`, \`ctx.request\`
+- \`ctx.context.newSession\`: newly created \`{ user, session }\` (in \`after\` hooks)
+- \`ctx.context.returned\`: response payload (in \`after\` hooks)
+- \`ctx.context.runInBackground(async () => { ... })\`: non-blocking async work
+- \`APIError\` from "better-auth/api" (e.g. \`throw new APIError("BAD_REQUEST", { message: "..." })\`)
+
+Strict Rules:
+- Output ONLY the inner TypeScript statements to execute inside the \`if (ctx.path === "${hook?.event || "/sign-up"}") { ... }\` branch (do NOT wrap in \`createAuthMiddleware\` or another \`if (ctx.path === ...)\` unless needed, and do NOT include imports or markdown code fences).
+- Keep code concise, type-safe, and production-ready.`,
+        )
+      : new SystemMessage(
+          `You are an expert TypeScript engineer writing a Better Auth v1.6 \`databaseHooks\` handler for \`databaseHooks.${hook?.model || "user"}.${hook?.operation || "create"}.${phase}\`.
+
+Target Model: ${hook?.model || "user"}
+Operation: ${hook?.operation || "create"}
+Phase: ${phase}
+Model Columns:
+${hook?.modelColumns && hook.modelColumns.length > 0 ? hook.modelColumns.map((c) => `- ${c.name}: ${c.type || "string"}`).join("\n") : "- standard Better Auth model fields (id, email, name, etc.)"}
+
+Natural Language Requirement:
+${params.prompt?.trim() || `Implement ${phase} ${hook?.operation || "create"} hook for ${hook?.model || "user"}`}
+
+Strict Rules:
+- Output ONLY a single TypeScript arrow function:
+  \`async (${hook?.model || "user"}, ctx) => {\n  ...\n}\`
+- In \`before\` hooks: mutate/validate and return \`{ data: { ...${hook?.model || "user"}, ... } }\` (or return \`false\` to abort).
+- In \`after\` hooks: perform side effects using \`${hook?.model || "user"}\` and \`ctx\`.
+- Do NOT include \`import\` statements, property keys (\`${phase}:\`), or markdown code fences.`,
+        );
+
+  const humanPrompt = new HumanMessage(
+    hookType === "endpoint"
+      ? `Generate the Better Auth endpoint ${phase} hook body for ${hook?.event || "/sign-up"}.`
+      : `Generate the Better Auth database hook arrow function for ${hook?.model || "user"}.${hook?.operation || "create"}.${phase}.`,
+  );
+
+  const generated = await invokeLlmWithUsage({
+    systemPrompt,
+    humanPrompt,
+    feature: "code_generator",
+    operation: "generate_auth_hook_code",
+    trackingCtx: {
+      convexUrl: params.convexUrl,
+      token: params.token,
+      projectId: params.projectId,
+      nodeId: params.nodeId,
+    },
+    llmOverride: params.llmOverride,
+  });
+
+  if (generated) {
+    return generated;
+  }
+
+  if (hookType === "endpoint") {
+    return phase === "before"
+      ? `if (!ctx.body) {\n  throw new APIError("BAD_REQUEST", { message: "Invalid payload" });\n}`
+      : `const newSession = ctx.context.newSession;\nif (newSession) {\n  ctx.context.runInBackground(async () => {\n    // Execute background side-effects\n  });\n}`;
+  }
+  const model = hook?.model || "user";
+  return phase === "before"
+    ? `async (${model}, ctx) => {\n  return { data: { ...${model} } };\n}`
+    : `async (${model}, ctx) => {\n  // Perform post-${hook?.operation || "create"} side effects\n}`;
+}
+
+export interface GenerateMiddlewareCodeParams {
+  prompt?: string;
+  middlewareName?: string;
+  convexUrl?: string;
+  token?: string;
+  projectId?: string;
+  nodeId?: string;
+  llmOverride?: LlmRuntimeOverride;
+}
+
+export async function generateMiddlewareCode(
+  params: GenerateMiddlewareCodeParams,
+): Promise<string> {
+  const systemPrompt = new SystemMessage(
+    `You are an expert TypeScript engineer writing custom LangGraph agent middleware body code for "${params.middlewareName || "CustomMiddleware"}".
+
+Available Variables in Scope:
+- \`request\`: the incoming model/tool request object
+- \`state\`: the current LangGraph agent state
+- \`next\`: \`() => Promise<any>\` function to invoke the next step/model and get \`response\`
+
+Natural Language Specification:
+${params.prompt?.trim() || "Log the request, execute next(), and return the response."}
+
+Strict Rules:
+- Output ONLY the inner TypeScript body statements (no outer function wrapper, no imports, no markdown fences).
+- Always call \`const response = await next();\` (unless intentionally short-circuiting) and return \`response\`.`,
+  );
+
+  const generated = await invokeLlmWithUsage({
+    systemPrompt,
+    humanPrompt: new HumanMessage(
+      `Generate the custom middleware body for "${params.middlewareName || "CustomMiddleware"}".`,
+    ),
+    feature: "code_generator",
+    operation: "generate_middleware_code",
+    trackingCtx: {
+      convexUrl: params.convexUrl,
+      token: params.token,
+      projectId: params.projectId,
+      nodeId: params.nodeId,
+    },
+    llmOverride: params.llmOverride,
+  });
+
+  if (generated) {
+    return generated;
+  }
+
+  return `const response = await next();\nreturn response;`;
+}
+
+export interface GenerateLangGraphHookCodeParams {
+  prompt?: string;
+  langGraphPhase?: "pre_invoke" | "post_invoke";
+  endpointMethod?: string;
+  endpointPath?: string;
+  stateChannels?: Array<{ key: string; type?: string; reducer?: string }>;
+  payloadMapping?: Record<string, string>;
+  responseOutputMode?: string;
+  responseFields?: string[];
+  convexUrl?: string;
+  token?: string;
+  projectId?: string;
+  nodeId?: string;
+  llmOverride?: LlmRuntimeOverride;
+}
+
+export async function generateLangGraphHookCode(
+  params: GenerateLangGraphHookCodeParams,
+): Promise<string> {
+  const phase = params.langGraphPhase || "pre_invoke";
+  const channels = (params.stateChannels || [])
+    .map((c) => `- ${c.key}: ${c.type || "string"}`)
+    .join("\n");
+
+  const systemPrompt = new SystemMessage(
+    `You are an expert TypeScript engineer writing Express.js route handler ${
+      phase === "post_invoke" ? "post-processing" : "pre-invoke"
+    } logic around a LangGraph \`graph.invoke(state)\` call for ${params.endpointMethod || "POST"} ${params.endpointPath || "/"}.
+
+Variables Available in Scope:
+${
+  phase === "post_invoke"
+    ? "- `req`, `res`, `state`, `result` (the output returned by `await graph.invoke(state)`)"
+    : "- `req`, `res`, `state` (the mapped LangGraph input state object before `await graph.invoke(state)`)"
+}
+
+LangGraph State Channels:
+${channels || "- messages: BaseMessage[]"}
+
+Natural Language Specification:
+${params.prompt?.trim() || (phase === "post_invoke" ? "Format or filter the graph result before responding." : "Validate req.body and enrich state before invoking the graph.")}
+
+Strict Rules:
+- Output ONLY the inner TypeScript statements to paste inside the Express handler.
+- Do NOT include outer function definitions, imports, or markdown code fences.
+- Do NOT call \`graph.invoke(state)\` yourself; it runs right ${phase === "post_invoke" ? "before" : "after"} your snippet.`,
+  );
+
+  const generated = await invokeLlmWithUsage({
+    systemPrompt,
+    humanPrompt: new HumanMessage(
+      `Generate the ${phase} TypeScript snippet for ${params.endpointMethod || "POST"} ${params.endpointPath || "/"}.`,
+    ),
+    feature: "code_generator",
+    operation: `generate_langgraph_${phase}_code`,
+    trackingCtx: {
+      convexUrl: params.convexUrl,
+      token: params.token,
+      projectId: params.projectId,
+      nodeId: params.nodeId,
+    },
+    llmOverride: params.llmOverride,
+  });
+
+  if (generated) {
+    return generated;
+  }
+
+  return phase === "post_invoke"
+    ? `if (!result) {\n  return res.status(500).json({ error: "Graph execution produced no result" });\n}`
+    : `if (!state) {\n  return res.status(400).json({ error: "Invalid graph input state" });\n}`;
 }
