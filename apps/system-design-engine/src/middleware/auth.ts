@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
-import type { Request, Response, NextFunction } from "express";
+import type {
+  Request,
+  Response as ExpressResponse,
+  NextFunction,
+} from "express";
 
 interface JWK {
   kid?: string;
@@ -25,19 +29,114 @@ const JWKS_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 let cachedKeys: JWK[] = [];
 let cacheTimestamp = 0;
 
+export class AuthUpstreamError extends Error {
+  statusCode: number;
+
+  constructor(message: string, statusCode = 503) {
+    super(message);
+    this.name = "AuthUpstreamError";
+    this.statusCode = statusCode;
+  }
+}
+
+export interface AuthFetchRetryOptions {
+  maxAttempts?: number;
+  retryDelayMs?: number;
+  timeoutMs?: number;
+  label?: string;
+}
+
+export function isTransientAuthHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+export function resetJwksCache(): void {
+  cachedKeys = [];
+  cacheTimestamp = 0;
+}
+
+export async function fetchWithAuthRetry(
+  url: string,
+  init?: RequestInit,
+  options: AuthFetchRetryOptions = {},
+): Promise<Response> {
+  const maxAttempts = Math.max(1, options.maxAttempts ?? 3);
+  const retryDelayMs = Math.max(0, options.retryDelayMs ?? 150);
+  const timeoutMs = Math.max(1, options.timeoutMs ?? 8_000);
+  const label = options.label ?? "Upstream auth";
+
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, {
+        ...init,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (!isTransientAuthHttpStatus(response.status) || attempt === maxAttempts) {
+        return response;
+      }
+
+      await response.body?.cancel().catch(() => {});
+      console.warn(
+        `[AUTH] ${label} returned HTTP ${response.status} (attempt ${attempt}/${maxAttempts}), retrying...`,
+      );
+    } catch (err) {
+      clearTimeout(timer);
+      lastError = err;
+      const detail = err instanceof Error ? err.message : String(err);
+      if (attempt === maxAttempts) {
+        throw new AuthUpstreamError(
+          `${label} failed after ${maxAttempts} attempts: ${detail}`,
+          503,
+        );
+      }
+      console.warn(
+        `[AUTH] ${label} request failed on attempt ${attempt}/${maxAttempts} (${detail}), retrying...`,
+      );
+    }
+
+    if (retryDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
+    }
+  }
+
+  throw new AuthUpstreamError(
+    `${label} failed after ${maxAttempts} attempts${lastError instanceof Error ? `: ${lastError.message}` : ""}`,
+    503,
+  );
+}
+
 async function fetchJWKS(jwksUrl: string, forceRefresh = false): Promise<JWK[]> {
   const now = Date.now();
   if (!forceRefresh && cachedKeys.length > 0 && now - cacheTimestamp < JWKS_CACHE_TTL_MS) {
     return cachedKeys;
   }
 
-  const res = await fetch(jwksUrl);
+  const res = await fetchWithAuthRetry(jwksUrl, undefined, { label: "JWKS" });
   if (!res.ok) {
-    throw new Error(`Failed to fetch JWKS (${res.status})`);
+    throw new AuthUpstreamError(
+      `Failed to fetch JWKS (${res.status})`,
+      isTransientAuthHttpStatus(res.status) ? 503 : res.status,
+    );
   }
-  const data = (await res.json()) as { keys?: JWK[] };
+
+  let data: { keys?: JWK[] };
+  try {
+    data = (await res.json()) as { keys?: JWK[] };
+  } catch (err) {
+    throw new AuthUpstreamError(
+      `Invalid JWKS JSON response: ${err instanceof Error ? err.message : String(err)}`,
+      503,
+    );
+  }
+
   if (!Array.isArray(data.keys)) {
-    throw new Error("Invalid JWKS response: missing keys array");
+    throw new AuthUpstreamError("Invalid JWKS response: missing keys array", 503);
   }
 
   cachedKeys = data.keys;
@@ -131,7 +230,7 @@ export function resolveJwksUrl(): string | null {
   return `${siteUrl.replace(/\/+$/, "")}/api/auth/convex/jwks`;
 }
 
-export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function requireAuth(req: Request, res: ExpressResponse, next: NextFunction): Promise<void> {
   if (process.env.ALLOW_UNAUTHENTICATED === "true") {
     next();
     return;
@@ -155,6 +254,12 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     res.locals.auth = payload;
     next();
   } catch (err) {
+    if (err instanceof AuthUpstreamError) {
+      console.error("[AUTH] Upstream auth unavailable:", err.message);
+      res.setHeader("Retry-After", "1");
+      res.status(503).json({ error: "Authentication service temporarily unavailable" });
+      return;
+    }
     const message = err instanceof Error ? err.message : "Unauthorized";
     res.status(401).json({ error: message });
   }
