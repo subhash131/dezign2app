@@ -1,7 +1,9 @@
 import {
   CustomStudioComponent,
+  STUDIO_DOM_EVENT_TO_REACT_PROP,
   StudioBindingSource,
   StudioComponentNode,
+  StudioFrameNode,
   StudioNode,
   resolveNodeBinding,
 } from "@workspace/canvas";
@@ -288,4 +290,78 @@ export function buildComponentSharedAttrs(
     datasetAttr,
     extraAttrs,
   };
+}
+
+const ENTER_SUBMIT_COMPONENT_TYPES = new Set([
+  "input",
+  "input-group-input",
+  "textarea",
+  "input-group-textarea",
+]);
+
+export function buildStudioDomEventAttrEntries(
+  node: StudioComponentNode | StudioFrameNode,
+  safeId: string,
+  needsController: boolean,
+  domEventKeys: Set<string>,
+  skipEvents: Set<string> = new Set(),
+): Array<{ propName: string; attrText: string }> {
+  if (!needsController) return [];
+  const entries: Array<{ propName: string; attrText: string }> = [];
+  const seenProps = new Set<string>();
+  const isEnterInput =
+    node.nodeType === "component" && ENTER_SUBMIT_COMPONENT_TYPES.has(node.componentType);
+
+  const pushEvent = (evName: string, usePrimaryAlias: boolean) => {
+    if (skipEvents.has(evName)) return;
+    const evSafe = toSafeCssIdent(evName);
+    const needsDom = domEventKeys.has(`${node.id}:${evName}`);
+    const actionKey = usePrimaryAlias ? `on_${safeId}` : `on_${safeId}_${evSafe}`;
+    const handlerCall = needsDom
+      ? `ctrl.actions.${actionKey}_event(e)`
+      : `ctrl.actions.${actionKey}()`;
+
+    if (evName === "submit" && isEnterInput && !node.eventBindings?.keydown) {
+      if (seenProps.has("onKeyDown")) return;
+      seenProps.add("onKeyDown");
+      entries.push({
+        propName: "onKeyDown",
+        attrText: `onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing) { e.preventDefault(); void ${handlerCall}; } }}`,
+      });
+      return;
+    }
+
+    const reactProp = STUDIO_DOM_EVENT_TO_REACT_PROP[evName];
+    if (!reactProp || seenProps.has(reactProp)) return;
+    seenProps.add(reactProp);
+
+    if (evName === "submit") {
+      entries.push({
+        propName: reactProp,
+        attrText: `${reactProp}={(e) => { e.preventDefault(); void ${handlerCall}; }}`,
+      });
+    } else {
+      entries.push({
+        propName: reactProp,
+        attrText: needsDom
+          ? `${reactProp}={(e) => void ${handlerCall}}`
+          : `${reactProp}={() => void ${handlerCall}}`,
+      });
+    }
+  };
+
+  if (node.eventBindings) {
+    for (const evName of Object.keys(node.eventBindings)) {
+      pushEvent(evName, false);
+    }
+  }
+  if (
+    node.nodeType === "component" &&
+    (node.actionId || node.actionName) &&
+    node.triggerEvent &&
+    !node.eventBindings?.[node.triggerEvent]
+  ) {
+    pushEvent(node.triggerEvent, true);
+  }
+  return entries;
 }

@@ -22,6 +22,7 @@ import { isPlainObject, readPlainObjectArray } from "../helpers";
 import { detectAuthPageDomainPollution, isPlaceholderApiCallRoute } from "./authPageGuard";
 import {
   buildWiredEdgeKeySet,
+  hydrateTargetWebPageNode,
   resolveTargetWebPage,
   wireActionApiCallEndpoints,
   wireActionWebRtcEmits,
@@ -327,7 +328,12 @@ export const addWebPageActionTool = tool(
     const userText = extractHumanConversationText(state);
 
     const webPages = nodes.filter((n) => n.type === "webPage");
-    const page = resolveTargetWebPage(webPages, input.webPageNodeId);
+    const page = await hydrateTargetWebPageNode({
+      convex,
+      projectId,
+      nodes,
+      page: resolveTargetWebPage(webPages, input.webPageNodeId),
+    });
     if (!page) {
       const available = webPages
         .slice(0, 12)

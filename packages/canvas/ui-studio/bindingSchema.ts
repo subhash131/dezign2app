@@ -35,7 +35,22 @@ export interface PrimitivePropDescriptor {
 }
 
 export interface PrimitiveEventDescriptor {
-  event: "click" | "change" | "submit" | "select" | "rowClick" | "openChange";
+  event:
+    | "click"
+    | "change"
+    | "submit"
+    | "select"
+    | "rowClick"
+    | "openChange"
+    | "dblclick"
+    | "keydown"
+    | "keyup"
+    | "focus"
+    | "blur"
+    | "mouseenter"
+    | "mouseleave"
+    | "contextmenu"
+    | (string & {});
   label: string;
 }
 

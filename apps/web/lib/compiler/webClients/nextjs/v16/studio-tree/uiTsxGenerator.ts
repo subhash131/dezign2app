@@ -5,7 +5,7 @@ import {
   StudioFrameNode,
   StudioNode,
 } from "@workspace/canvas";
-import { createStudioJsxContext } from "./uiContext";
+import { buildStudioDomEventAttrEntries, createStudioJsxContext } from "./uiContext";
 import { renderComponentInnerJsx } from "./renderComponentJsx";
 import {
   buildDatasetAttrString,
@@ -67,23 +67,8 @@ function buildFrameEventAttrs(
   needsController: boolean,
   domEventKeys: Set<string>,
 ): string {
-  if (!needsController || !node.eventBindings) return "";
-  const attrs: string[] = [];
-  for (const evName of Object.keys(node.eventBindings)) {
-    const evSafe = toSafeCssIdent(evName);
-    const needsDom = domEventKeys.has(`${node.id}:${evName}`);
-    const handlerCall = needsDom
-      ? `ctrl.actions.on_${safeId}_${evSafe}_event(e)`
-      : `ctrl.actions.on_${safeId}_${evSafe}()`;
-    if (evName === "click") {
-      attrs.push(needsDom ? `onClick={(e) => void ${handlerCall}}` : `onClick={() => void ${handlerCall}}`);
-    } else if (evName === "submit") {
-      attrs.push(`onSubmit={(e) => { e.preventDefault(); void ${handlerCall}; }}`);
-    } else if (evName === "change") {
-      attrs.push(needsDom ? `onChange={(e) => void ${handlerCall}}` : `onChange={() => void ${handlerCall}}`);
-    }
-  }
-  return attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
+  const entries = buildStudioDomEventAttrEntries(node, safeId, needsController, domEventKeys);
+  return entries.length > 0 ? ` ${entries.map((e) => e.attrText).join(" ")}` : "";
 }
 
 function buildNodeClassAttr(safeId: string, customClassName?: string): string {

@@ -303,4 +303,149 @@ describe("Next.js v16 Studio-tree parent event delegation", () => {
     );
     expect(formatted).toEqual([]);
   }, 30_000);
+
+  it("emits onKeyDown and onDoubleClick from Studio eventBindings with keyFilter guards", () => {
+    const app: BackendNode = {
+      id: "webapp-chat",
+      type: "webApp",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "ChatApp", appSlug: "chat-app" },
+    };
+
+    const inputNode = buildDefaultStudioNode({
+      id: "chat-prompt-input",
+      name: "Chat Input",
+      componentType: "input",
+    });
+    if (inputNode.nodeType === "component") {
+      inputNode.valueStateName = "chatInput";
+      inputNode.eventBindings = {
+        submit: {
+          event: "submit",
+          targetKind: "action",
+          actionId: "act-submit",
+          actionName: "handleChatSubmit",
+        },
+        dblclick: {
+          event: "dblclick",
+          targetKind: "action",
+          actionId: "act-dbl",
+          actionName: "handleInputDoubleClick",
+        },
+      };
+    }
+
+    const keyInputNode = buildDefaultStudioNode({
+      id: "shortcut-input",
+      name: "Shortcut Input",
+      componentType: "input",
+    });
+    if (keyInputNode.nodeType === "component") {
+      keyInputNode.eventBindings = {
+        keydown: {
+          event: "keydown",
+          targetKind: "action",
+          actionId: "act-key",
+          actionName: "handleEnterKeyDown",
+        },
+      };
+    }
+
+    let root = buildDefaultPageStudioRoot("/", false);
+    root = insertStudioNode(root, root.id, inputNode, 0);
+    root = insertStudioNode(root, root.id, keyInputNode, 1);
+
+    const pageNode: BackendNode = {
+      id: "page-home",
+      type: "webPage",
+      position: { x: 0, y: 200 },
+      fractionalIndex: "a1",
+      data: {
+        label: "/",
+        route: "/",
+        isRoot: true,
+        appSlug: "chat-app",
+        zoneId: "public",
+        studioEnabled: true,
+        studioSchemaVersion: 2,
+        studioRoot: root,
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            renderMode: "client",
+            localHooks: [
+              {
+                id: "hook-chat",
+                name: "chatInput",
+                hookType: "useState",
+                setterName: "setChatInput",
+                valueType: "string",
+                initialValue: '""',
+              },
+            ],
+            actions: [
+              {
+                id: "act-submit",
+                name: "handleChatSubmit",
+                event: "submit",
+                actionSteps: [
+                  {
+                    id: "step-clear",
+                    order: 1,
+                    type: "hook_call",
+                    hookNodeId: "local:section:sec-main",
+                    hookId: "hook-chat",
+                    hookName: "chatInput",
+                    hookSetterName: "setChatInput",
+                    hookCallMode: "setter",
+                    hookValueSource: { kind: "literal", value: "" },
+                  },
+                ],
+              },
+              {
+                id: "act-dbl",
+                name: "handleInputDoubleClick",
+                event: "dblclick",
+                actionSteps: [],
+              },
+              {
+                id: "act-key",
+                name: "handleEnterKeyDown",
+                event: "keydown",
+                eventHandlerConfig: {
+                  keyFilter: ["Enter"],
+                  ignoreComposing: true,
+                  preventDefault: true,
+                },
+                actionSteps: [],
+              },
+            ],
+            componentBindings: [],
+          },
+        ],
+      },
+    };
+
+    const result = compileMonorepo(
+      [app, pageNode],
+      [],
+      [],
+      [],
+      [],
+      "StudioEventsProject",
+    );
+
+    const uiFile = result.files.find((f) => f.filename.endsWith("/StudioPageView.tsx"));
+    const ctrlFile = result.files.find((f) =>
+      f.filename.endsWith("/useStudioPageViewController.ts"),
+    );
+
+    expect(uiFile?.content).toContain('if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent?.isComposing)');
+    expect(uiFile?.content).toContain("ctrl.actions.on_chat_prompt_input_submit()");
+    expect(uiFile?.content).toContain("onDoubleClick={() => void ctrl.actions.on_chat_prompt_input_dblclick()}");
+    expect(uiFile?.content).toContain("onKeyDown={(e) => void ctrl.actions.on_shortcut_input_keydown_event(e)}");
+    expect(ctrlFile?.content).toContain('if ("key" in e && !["Enter"].includes(String(e.key))) return;');
+  });
 });

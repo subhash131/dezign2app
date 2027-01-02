@@ -61,7 +61,7 @@ import { z } from "zod";
 import { convexPatchNodeData, fetchCanvasElements } from "../../../utils";
 import { deepMergePlainObjects, resolveToolContext, snapshotToCanvasRecords } from "../../shared";
 import { isPlainObject, readOptionalString, readPlainObjectArray } from "../helpers";
-import { resolveTargetWebPage } from "./sectionHelpers";
+import { hydrateTargetWebPageNode, resolveTargetWebPage } from "./sectionHelpers";
 import {
   fetchProjectStudioState,
   isLayoutWebPageNode,
@@ -688,10 +688,15 @@ export const inspectStudioTreeTool = tool(
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
     const fallbackNodeId = resolveFallbackNodeId(state);
-    const page = findPageOrLayout(nodes, {
-      webPageNodeId: input.webPageNodeId,
-      route: input.route,
-      fallbackNodeId: input.webAppNodeId ? undefined : fallbackNodeId,
+    const page = await hydrateTargetWebPageNode({
+      convex,
+      projectId,
+      nodes,
+      page: findPageOrLayout(nodes, {
+        webPageNodeId: input.webPageNodeId,
+        route: input.route,
+        fallbackNodeId: input.webAppNodeId ? undefined : fallbackNodeId,
+      }),
     });
     const webApp = resolveParentWebApp(page, nodes, edges, input.webAppNodeId);
     const { studioDocsMap } = await fetchProjectStudioState(convex, projectId);
@@ -780,10 +785,15 @@ export const upsertStudioTreeTool = tool(
     const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
-    const page = findPageOrLayout(nodes, {
-      webPageNodeId: input.webPageNodeId,
-      route: input.route,
-      fallbackNodeId: resolveFallbackNodeId(state),
+    const page = await hydrateTargetWebPageNode({
+      convex,
+      projectId,
+      nodes,
+      page: findPageOrLayout(nodes, {
+        webPageNodeId: input.webPageNodeId,
+        route: input.route,
+        fallbackNodeId: resolveFallbackNodeId(state),
+      }),
     });
 
     if (!page) {
@@ -942,10 +952,15 @@ export const mutateStudioNodeTool = tool(
     const { state, projectId, convex } = resolveToolContext(config);
     const snapshot = await fetchCanvasElements(convex, projectId);
     const { nodes } = snapshotToCanvasRecords(snapshot);
-    const page = findPageOrLayout(nodes, {
-      webPageNodeId: input.webPageNodeId,
-      route: input.route,
-      fallbackNodeId: resolveFallbackNodeId(state),
+    const page = await hydrateTargetWebPageNode({
+      convex,
+      projectId,
+      nodes,
+      page: findPageOrLayout(nodes, {
+        webPageNodeId: input.webPageNodeId,
+        route: input.route,
+        fallbackNodeId: resolveFallbackNodeId(state),
+      }),
     });
 
     if (!page) {
