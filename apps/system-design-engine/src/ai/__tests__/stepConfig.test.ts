@@ -1740,4 +1740,123 @@ describe("Frontend prior-step resolution, unique step IDs, and state variable ty
     expect(steps[1]?.stateActionName).toBe("push_msg");
     expect(steps[1]?.stateUpdateType).toBe("push_msg");
   });
+
+  it("canonicalizes setter-style action names and surfaces StateStore action descriptions in get_webpage_actions", async () => {
+    const storeNode = {
+      id: "store-chat",
+      type: "state_store",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "useAppStore",
+        storeName: "useAppStore",
+        fields: [
+          {
+            id: "f-sending",
+            name: "isSending",
+            type: "boolean",
+            reducer: "isSending_reducer",
+            actions: ["replace", "toggle", "reset"],
+          },
+          {
+            id: "f-messages",
+            name: "messages",
+            type: "ChatMessage[]",
+            isArray: true,
+            reducer: "messages_reducer",
+            customReducerCode: `// Appends a user message from chat input\nif (action === "addUserMessage") { return [...prev, next.payload]; }`,
+            reducerInputFields: [{ name: "content", type: "string", required: true }],
+          },
+        ],
+        actions: [
+          {
+            id: "sa-clear",
+            name: "clearThread",
+            targetFieldId: "f-messages",
+            targetFieldName: "messages",
+            actionType: "reset",
+            description: "Clears all messages in the active conversation",
+          },
+        ],
+      },
+    };
+
+    const steps = enrichActionSteps(
+      [
+        {
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-chat",
+          stateKey: "isSending",
+          stateActionName: "setIsSending",
+          stateValueSource: { kind: "literal", value: "true" },
+        },
+        {
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-chat",
+          stateKey: "messages",
+          stateActionName: "appendUserMessage",
+          statePayloadBindings: [
+            { argName: "content", source: { kind: "state_var", sourceType: "local", stateKey: "chatInput" } },
+          ],
+        },
+      ],
+      {
+        nodes: [storeNode],
+        endpoints: [],
+        sectionStates: [],
+      },
+    );
+
+    expect(steps[0]?.stateActionName).toBe("replace");
+    expect(steps[1]?.stateActionName).toBe("addUserMessage");
+
+    const pageNode = {
+      nodeId: "page-chat",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "/chat",
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            actions: [
+              {
+                id: "act-send",
+                name: "handleSend",
+                event: "submit",
+                actionSteps: steps.map((s, idx) => ({
+                  ...s,
+                  id: s.id || `astep-${idx}`,
+                  order: s.order ?? idx + 1,
+                })) as unknown as Parameters<typeof fetchAndFormatWebPageSlice>[0]["node"] extends { data?: { sections?: Array<{ actions?: Array<{ actionSteps?: infer A }> }> } } ? A : never,
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const actionsText = await fetchAndFormatWebPageSlice({
+      convex: null,
+      node: pageNode,
+      slice: "actions",
+      filter: { includeAll: true },
+      allNodes: [
+        {
+          id: storeNode.id,
+          type: storeNode.type,
+          position: storeNode.position,
+          fractionalIndex: "a0",
+          data: storeNode.data,
+        } as unknown as Parameters<typeof fetchAndFormatWebPageSlice>[0]["allNodes"] extends ReadonlyArray<infer T> | undefined ? T : never,
+      ],
+    });
+
+    expect(actionsText).toContain("Available StateStore Actions");
+    expect(actionsText).toContain("Appends a user message from chat input");
+    expect(actionsText).toContain("Clears all messages in the active conversation");
+    expect(actionsText).toContain("[payload: content:string]");
+  });
 });

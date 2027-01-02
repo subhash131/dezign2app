@@ -1932,6 +1932,10 @@ const STORE_ACTION_ALIAS_GROUPS: ReadonlyArray<ReadonlyArray<string>> = [
   ["reset", "clear"],
   ["remove", "filter"],
   ["update", "upsert"],
+  ["addusermessage", "appendusermessage"],
+  ["addassistantmessage", "appendassistantmessage"],
+  ["addsystemmessage", "appendsystemmessage"],
+  ["stream", "append_stream", "chunk"],
 ];
 
 /**
@@ -1950,19 +1954,221 @@ export function extractReducerActionsFromCode(code?: string): string[] {
   for (const m of code.matchAll(/\baction\s*={2,3}\s*["']([^"']+)["']/g)) {
     add(m[1]);
   }
-  for (const m of code.matchAll(/["']([^"']+)["']\s*={2,3}\s*action\b/g)) {
+  for (const m of code.matchAll(/["']([^"']+)["']\s*={2,3}\s*(?:[a-zA-Z_$][a-zA-Z0-9_$]*\??\.)?action\b/g)) {
     add(m[1]);
   }
   for (const m of code.matchAll(/\bcase\s+["']([^"']+)["']\s*:/g)) {
     add(m[1]);
   }
-  for (const m of code.matchAll(/\[([^\]]+)\]\s*\.includes\(\s*action\s*\)/g)) {
+  for (const m of code.matchAll(/\[([^\]]+)\]\s*\.includes\(\s*(?:[a-zA-Z_$][a-zA-Z0-9_$]*\??\.)?action\s*\)/g)) {
     const inner = m[1] || "";
     for (const q of inner.matchAll(/["']([^"']+)["']/g)) {
       add(q[1]);
     }
   }
   return found;
+}
+
+export interface StoreFieldActionDescription {
+  action: string;
+  aliases: string[];
+  source: "custom_reducer" | "field_actions" | "store_action" | "type_default";
+  description: string;
+  valueless: boolean;
+  inputFields?: Array<{ name: string; type: string; required?: boolean }>;
+}
+
+const STANDARD_STORE_ACTION_DESCRIPTIONS: Record<string, string> = {
+  set: "Replaces the field value directly with the incoming payload",
+  replace: "Overwrites the current field value with the incoming payload",
+  append: "Appends item(s) or text to the end of the existing list/string",
+  add: "Adds item(s) to the existing collection",
+  prepend: "Prepends item(s) or text to the start of the existing list/string",
+  pop: "Removes the last element from the array (no value required)",
+  remove: "Removes an item matching id, index, or value from the array",
+  filter: "Filters matching items out of the array",
+  update: "Updates an object or matching array item in place by id/patch",
+  upsert: "Updates an existing item by id or inserts it if not found",
+  toggle: "Inverts the boolean value (no value required)",
+  increment: "Adds a numeric amount (default 1) to the current number",
+  decrement: "Subtracts a numeric amount (default 1) from the current number",
+  merge: "Shallow-merges incoming keys into the existing object",
+  reset: "Resets the field to its initial/default value (no value required)",
+  clear: "Clears the field back to empty/initial state (no value required)",
+  stream: "Appends a streaming text delta chunk to the current/latest message",
+  append_stream: "Appends a streaming text delta chunk to the current/latest message",
+  chunk: "Appends a streaming text delta chunk to the current/latest message",
+  addusermessage: "Creates and appends a user message from string content/payload",
+  appendusermessage: "Creates and appends a user message from string content/payload",
+  addassistantmessage: "Creates and appends an assistant message from string content/payload",
+  appendassistantmessage: "Creates and appends an assistant message from string content/payload",
+  addsystemmessage: "Creates and appends a system message from string content/payload",
+  appendsystemmessage: "Creates and appends a system message from string content/payload",
+  populate: "Populates store fields from an API/object payload",
+  default: "Default reducer update when no explicit action name is dispatched",
+};
+
+function extractReducerActionCommentOrSnippet(
+  code: string | undefined,
+  actionName: string,
+): string | undefined {
+  if (!code || !code.trim()) return undefined;
+  const escaped = actionName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const lines = code.split(/\r?\n/);
+  const matchIdx = lines.findIndex((line) =>
+    new RegExp(
+      `(?:\\baction\\s*={2,3}\\s*["']${escaped}["']|["']${escaped}["']\\s*={2,3}\\s*(?:[a-zA-Z_$][a-zA-Z0-9_$]*\\??\\.)?action\\b|\\bcase\\s+["']${escaped}["']\\s*:|\\[[^\\]]*["']${escaped}["'][^\\]]*\\]\\.includes\\()`,
+    ).test(line),
+  );
+  if (matchIdx === -1) return undefined;
+
+  const comments: string[] = [];
+  for (let i = matchIdx - 1; i >= Math.max(0, matchIdx - 3); i--) {
+    const trimmed = lines[i]!.trim();
+    if (trimmed.startsWith("//")) {
+      const cleaned = trimmed
+        .replace(/^\/\/\s*/, "")
+        .replace(/^\d+[a-z]?\.\s*Action:\s*/i, "")
+        .trim();
+      if (cleaned && !cleaned.startsWith("e.g.")) {
+        comments.unshift(cleaned);
+      }
+    } else if (trimmed === "") {
+      continue;
+    } else {
+      break;
+    }
+  }
+  if (comments.length > 0) {
+    return comments.join(" — ");
+  }
+
+  const snippetLines: string[] = [];
+  for (let i = matchIdx + 1; i < Math.min(lines.length, matchIdx + 5); i++) {
+    const trimmed = lines[i]!.trim();
+    if (!trimmed || trimmed === "{" || trimmed === "}") continue;
+    snippetLines.push(trimmed);
+    if (trimmed.startsWith("return ") || snippetLines.length >= 2) break;
+  }
+  if (snippetLines.length > 0) {
+    const compact = snippetLines.join(" ").replace(/\s+/g, " ");
+    return compact.length > 120 ? `${compact.slice(0, 117)}...` : compact;
+  }
+  return undefined;
+}
+
+/**
+ * Returns rich action metadata (canonical name, aliases, description/code summary,
+ * valueless flag, and expected payload inputs) for a StateStoreNode field so both
+ * UI editors and AI agents can see exactly what each action does and expects.
+ */
+export function describeStoreFieldActions(
+  field?: {
+    id?: string;
+    name?: string;
+    type?: string;
+    isArray?: boolean;
+    reducer?: string;
+    customReducerCode?: string;
+    actions?: readonly string[];
+    reducerActions?: readonly string[];
+    reducerInputFields?: ReadonlyArray<{ name: string; type: string; required?: boolean }>;
+  },
+  storeActions?: ReadonlyArray<{
+    id?: string;
+    name?: string;
+    targetFieldId?: string;
+    targetFieldName?: string;
+    actionType?: string;
+    description?: string;
+    code?: string;
+    parameters?: ReadonlyArray<{ name: string; type: string; required?: boolean }>;
+  }>,
+): StoreFieldActionDescription[] {
+  const { actions } = resolveStateStoreFieldActions(field, storeActions);
+  const codeActions = new Set(
+    extractReducerActionsFromCode(field?.customReducerCode).map((a) => a.toLowerCase()),
+  );
+  const fieldActionsSet = new Set(
+    [
+      ...(Array.isArray(field?.actions) ? field.actions : []),
+      ...(Array.isArray(field?.reducerActions) ? field.reducerActions : []),
+    ].map((a) => a.trim().toLowerCase()),
+  );
+
+  type StoreActionItem = NonNullable<typeof storeActions>[number];
+  const matchingStoreActions: StoreActionItem[] =
+    Array.isArray(storeActions) && field
+      ? (storeActions as readonly StoreActionItem[]).filter((sa) => {
+          const fieldNameKey = (field.name || "").trim().toLowerCase();
+          return (
+            (field.id && sa.targetFieldId === field.id) ||
+            (fieldNameKey && (sa.targetFieldName || "").trim().toLowerCase() === fieldNameKey)
+          );
+        })
+      : [];
+
+  return actions.map((action) => {
+    const lower = action.toLowerCase();
+    const aliasGroup = STORE_ACTION_ALIAS_GROUPS.find((g) => g.includes(lower));
+    const aliases = aliasGroup ? [...aliasGroup] : [action];
+
+    const matchedStoreAction = matchingStoreActions.find(
+      (sa) => (sa.name || "").trim().toLowerCase() === lower,
+    );
+
+    let source: StoreFieldActionDescription["source"] = "type_default";
+    if (matchedStoreAction) {
+      source = "store_action";
+    } else if (codeActions.has(lower)) {
+      source = "custom_reducer";
+    } else if (fieldActionsSet.has(lower)) {
+      source = "field_actions";
+    }
+
+    const codeHint = extractReducerActionCommentOrSnippet(field?.customReducerCode, action);
+    let description = "";
+    if (matchedStoreAction?.description?.trim()) {
+      description = matchedStoreAction.description.trim();
+    } else if (matchedStoreAction?.code?.trim()) {
+      const compact = matchedStoreAction.code.trim().replace(/\s+/g, " ");
+      description =
+        compact.length > 120 ? `Store action: ${compact.slice(0, 117)}...` : `Store action: ${compact}`;
+    } else if (codeHint) {
+      description = codeHint;
+    } else if (STANDARD_STORE_ACTION_DESCRIPTIONS[lower]) {
+      description = STANDARD_STORE_ACTION_DESCRIPTIONS[lower]!;
+    } else if (matchedStoreAction?.actionType) {
+      description =
+        STANDARD_STORE_ACTION_DESCRIPTIONS[matchedStoreAction.actionType.toLowerCase()] ||
+        `Store ${matchedStoreAction.actionType} action on ${field?.name || "field"}`;
+    } else {
+      description = `Dispatches { action: "${action}" } to ${field?.reducer || `${field?.name || "field"}_reducer`}`;
+    }
+
+    const inputFields = matchedStoreAction?.parameters?.length
+      ? matchedStoreAction.parameters.map((p) => ({
+          name: p.name,
+          type: p.type,
+          required: p.required,
+        }))
+      : !isValuelessReducerAction(action) && Array.isArray(field?.reducerInputFields) && field.reducerInputFields.length > 0
+        ? field.reducerInputFields.map((f) => ({
+            name: f.name,
+            type: f.type,
+            required: f.required,
+          }))
+        : undefined;
+
+    return {
+      action,
+      aliases,
+      source,
+      description,
+      valueless: isValuelessReducerAction(action),
+      ...(inputFields ? { inputFields } : {}),
+    };
+  });
 }
 
 /**

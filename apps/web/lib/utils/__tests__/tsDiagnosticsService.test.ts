@@ -569,3 +569,219 @@ describe("buildReducerFileContent", () => {
     );
   });
 });
+
+describe("buildWebPageActionTsSnippets", () => {
+  it("compiles valid cal_agent handleChatSubmit with zero TS errors and detects TS2345 on invalid store argument types", async () => {
+    const { buildWebPageActionTsSnippets } = await import("../webPageTsDiagnostics");
+    type BackendNode = import("@/types/canvas").BackendNode;
+    type Endpoint = import("@workspace/canvas/types").Endpoint;
+
+    const typesNode: BackendNode = {
+      id: "types-chat",
+      type: "types",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "ChatTypes",
+        types: [
+          {
+            id: "t-chat-msg",
+            name: "ChatMessage",
+            kind: "interface",
+            fields: [
+              { id: "tf1", name: "id", type: "string", required: true },
+              { id: "tf2", name: "role", type: "string", required: true },
+              { id: "tf3", name: "content", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+    };
+
+    const storeNode: BackendNode = {
+      id: "store-app",
+      type: "state_store",
+      position: { x: 100, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "App",
+        storeName: "App",
+        fields: [
+          { id: "f-display", name: "display", type: "string", defaultValue: "0" },
+          { id: "f-msgs", name: "messages", type: "ChatMessage[]", isArray: true, customTypeId: "t-chat-msg" },
+          { id: "f-sending", name: "isSending", type: "boolean", defaultValue: false },
+        ],
+        actions: [
+          { id: "sa-sending", name: "setIsSending", actionType: "set", targetFieldId: "f-sending", targetFieldName: "isSending" },
+          {
+            id: "sa-user",
+            name: "appendUserMessage",
+            actionType: "append",
+            targetFieldId: "f-msgs",
+            targetFieldName: "messages",
+            parameters: [{ id: "p1", name: "payload", required: false, type: "string | { content?: string; id?: string; role?: string }" }],
+          },
+          {
+            id: "sa-assistant",
+            name: "appendAssistantMessage",
+            actionType: "append",
+            targetFieldId: "f-msgs",
+            targetFieldName: "messages",
+            parameters: [{ id: "p2", name: "payload", required: false, type: "string | { content?: string; id?: string; role?: string }" }],
+          },
+        ],
+      },
+    };
+
+    const endpoint: Endpoint & { nodeId: string } = {
+      id: "ep-chat",
+      nodeId: "svc-calc",
+      name: "/api/agent/chat",
+      type: "POST",
+      requireAuth: false,
+      requestBody: {
+        id: "rb-schema",
+        mode: "field_builder",
+        fields: [
+          { id: "rb1", name: "message", type: "string", required: true },
+          { id: "rb2", name: "currentDisplay", type: "string", required: false },
+        ],
+      },
+      responseFields: [
+        { id: "rf1", name: "content", type: "string", required: true },
+      ],
+    };
+
+    const svcNode: BackendNode = {
+      id: "svc-calc",
+      type: "service",
+      position: { x: 200, y: 0 },
+      fractionalIndex: "a2",
+      data: { label: "Calculator API", port: "3001", endpoints: [endpoint] },
+    };
+
+    const makePage = (badAction: boolean): BackendNode => ({
+      id: "page-root",
+      type: "webPage",
+      position: { x: 0, y: 100 },
+      fractionalIndex: "a3",
+      data: {
+        label: "/",
+        studioSchemaVersion: 2,
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            localHooks: [
+              { id: "h-chat", name: "chatInput", hookType: "useState", valueType: "string", setterName: "setChatInput", initialValue: '""' },
+            ],
+            actions: [
+              {
+                id: "act-submit",
+                name: "handleChatSubmit",
+                event: "submit",
+                actionSteps: [
+                  {
+                    id: "step-1",
+                    order: 1,
+                    type: "state_mutation",
+                    stateTargetKind: "store",
+                    stateStoreNodeId: "store-app",
+                    stateKey: "messages",
+                    stateTargetFieldId: "f-msgs",
+                    stateActionName: "appendUserMessage",
+                    stateValueSource: badAction
+                      ? { kind: "state_var", sourceType: "store", storeNodeId: "store-app", storeName: "App", stateKey: "isSending" }
+                      : { kind: "state_var", stateKey: "chatInput" },
+                  },
+                  {
+                    id: "step-2",
+                    order: 2,
+                    type: "hook_call",
+                    hookNodeId: "local:section:sec-main",
+                    hookId: "h-chat",
+                    hookName: "chatInput",
+                    hookSetterName: "setChatInput",
+                    hookCallMode: "setter",
+                    hookValueSource: { kind: "literal", value: "" },
+                  },
+                  {
+                    id: "step-3",
+                    order: 3,
+                    type: "api_call",
+                    serviceNodeId: "svc-calc",
+                    endpointId: "ep-chat",
+                  },
+                  {
+                    id: "step-4",
+                    order: 4,
+                    type: "state_mutation",
+                    stateTargetKind: "store",
+                    stateStoreNodeId: "store-app",
+                    stateKey: "messages",
+                    stateTargetFieldId: "f-msgs",
+                    stateActionName: "appendAssistantMessage",
+                    stateValueSource: { kind: "prev_response", stepId: "step-3", fieldPath: "content" },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const compileCheck = (snippets: ReturnType<typeof buildWebPageActionTsSnippets>) => {
+      const s = snippets[0]!;
+      const files = new Map<string, string>();
+      files.set("/action.tsx", s.fullFileContent);
+      const workspaceTypes = `declare module "@workspace/types" {\n  export interface ChatMessage { id: string; role: string; content: string; }\n}\n`;
+      files.set("/env.d.ts", `${workspaceTypes}\n${s.extraAmbientDts || ""}`);
+
+      const opts: ts.CompilerOptions = {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        jsx: ts.JsxEmit.ReactJSX,
+        strict: true,
+        noUncheckedIndexedAccess: true,
+        skipLibCheck: true,
+        noEmit: true,
+      };
+      const defaultHost = ts.createCompilerHost(opts);
+      const host: ts.CompilerHost = {
+        ...defaultHost,
+        fileExists: (f) => files.has(f) || defaultHost.fileExists(f),
+        readFile: (f) => files.get(f) ?? defaultHost.readFile(f),
+        getSourceFile: (f, lang) => {
+          const content = files.get(f);
+          if (content !== undefined) return ts.createSourceFile(f, content, lang);
+          return defaultHost.getSourceFile(f, lang);
+        },
+      };
+      const program = ts.createProgram(["/action.tsx", "/env.d.ts"], opts, host);
+      return ts
+        .getPreEmitDiagnostics(program)
+        .filter((d) => d.file?.fileName === "/action.tsx");
+    };
+
+    const validSnippets = buildWebPageActionTsSnippets({
+      pageNode: makePage(false),
+      allNodes: [typesNode, storeNode, svcNode],
+      allEdges: [],
+      endpoints: [endpoint],
+    });
+    expect(validSnippets).toHaveLength(1);
+    const validDiags = compileCheck(validSnippets);
+    expect(validDiags.map((d) => `${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`)).toEqual([]);
+
+    const invalidSnippets = buildWebPageActionTsSnippets({
+      pageNode: makePage(true),
+      allNodes: [typesNode, storeNode, svcNode],
+      allEdges: [],
+      endpoints: [endpoint],
+    });
+    const invalidDiags = compileCheck(invalidSnippets);
+    expect(invalidDiags.some((d) => d.code === 2345)).toBe(true);
+  }, 60000);
+});

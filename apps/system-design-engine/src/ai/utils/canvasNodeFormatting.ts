@@ -2,6 +2,7 @@ import {
   DEFAULT_AUTH_FRAMEWORK,
   DEFAULT_BETTER_AUTH_VERSION,
   canUseHookInScope,
+  describeStoreFieldActions,
   flattenAllPipelineSteps,
   getEmailTemplateOutHandle,
   getEndpointPipelineValidationIssues,
@@ -1993,29 +1994,84 @@ export function formatCanvasNodeDetails(ctx: NodeFormatContext): void {
     );
   } else if (type === "state_store") {
     const fields = data.fields || [];
-    const FIELD_COMPACT_HANDLED = new Set(["id", "name", "type", "customTypeId", "customReducerCode"]);
-    const FIELD_FULL_HANDLED = new Set(["id", "name", "type", "customTypeId"]);
+    const storeActions = Array.isArray(data.actions) ? data.actions : [];
+    const FIELD_COMPACT_HANDLED = new Set([
+      "id",
+      "name",
+      "type",
+      "customTypeId",
+      "customReducerCode",
+      "actions",
+      "reducerActions",
+      "reducerInputFields",
+    ]);
+    const FIELD_FULL_HANDLED = new Set([
+      "id",
+      "name",
+      "type",
+      "customTypeId",
+      "actions",
+      "reducerActions",
+      "reducerInputFields",
+    ]);
     lines.push(
       `  storeName=${data.storeName || label}, fields=[${fields
         .map((f) => {
+          const actionDescs = describeStoreFieldActions(f, storeActions);
           if (isTopology) {
-            return `${f.name}:${f.type}${f.isArray && !String(f.type || "").endsWith("[]") ? "[]" : ""}(in="${getStateStoreFieldInHandle(f.id)}", out="${getStateStoreFieldOutHandle(f.id)}"${f.customTypeId ? `, customTypeId="${f.customTypeId}"` : ""})`;
+            const actList = actionDescs
+              .filter((a) => a.action !== "default")
+              .map((a) => a.action)
+              .join("|");
+            return `${f.name}:${f.type}${f.isArray && !String(f.type || "").endsWith("[]") ? "[]" : ""}(in="${getStateStoreFieldInHandle(f.id)}", out="${getStateStoreFieldOutHandle(f.id)}"${f.customTypeId ? `, customTypeId="${f.customTypeId}"` : ""}${actList ? `, actions=${actList}` : ""})`;
           }
           const fExtras = formatExtraAttributes(
             f,
             ctx.isFullDetail ? FIELD_FULL_HANDLED : FIELD_COMPACT_HANDLED,
             getObjProp(f, "isArray") === false ? new Set(["isArray"]) : undefined,
           );
+          const actionSummaries = actionDescs
+            .filter((a) => a.action !== "default")
+            .map((a) => {
+              const argsStr =
+                a.inputFields && a.inputFields.length > 0
+                  ? `(${a.inputFields.map((p) => `${p.name}${p.required === false ? "?" : ""}:${p.type}`).join(", ")})`
+                  : a.valueless
+                    ? "(no-value)"
+                    : "";
+              return `${a.action}${argsStr}: ${a.description}`;
+            });
           const attrs = [
             `in="${getStateStoreFieldInHandle(f.id)}"`,
             `out="${getStateStoreFieldOutHandle(f.id)}"`,
             f.customTypeId ? `customTypeId="${f.customTypeId}"` : "",
+            actionSummaries.length > 0 ? `actions=[${actionSummaries.join(" | ")}]` : "",
             ...fExtras,
           ].filter(Boolean);
           return `${f.name}:${f.type}(${attrs.join(", ")})`;
         })
         .join(", ")}]`,
     );
+    if (!isTopology && storeActions.length > 0) {
+      const actionDetails = storeActions
+        .map((sa) => {
+          const name = String(sa.name || "").trim();
+          if (!name) return "";
+          const target = sa.targetFieldName ? `->${sa.targetFieldName}` : "";
+          const kind = sa.actionType ? `:${sa.actionType}` : "";
+          const desc =
+            typeof sa.description === "string" && sa.description.trim()
+              ? `: ${sa.description.trim()}`
+              : typeof sa.code === "string" && sa.code.trim()
+                ? `: ${sa.code.trim().replace(/\s+/g, " ").slice(0, 100)}`
+                : "";
+          return `${name}(${kind}${target})${desc}`;
+        })
+        .filter(Boolean);
+      if (actionDetails.length > 0) {
+        lines.push(`  storeActions=[${actionDetails.join(" | ")}]`);
+      }
+    }
   } else if (type === "browser_storage") {
     const keys = data.keys || [];
     lines.push(
