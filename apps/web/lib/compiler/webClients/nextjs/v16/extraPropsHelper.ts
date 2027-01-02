@@ -271,3 +271,34 @@ export function injectExtraPropsIntoSubTag(
   );
   return `${prefix}${injectedSubtree}`;
 }
+
+/**
+ * Injects pre-formatted JSX attributes (e.g. DOM event bindings) onto the opening tag
+ * of a rendered JSX element or sub-tag, skipping any attribute name already present.
+ */
+export function injectRawAttrsIntoTag(
+  jsx: string,
+  attrs: Array<{ propName: string; attrText: string }>,
+  targetTagName?: string,
+): string {
+  if (!attrs.length) return jsx;
+  if (targetTagName) {
+    const pattern = new RegExp(`<${targetTagName}(?=[\\s>/])`);
+    const match = pattern.exec(jsx);
+    if (match) {
+      const idx = match.index;
+      return `${jsx.slice(0, idx)}${injectRawAttrsIntoTag(jsx.slice(idx), attrs)}`;
+    }
+  }
+  const closeInfo = findOpeningTagCloseIndex(jsx);
+  if (!closeInfo) return jsx;
+  const openTag = jsx.slice(0, closeInfo.endIdx);
+  const tail = jsx.slice(closeInfo.endIdx);
+  const existingProps = findTopLevelPropNames(openTag);
+  const toAppend = attrs
+    .filter((a) => a.propName && !existingProps.has(a.propName))
+    .map((a) => ` ${a.attrText.trim()}`)
+    .join("");
+  if (!toAppend) return jsx;
+  return `${openTag}${toAppend}${tail}`;
+}

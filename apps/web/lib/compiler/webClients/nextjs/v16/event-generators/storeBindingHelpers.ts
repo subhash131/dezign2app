@@ -390,6 +390,26 @@ export function generateStoreUpdatesCode({
         continue;
       }
       if (vPath) {
+        const matchedPayloadSrcStep = Array.isArray(actionSteps)
+          ? actionSteps.find(
+              (s) =>
+                s.type === "state_mutation" &&
+                s.stateValueSource?.kind === "state_var" &&
+                ((b.targetFieldId && s.stateTargetFieldId === b.targetFieldId) ||
+                  (b.targetFieldName && s.stateKey === b.targetFieldName) ||
+                  s.id === b.actionId ||
+                  (b.id && b.id.endsWith(`-${s.id}`))),
+            )
+          : undefined;
+        if (matchedPayloadSrcStep?.stateValueSource?.kind === "state_var") {
+          const srcExpr = resolveFieldSourceExpression(matchedPayloadSrcStep.stateValueSource, {
+            stepOutputMap: new Map(),
+            hasTriggerResult: false,
+            payloadVar: "bodyFields",
+          });
+          preTrigger += `      ${storeHookName}.getState().${storeActionName}(${srcExpr});\n`;
+          continue;
+        }
         preTrigger += `      ${storeHookName}.getState().${storeActionName}(${buildDotAccessChain(vPath, payloadVar)});\n`;
         continue;
       }

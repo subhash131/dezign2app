@@ -564,7 +564,7 @@ export function generateZustandStore(
 
   const streamLines = activeStreamFields.map((f) => {
     const fPascal = toPascalCase(f.name);
-    return `  stream${fPascal}: (chunkOrDelta?: { delta?: string; chunk?: string; text?: string; done?: boolean; id?: string; role?: string; sender?: string } | string) => void;`;
+    return `  stream${fPascal}: (chunkOrDelta?: { delta?: string; token?: string; chunk?: string; text?: string; done?: boolean; id?: string; role?: string; sender?: string } | string | Record<string, unknown> | unknown) => void;`;
   });
 
   const resetFieldLines = fields
@@ -1057,7 +1057,7 @@ ${payloadPrep}
 
       return `  stream${fPascal}: (chunkOrDelta) => set((s) => {
     const src = typeof chunkOrDelta === "object" && chunkOrDelta !== null ? chunkOrDelta : {};
-    const delta = ("delta" in src && typeof src.delta === "string") ? src.delta : ("chunk" in src && typeof src.chunk === "string") ? src.chunk : ("text" in src && typeof src.text === "string") ? src.text : (typeof chunkOrDelta === "string" ? chunkOrDelta : "");
+    const delta = ("delta" in src && typeof src.delta === "string") ? src.delta : ("token" in src && typeof src.token === "string") ? src.token : ("chunk" in src && typeof src.chunk === "string") ? src.chunk : ("text" in src && typeof src.text === "string") ? src.text : (typeof chunkOrDelta === "string" ? chunkOrDelta : "");
     const role = ("role" in src && typeof src.role === "string") ? src.role : ${JSON.stringify(assistantRoleVal)};
     const done = Boolean("done" in src && src.done);
     const current = Array.isArray(s.${fName}) ? s.${fName} : [];

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compileWebPageNodes } from "../compileWebPageNode";
+import { compileNextjsV16WebClient } from "../webClients/nextjs/v16";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { Endpoint, AnyMessagingResource } from "@workspace/canvas/types";
 
@@ -415,6 +416,138 @@ describe("compileWebPageNodes Realtime SSE generation", () => {
     // Page 2 receives agent_two_stream, but NOT agent_one_stream
     expect(page2Code).toContain('es.addEventListener("agent_two_stream"');
     expect(page2Code).not.toContain('es.addEventListener("agent_one_stream"');
+  });
+
+  it("preserves manual actionSteps/storeActionBindings on derived LangGraph SSE connections and streams tokens into store", () => {
+    const storeNode: BackendNode = {
+      id: "store-chat",
+      type: "state_store",
+      position: { x: 0, y: 200 },
+      fractionalIndex: "a0a",
+      data: {
+        label: "useAppStore",
+        storeName: "useAppStore",
+        fields: [
+          {
+            id: "fld-msgs",
+            name: "messages",
+            type: "ChatMessage[]",
+            isArray: true,
+            actions: ["set", "append", "stream"],
+            defaultValue: [],
+          },
+        ],
+      },
+    };
+
+    const webPageNode: BackendNode = {
+      id: "node-page-chat",
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "/",
+        isRoot: true,
+        appSlug: "ai-assistant",
+        realtimeConnections: [
+          {
+            id: "invoke_agent",
+            protocol: "SSE",
+            eventName: "agent.response",
+            sourceServiceNodeId: "node-service-ai",
+            actionSteps: [
+              {
+                id: "rtc-step-stream",
+                order: 1,
+                type: "state_mutation",
+                stateTargetKind: "store",
+                stateStoreNodeId: "store-chat",
+                stateKey: "messages",
+                stateUpdateType: "stream",
+                stateActionName: "streamMessages",
+                stateTargetFieldId: "fld-msgs",
+                stateValueSource: { kind: "realtime_payload", fieldPath: "token" },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const pageRefNode: BackendNode = {
+      id: "node-page-ref-1",
+      type: "page_ref",
+      position: { x: 700, y: 0 },
+      fractionalIndex: "a2",
+      data: {
+        label: "Ref: /",
+        targetPageId: "node-page-chat",
+      },
+    };
+
+    const serviceNode: BackendNode = {
+      id: "node-service-ai",
+      type: "service",
+      position: { x: 400, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "Calculator API",
+        port: "3001",
+      },
+    };
+
+    const endpoints: (Endpoint & { nodeId: string })[] = [
+      {
+        id: "ep-chat",
+        name: "POST /api/agent/chat",
+        type: "POST",
+        nodeId: "node-service-ai",
+        pipelineSteps: [
+          {
+            id: "invoke_agent",
+            name: "Invoke Agent",
+            type: "langgraph_invoke",
+            enabled: true,
+            langGraphStreamingEnabled: true,
+            langGraphStreamingProtocol: "sse",
+            clientDeliveryEventName: "agent.response",
+            clientDeliveryPageRefNodeId: "node-page-ref-1",
+          },
+        ],
+      },
+    ];
+
+    const webAppNode: BackendNode = {
+      id: "node-webapp-ai",
+      type: "webApp",
+      position: { x: -200, y: 0 },
+      fractionalIndex: "a00",
+      data: { label: "AI Assistant", appSlug: "ai-assistant" },
+    };
+
+    const result = compileNextjsV16WebClient(
+      [webPageNode],
+      endpoints,
+      [],
+      [webAppNode, webPageNode, serviceNode, pageRefNode, storeNode],
+      [],
+      "AI Assistant",
+      [],
+      "ai-assistant",
+      webAppNode,
+    );
+
+    const pageFile = result.files.find((f) => f.filename.endsWith("page.tsx"));
+    const storeFile = result.files.find(
+      (f) => f.filename.startsWith("lib/stores/use") && f.filename.endsWith("Store.ts"),
+    );
+    expect(pageFile).toBeDefined();
+    expect(storeFile).toBeDefined();
+
+    expect(pageFile!.content).toContain('import { useUseAppStore } from "@/lib/stores";');
+    expect(pageFile!.content).toContain('es.addEventListener("agent.response"');
+    expect(pageFile!.content).toContain("useUseAppStore.getState().streamMessages(parsed);");
+    expect(storeFile!.content).toContain('"token" in src && typeof src.token === "string"');
   });
 });
 
