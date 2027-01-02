@@ -499,7 +499,22 @@ export function configureStateMutationStep(
       if (canonical) {
         resolvedAction = canonical;
       } else if (requestedAction) {
-        resolvedAction = requestedAction;
+        // Recover when AI emits a setter-style name (e.g. "setIsSending", "toggleIsSending", "resetMessages")
+        // that isn't defined on store.actions — map its verb prefix onto the field's canonical reducer action.
+        const fieldNameSuffix = (matchedField.name || "").trim().toLowerCase();
+        const reqLower = requestedAction.trim().toLowerCase();
+        const verbMatch = fieldNameSuffix && reqLower.endsWith(fieldNameSuffix)
+          ? reqLower.slice(0, reqLower.length - fieldNameSuffix.length)
+          : undefined;
+        const prefixCanonical = verbMatch
+          ? resolveCanonicalStoreAction(
+              verbMatch,
+              matchedField,
+              storeActions,
+              Boolean(normalizedValueSource) || Boolean(normalizedPayloadBindings?.length),
+            )
+          : undefined;
+        resolvedAction = prefixCanonical ?? requestedAction;
       }
     }
   }

@@ -1315,7 +1315,19 @@ export function getActionStepTypeMismatches(
             })
           : undefined;
 
-        if (storeRef && !matchedStore) {
+        if (!storeRef) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: "Existing StateStoreNode",
+            actual: "undefined",
+            message: `Action "${actionName}" state mutation "${stateKey || "state"}" is missing a target StateStoreNode.`,
+          });
+        } else if (!matchedStore) {
           mismatches.push({
             sectionId,
             sectionName,

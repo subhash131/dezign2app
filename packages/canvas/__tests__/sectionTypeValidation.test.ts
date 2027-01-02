@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { describeStoreFieldActions, resolveCanonicalStoreAction } from "../utils";
 import {
   buildCustomTypeMap,
   getActionStepTypeMismatches,
@@ -1046,5 +1047,64 @@ describe("state_mutation reducer action & value mapping validation", () => {
     );
     expect(badMismatches).toHaveLength(1);
     expect(badMismatches[0]!.message).toContain("incompatible target type");
+  });
+
+  it("describes store field actions from customReducerCode comments and store.actions, and resolves message aliases", () => {
+    const field = {
+      id: "f-messages",
+      name: "messages",
+      type: "ChatMessage[]",
+      isArray: true,
+      reducer: "messages_reducer",
+      customReducerCode: `// Appends a user message with string content\nif (action === "addUserMessage" || action === "appendUserMessage") { return [...prev, next.payload]; }`,
+      reducerInputFields: [{ name: "content", type: "string", required: true }],
+    };
+    const storeActions = [
+      {
+        id: "sa-1",
+        name: "clearChat",
+        targetFieldId: "f-messages",
+        targetFieldName: "messages",
+        actionType: "reset",
+        description: "Clears all messages from store",
+      },
+    ];
+
+    expect(resolveCanonicalStoreAction("appendUserMessage", field, storeActions)).toBe(
+      "appendUserMessage",
+    );
+    expect(
+      resolveCanonicalStoreAction(
+        "appendUserMessage",
+        { ...field, customReducerCode: `if (action === "addUserMessage") { return [...prev, next.payload]; }` },
+        storeActions,
+      ),
+    ).toBe("addUserMessage");
+
+    const described = describeStoreFieldActions(field, storeActions);
+    const addMsg = described.find((d) => d.action === "addUserMessage");
+    const clearChat = described.find((d) => d.action === "clearChat");
+    expect(addMsg?.description).toContain("Appends a user message with string content");
+    expect(addMsg?.inputFields).toEqual([{ name: "content", type: "string", required: true }]);
+    expect(clearChat?.description).toBe("Clears all messages from store");
+
+    const missingStoreMismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "step-no-store",
+          order: 1,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateKey: "messages",
+        },
+      ],
+      [],
+      { actionName: "handleChatSubmit" },
+    );
+    expect(
+      missingStoreMismatches.some((m) =>
+        m.message.includes("is missing a target StateStoreNode"),
+      ),
+    ).toBe(true);
   });
 });
