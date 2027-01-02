@@ -55,6 +55,8 @@ import { RealtimeConnection, ClientDeliveryProtocol, Endpoint, PageStateObject, 
 import { SectionList, RealtimeConnectionList, WebSocketSection, WebRtcSection, useZoneHandLayout, resolveTypeMismatchConfigItem } from "./web-page";
 import { bringDominantStateStoreToFrontForPage } from "../frontend/useStateStoreHandLayout";
 import { NodeDeletionDialog } from "@/app/(canvas)/project/[projectId]/_components/NodeDeletionDialog";
+import { useNodeCodeDiagnostics } from "../../../../shared/business-logic-block/hooks/useTypeScriptDiagnostics";
+import { buildWebPageActionTsSnippets } from "@/lib/utils/webPageTsDiagnostics";
 
 export const WebPageNode = React.memo(({
   id,
@@ -480,8 +482,34 @@ export const WebPageNode = React.memo(({
       }),
     [data.sections, typeValidationNodes, data.localHooks, endpoints, studioRoot],
   );
+  const actionTsSnippets = React.useMemo(() => {
+    const selfPageNode: BackendNode = {
+      id,
+      type: "webPage",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data,
+    };
+    const allValidationNodes = [
+      selfPageNode,
+      ...typeValidationNodes.filter((n) => n.id !== id),
+    ];
+    return buildWebPageActionTsSnippets({
+      pageNode: selfPageNode,
+      allNodes: allValidationNodes,
+      allEdges: edges,
+      endpoints,
+    });
+  }, [id, data, typeValidationNodes, edges, endpoints]);
+  const tsDiagnostics = useNodeCodeDiagnostics({
+    nodeId: id,
+    snippets: actionTsSnippets,
+    debounceMs: 900,
+  });
+  const hasTsDiagnostics = tsDiagnostics.length > 0;
   const hasTypeMismatch = typeMismatches.length > 0;
   const [mismatchMenuOpen, setMismatchMenuOpen] = React.useState(false);
+  const [tsDiagMenuOpen, setTsDiagMenuOpen] = React.useState(false);
 
   const handleOpenTypeMismatch = React.useCallback(
     (mismatch: SectionTypeMismatch) => {
@@ -1547,7 +1575,7 @@ export const WebPageNode = React.memo(({
               "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
               selected && "ring-2 ring-destructive/60 border-destructive",
             )
-            : isDuplicateRoute || hasTypeMismatch
+            : isDuplicateRoute || hasTypeMismatch || hasTsDiagnostics
               ? cn(
                 "border-destructive/80 ring-1 ring-destructive/30 shadow-destructive/5",
                 selected && "ring-2 ring-destructive/60 border-destructive",
@@ -1785,6 +1813,62 @@ export const WebPageNode = React.memo(({
               </PopoverContent>
             </Popover>
           )}
+        </div>
+      )}
+
+      {/* TypeScript compiler error banner for generated *Action.tsx files */}
+      {hasTsDiagnostics && tsDiagnostics[0] && (
+        <div className="bg-destructive/10 border-b border-destructive/25 flex items-center text-[10px] text-destructive font-medium leading-tight nodrag">
+          <Popover open={tsDiagMenuOpen} onOpenChange={setTsDiagMenuOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                onClick={(e) => e.stopPropagation()}
+                className="flex-1 min-w-0 px-3 py-1.5 flex items-center gap-1.5 text-left hover:bg-destructive/15 transition-colors cursor-pointer"
+                title={tsDiagnostics
+                  .map(
+                    (d) =>
+                      `${d.snippetKey ? `[${d.snippetKey.replace(/^action-/, "")}] ` : ""}TS${d.code} (L${d.bodyLine}:${d.column}): ${d.message}`,
+                  )
+                  .join("\n")}
+              >
+                <AlertCircle size={12} className="shrink-0 text-destructive animate-pulse" />
+                <span className="truncate font-mono">
+                  TS error ({tsDiagnostics.length}): TS{tsDiagnostics[0].code} (L{tsDiagnostics[0].bodyLine}) — {tsDiagnostics[0].message}
+                </span>
+                {tsDiagnostics.length > 1 && <ChevronDown size={11} className="shrink-0 ml-auto" />}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              side="bottom"
+              align="end"
+              className="w-80 p-1.5 nodrag"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-2 py-1 text-[10px] font-semibold text-muted-foreground border-b border-border/60 mb-1">
+                Action TypeScript Errors ({tsDiagnostics.length})
+              </div>
+              <div className="max-h-56 overflow-y-auto space-y-1">
+                {tsDiagnostics.map((d, idx) => (
+                  <div
+                    key={`${d.code}-${d.line}-${d.column}-${idx}`}
+                    className="px-2 py-1.5 rounded bg-destructive/5 border border-destructive/15 text-[10px] font-mono leading-snug"
+                  >
+                    <div className="flex items-center gap-1.5 text-destructive font-semibold">
+                      <span>TS{d.code}</span>
+                      <span className="text-muted-foreground">L{d.bodyLine}:{d.column}</span>
+                      {d.snippetKey && (
+                        <span className="truncate text-muted-foreground">
+                          · {d.snippetKey.replace(/^action-/, "")}.tsx
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-destructive/95 break-words mt-0.5">{d.message}</div>
+                  </div>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
         </div>
       )}
 

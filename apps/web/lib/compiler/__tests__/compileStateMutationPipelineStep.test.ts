@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import ts from "typescript";
 import { BackendNode, BackendEdge } from "@/types/canvas";
 import { compileWebPageNode } from "../compileWebPageNode";
 import { compileNextjsV16WebClient } from "../webClients/nextjs/v16";
@@ -617,5 +618,200 @@ describe("compileStateMutationPipelineStep", () => {
       'useAppStore.getState().appendUserMessage({ content: bodyFields?.["chatInput"], role: "user" });',
     );
     expect(out.postTrigger).toBe("");
+  });
+
+  it("narrows local state_var chatInput passed to appendUserMessage so HandlechatsubmitAction.tsx has zero TS2345 errors", () => {
+    const typesNode: BackendNode = {
+      id: "types-chat",
+      type: "types",
+      position: { x: 0, y: 0 },
+      fractionalIndex: "a0",
+      data: {
+        label: "ChatTypes",
+        types: [
+          {
+            id: "t-msg",
+            name: "ChatMessage",
+            kind: "interface",
+            fields: [
+              { id: "tf1", name: "id", type: "string", required: true },
+              { id: "tf2", name: "role", type: "string", required: true },
+              { id: "tf3", name: "content", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+    };
+
+    const storeNode: BackendNode = {
+      id: "store-app",
+      type: "state_store",
+      position: { x: 100, y: 0 },
+      fractionalIndex: "a1",
+      data: {
+        label: "useAppStore",
+        storeName: "useAppStore",
+        fields: [
+          { id: "f-msgs", name: "messages", type: "ChatMessage[]", isArray: true, customTypeId: "t-msg" },
+          { id: "f-sending", name: "isSending", type: "boolean", defaultValue: false },
+        ],
+        actions: [
+          { id: "sa-sending", name: "setIsSending", actionType: "set", targetFieldId: "f-sending", targetFieldName: "isSending" },
+          {
+            id: "sa-user",
+            name: "appendUserMessage",
+            actionType: "append",
+            targetFieldId: "f-msgs",
+            targetFieldName: "messages",
+            parameters: [
+              { id: "p1", name: "payload", required: false, type: "string | { content?: string; id?: string; role?: string }" },
+            ],
+          },
+        ],
+      },
+    };
+
+    const pageNode: BackendNode = {
+      id: "page-root",
+      type: "webPage",
+      position: { x: 0, y: 100 },
+      fractionalIndex: "a2",
+      data: {
+        label: "/",
+        studioSchemaVersion: 2,
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            localHooks: [
+              { id: "h-chat", name: "chatInput", hookType: "useState", valueType: "string", setterName: "setChatInput", initialValue: '""' },
+            ],
+            actions: [
+              {
+                id: "act-submit",
+                name: "handleChatSubmit",
+                event: "submit",
+                url: "http://localhost:3001/api/agent/chat",
+                method: "POST",
+                actionSteps: [
+                  {
+                    id: "step-set-sending",
+                    order: 1,
+                    type: "state_mutation",
+                    stateTargetKind: "store",
+                    stateStoreNodeId: "store-app",
+                    stateKey: "isSending",
+                    stateTargetFieldId: "f-sending",
+                    stateActionName: "setIsSending",
+                    stateValueSource: { kind: "literal", value: "true" },
+                  },
+                  {
+                    id: "step-append-user-msg",
+                    order: 2,
+                    type: "state_mutation",
+                    stateTargetKind: "store",
+                    stateStoreNodeId: "store-app",
+                    stateKey: "messages",
+                    stateTargetFieldId: "f-msgs",
+                    stateActionName: "appendUserMessage",
+                    stateValueSource: { kind: "state_var", stateKey: "chatInput" },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const webAppNode: BackendNode = {
+      id: "webapp-1",
+      type: "webApp",
+      position: { x: -100, y: 0 },
+      fractionalIndex: "a0",
+      data: { label: "Calc", appSlug: "calc" },
+    };
+
+    const result = compileNextjsV16WebClient(
+      [pageNode],
+      [],
+      [],
+      [webAppNode, typesNode, storeNode, pageNode],
+      [],
+      "Calc",
+      [],
+      "calc",
+      webAppNode,
+    );
+
+    const actionFile = result.files.find((f) => f.filename.endsWith("HandlechatsubmitAction.tsx"));
+    const storeFile = result.files.find((f) => f.filename === "lib/stores/useUseAppStore.ts");
+    expect(actionFile).toBeDefined();
+    expect(storeFile).toBeDefined();
+    expect(actionFile!.content).not.toContain('appendUserMessage(bodyFields?.["chatInput"]);');
+    expect(actionFile!.content).toContain("useUseAppStore.getState().appendUserMessage(");
+
+    // Type-check HandlechatsubmitAction.tsx directly against generated useUseAppStore
+    const files = new Map<string, string>();
+    files.set("/action.tsx", actionFile!.content);
+    files.set(
+      "/env.d.ts",
+      `declare const process: { env: Record<string, string | undefined> };
+      declare namespace React {
+        export type ReactNode = string | number | boolean | null | undefined | { [key: string]: unknown };
+        export interface FormEvent { preventDefault(): void; stopPropagation(): void; currentTarget: EventTarget; target: EventTarget; nativeEvent: Event & { stopImmediatePropagation?: () => void; isComposing?: boolean }; }
+        export interface MouseEvent { preventDefault(): void; stopPropagation(): void; currentTarget: EventTarget; target: EventTarget; button: number; }
+        export interface ChangeEvent<T = HTMLElement> { target: EventTarget & T; currentTarget: EventTarget & T; }
+      }
+      declare namespace JSX { export interface IntrinsicElements { [elemName: string]: Record<string, any>; } }
+      declare module "react/jsx-runtime" { export const jsx: (...args: any[]) => any; export const jsxs: (...args: any[]) => any; export const Fragment: any; }
+      declare module "react" {
+        export type ReactNode = React.ReactNode;
+        export type FormEvent = React.FormEvent;
+        export type MouseEvent = React.MouseEvent;
+        export type ChangeEvent<T = HTMLElement> = React.ChangeEvent<T>;
+        export function useState<T>(v: T): [T, (n: T) => void];
+        export default React;
+      }
+      declare module "@workspace/ui/components/button" { export const Button: (p: Record<string, any>) => unknown; }
+      declare module "@workspace/ui/components/card" { export const Card: (p: Record<string, any>) => unknown; export const CardHeader: (p: Record<string, any>) => unknown; export const CardTitle: (p: Record<string, any>) => unknown; export const CardContent: (p: Record<string, any>) => unknown; export const CardFooter: (p: Record<string, any>) => unknown; }
+      declare module "@workspace/ui/components/input" { export const Input: (p: Record<string, any>) => unknown; }
+      declare module "@workspace/ui/components/label" { export const Label: (p: Record<string, any>) => unknown; }
+      declare module "@workspace/ui/components/textarea" { export const Textarea: (p: Record<string, any>) => unknown; }
+      declare module "@/lib/api-client" { export function executeApiAction<T = unknown>(p: Record<string, unknown>): Promise<{ data: T; status: number }>; }
+      declare module "@workspace/types" { export interface ChatMessage { id: string; role: string; content: string; } }
+      declare module "@/lib/stores" {
+        import type { ChatMessage } from "@workspace/types";
+        ${storeFile!.content.match(/export interface UseUseAppStoreState \{[\s\S]*?\n\}/)?.[0] || ""}
+        export const useUseAppStore: { getState: () => UseUseAppStoreState };
+      }`,
+    );
+    const opts: ts.CompilerOptions = {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      jsx: ts.JsxEmit.ReactJSX,
+      strict: true,
+      noUncheckedIndexedAccess: true,
+      skipLibCheck: true,
+      noEmit: true,
+    };
+    const defaultHost = ts.createCompilerHost(opts);
+    const host: ts.CompilerHost = {
+      ...defaultHost,
+      fileExists: (f) => files.has(f) || defaultHost.fileExists(f),
+      readFile: (f) => files.get(f) ?? defaultHost.readFile(f),
+      getSourceFile: (f, lang) => {
+        const content = files.get(f);
+        if (content !== undefined) return ts.createSourceFile(f, content, lang);
+        return defaultHost.getSourceFile(f, lang);
+      },
+    };
+    const program = ts.createProgram(["/action.tsx", "/env.d.ts"], opts, host);
+    const diags = ts
+      .getPreEmitDiagnostics(program)
+      .filter((d) => d.file?.fileName === "/action.tsx")
+      .map((d) => `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`);
+    expect(diags).toEqual([]);
   });
 });

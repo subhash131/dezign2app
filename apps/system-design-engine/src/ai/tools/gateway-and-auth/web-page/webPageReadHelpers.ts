@@ -2,6 +2,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "@workspace/backend/_generated/api";
 import type { Id } from "@workspace/backend/_generated/dataModel";
 import {
+  describeStoreFieldActions,
   getActionStepTypeMismatches,
   type BackendNode,
   type HookItem,
@@ -1039,7 +1040,7 @@ export async function fetchAndFormatWebPageSlice(params: {
       );
     });
 
-    return applySliceDisplayPolicy({
+    const resultText = applySliceDisplayPolicy({
       allItems: allActions,
       matchedItems: matched,
       filter: params.filter,
@@ -1109,6 +1110,65 @@ export async function fetchAndFormatWebPageSlice(params: {
         return `- ${a.name} [id="${a.id}", event=${a.event}${a.sectionName ? `, section="${a.sectionName}"` : ""}${errBadge}]`;
       },
     });
+
+    const storeNodes = (params.allNodes || []).filter((n) => n.type === "state_store");
+    if (storeNodes.length === 0) return resultText;
+
+    const storeCatalogLines: string[] = [];
+    for (const store of storeNodes) {
+      const storeData = (store.data || {}) as Record<string, unknown>;
+      const storeName = String(storeData.storeName || storeData.label || store.id);
+      const fields = Array.isArray(storeData.fields)
+        ? (storeData.fields as Array<{
+            id?: string;
+            name?: string;
+            type?: string;
+            isArray?: boolean;
+            reducer?: string;
+            customReducerCode?: string;
+            actions?: string[];
+            reducerActions?: string[];
+            reducerInputFields?: Array<{ name: string; type: string; required?: boolean }>;
+          }>)
+        : [];
+      const storeActions = Array.isArray(storeData.actions)
+        ? (storeData.actions as Array<{
+            id?: string;
+            name?: string;
+            targetFieldId?: string;
+            targetFieldName?: string;
+            actionType?: string;
+            description?: string;
+            code?: string;
+            parameters?: Array<{ name: string; type: string; required?: boolean }>;
+          }>)
+        : [];
+      if (fields.length === 0) continue;
+      storeCatalogLines.push(`- ${storeName} (stateStoreNodeId="${store.id}"):`);
+      for (const f of fields) {
+        const actionDescs = describeStoreFieldActions(f, storeActions).filter(
+          (a) => a.action !== "default",
+        );
+        const typeStr = `${f.type || "string"}${f.isArray && !String(f.type || "").endsWith("[]") ? "[]" : ""}`;
+        const formattedActions = actionDescs
+          .map((a) => {
+            const payloadInfo =
+              a.inputFields && a.inputFields.length > 0
+                ? ` [payload: ${a.inputFields.map((p) => `${p.name}${p.required === false ? "?" : ""}:${p.type}`).join(", ")}]`
+                : a.valueless
+                  ? " [no-value]"
+                  : "";
+            return `${a.action}${payloadInfo} — ${a.description}`;
+          })
+          .join("; ");
+        storeCatalogLines.push(
+          `  * ${f.name || "field"}: ${typeStr} -> actions: ${formattedActions || "set"}`,
+        );
+      }
+    }
+
+    if (storeCatalogLines.length === 0) return resultText;
+    return `${resultText}\n\nAvailable StateStore Actions (for state_mutation steps):\n${storeCatalogLines.join("\n")}`;
   }
 
   if (params.slice === "componentBindings") {

@@ -429,4 +429,123 @@ describe("checkWebPagesWithTsc", () => {
     const diagnostics = await checkNodeReducersAndHooksWithTsc([storeNode]);
     expect(diagnostics["store_payload_flex"]).toBeUndefined();
   });
+
+  it("checks state_mutation and hook_call steps against typed StateStore actions and catches TS2345 mismatches", async () => {
+    const typesNode = {
+      nodeId: "types-chat",
+      type: "types",
+      data: {
+        types: [
+          {
+            name: "ChatMessage",
+            fields: [
+              { name: "id", type: "string", required: true },
+              { name: "role", type: "string", required: true },
+              { name: "content", type: "string", required: true },
+            ],
+          },
+        ],
+      },
+    };
+    const storeNode = {
+      nodeId: "store-app",
+      type: "state_store",
+      data: {
+        storeName: "useAppStore",
+        fields: [
+          { id: "f-msgs", name: "messages", type: "ChatMessage[]", isArray: true },
+          { id: "f-sending", name: "isSending", type: "boolean" },
+        ],
+        actions: [
+          {
+            id: "act-user",
+            name: "appendUserMessage",
+            actionType: "append",
+            targetFieldId: "f-msgs",
+            targetFieldName: "messages",
+            parameters: [
+              { name: "payload", required: false, type: "string | { content?: string; id?: string; role?: string }" },
+            ],
+          },
+          {
+            id: "act-sending",
+            name: "setIsSending",
+            actionType: "set",
+            targetFieldId: "f-sending",
+            targetFieldName: "isSending",
+          },
+        ],
+      },
+    };
+    const validPage = {
+      nodeId: "page-valid",
+      type: "webPage",
+      data: {
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            localHooks: [{ id: "h1", name: "chatInput", valueType: "string", setterName: "setChatInput" }],
+            actions: [
+              {
+                id: "act-submit",
+                name: "handleChatSubmit",
+                actionSteps: [
+                  {
+                    id: "s1",
+                    type: "state_mutation",
+                    stateTargetKind: "store",
+                    stateStoreNodeId: "store-app",
+                    stateKey: "messages",
+                    stateActionName: "appendUserMessage",
+                    stateValueSource: { kind: "state_var", stateKey: "chatInput" },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const invalidPage = {
+      nodeId: "page-invalid",
+      type: "webPage",
+      data: {
+        sections: [
+          {
+            id: "sec-main",
+            name: "Main",
+            actions: [
+              {
+                id: "act-bad",
+                name: "handleBadSubmit",
+                actionSteps: [
+                  {
+                    id: "s1",
+                    type: "state_mutation",
+                    stateTargetKind: "store",
+                    stateStoreNodeId: "store-app",
+                    stateKey: "messages",
+                    stateActionName: "appendUserMessage",
+                    stateValueSource: {
+                      kind: "state_var",
+                      storeName: "useAppStore",
+                      stateKey: "isSending",
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const diags = await checkWebPagesWithTsc(
+      [validPage, invalidPage],
+      [validPage, invalidPage, storeNode, typesNode],
+    );
+    expect(diags["page-valid"]).toBeUndefined();
+    expect((diags["page-invalid"] || []).some((d) => d.code === 2345)).toBe(true);
+  });
 });

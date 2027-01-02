@@ -1185,11 +1185,119 @@ function resolveActionFieldSourceExpr(
   }
 }
 
+function buildEndpointResDataType(
+  steps: Array<Record<string, unknown>>,
+  allNodes: TransformerNodeLike[],
+): string {
+  const apiStep = steps.find((s) => s.type === "api_call");
+  if (!apiStep) return "Record<string, unknown>";
+  const endpointId = typeof apiStep.endpointId === "string" ? apiStep.endpointId : "";
+  const serviceNodeId = typeof apiStep.serviceNodeId === "string" ? apiStep.serviceNodeId : "";
+  const route = typeof apiStep.route === "string" ? apiStep.route.trim() : "";
+
+  const serviceNodes = serviceNodeId
+    ? allNodes.filter((n) => n.nodeId === serviceNodeId)
+    : allNodes.filter((n) => n.type === "service" || n.type === "serverless" || n.type === "api_gateway");
+
+  let matchedEp: Record<string, unknown> | undefined;
+  for (const svc of serviceNodes) {
+    const eps = Array.isArray(svc.data?.endpoints)
+      ? (svc.data.endpoints as Array<Record<string, unknown>>)
+      : [];
+    matchedEp = eps.find(
+      (ep) =>
+        (endpointId && ep.id === endpointId) ||
+        (route && typeof ep.name === "string" && ep.name.trim() === route),
+    );
+    if (matchedEp) break;
+  }
+  if (!matchedEp) return "Record<string, unknown>";
+
+  const resBody = matchedEp.responseBody as { fields?: Array<Record<string, unknown>> } | undefined;
+  const rawFields = [
+    ...(Array.isArray(resBody?.fields) ? resBody.fields : []),
+    ...(Array.isArray(matchedEp.responseFields)
+      ? (matchedEp.responseFields as Array<Record<string, unknown>>)
+      : []),
+  ];
+  const seen = new Set<string>();
+  const props: string[] = [];
+  for (const f of rawFields) {
+    const name = typeof f.name === "string" ? f.name.trim() : "";
+    if (!name || seen.has(name) || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) continue;
+    seen.add(name);
+    const opt = f.required === false ? "?" : "";
+    const tsType = mapStoreOrHookTsType(
+      typeof f.type === "string" ? f.type : undefined,
+      Boolean(f.isArray),
+    );
+    props.push(`${name}${opt}: ${tsType};`);
+  }
+  return props.length > 0 ? `{ ${props.join(" ")} }` : "Record<string, unknown>";
+}
+
+interface StoreCheckMeta {
+  varName: string;
+  methods: Map<string, { fieldType?: string; isArray?: boolean }>;
+}
+
+function resolveStoreMethodNameForStep(
+  step: Record<string, unknown>,
+  fieldName: string,
+): string {
+  const rawAction =
+    (typeof step.stateActionName === "string" && step.stateActionName.trim()) ||
+    (typeof step.stateUpdateType === "string" && step.stateUpdateType.trim()) ||
+    "set";
+  if (rawAction !== "set" && rawAction !== "mutate") {
+    return rawAction;
+  }
+  if (!fieldName) return "set";
+  return `set${toPascalCase(fieldName)}`;
+}
+
+function formatNarrowedPayloadArgForTsc(
+  rawExpr: string,
+  fieldType: string | undefined,
+  isArray: boolean | undefined,
+  methodName: string,
+): string {
+  const lower = (fieldType || "").trim().toLowerCase();
+  const isArr = Boolean(isArray || lower.endsWith("[]") || lower === "array");
+  const isNum = !isArr && ["number", "int", "integer", "float", "double"].includes(lower);
+  const isBool = !isArr && ["boolean", "bool"].includes(lower);
+  const isObj = !isArr && (lower === "object" || lower === "record" || lower.startsWith("record<"));
+  if (isNum) return `typeof ${rawExpr} === "number" ? ${rawExpr} : (Number(${rawExpr}) || 0)`;
+  if (isBool) return `typeof ${rawExpr} === "boolean" ? ${rawExpr} : Boolean(${rawExpr})`;
+  if (isObj) return `typeof ${rawExpr} === "object" && ${rawExpr} !== null ? ${rawExpr} : {}`;
+  if (isArr) {
+    const itemBase = lower.replace(/\[\]$/, "").trim();
+    const isNumItem = ["number", "int", "integer", "float", "double"].includes(itemBase);
+    const isBoolItem = ["boolean", "bool"].includes(itemBase);
+    const itemExpr = isNumItem
+      ? `typeof ${rawExpr} === "number" ? ${rawExpr} : (Number(${rawExpr}) || 0)`
+      : isBoolItem
+        ? `typeof ${rawExpr} === "boolean" ? ${rawExpr} : Boolean(${rawExpr})`
+        : `typeof ${rawExpr} === "string" ? ${rawExpr} : (${rawExpr} !== null && ${rawExpr} !== undefined ? String(${rawExpr}) : "")`;
+    const isSingleItem =
+      /^(add|append|prepend|push|enqueue|insert)[A-Z_]/.test(methodName) ||
+      methodName === "append" ||
+      methodName === "prepend" ||
+      methodName === "push";
+    return isSingleItem
+      ? itemExpr
+      : `${rawExpr} !== null && ${rawExpr} !== undefined ? [${itemExpr}] : []`;
+  }
+  return `typeof ${rawExpr} === "string" ? ${rawExpr} : (${rawExpr} !== null && ${rawExpr} !== undefined ? String(${rawExpr}) : "")`;
+}
+
 function collectActionVariableStepLines(
   steps: Array<Record<string, unknown>>,
   stepOutputMap: Map<string, string>,
   hasApiCall: boolean,
   indent = "  ",
+  storeMetasByRef?: Map<string, StoreCheckMeta>,
+  hookSetterNames?: Set<string>,
 ): { lines: string[]; hasVariableSteps: boolean } {
   const lines: string[] = [];
   let hasVariableSteps = false;
@@ -1236,11 +1344,116 @@ function collectActionVariableStepLines(
       continue;
     }
 
+    if (stepType === "state_mutation" && storeMetasByRef) {
+      const storeRef = typeof step.stateStoreNodeId === "string" ? step.stateStoreNodeId.trim() : "";
+      const targetKind = step.stateTargetKind === "store" || Boolean(storeRef) ? "store" : "local";
+      if (targetKind === "store" && storeRef) {
+        const storeMeta = storeMetasByRef.get(storeRef) || storeMetasByRef.get(storeRef.toLowerCase());
+        const fieldName = typeof step.stateKey === "string" ? step.stateKey.trim() : "";
+        const methodName = resolveStoreMethodNameForStep(step, fieldName);
+        const methodMeta = storeMeta?.methods.get(methodName);
+        if (storeMeta && methodMeta) {
+          hasVariableSteps = true;
+          const valuelessSet = new Set(["reset", "clear", "pop", "toggle"]);
+          const isValueless =
+            valuelessSet.has(methodName.toLowerCase()) ||
+            valuelessSet.has((typeof step.stateUpdateType === "string" ? step.stateUpdateType : "").toLowerCase()) ||
+            /^(reset|pop|toggle)[A-Z_]/.test(methodName);
+          const payloadBindings = Array.isArray(step.statePayloadBindings)
+            ? (step.statePayloadBindings as Array<{ argName?: string; source?: Record<string, unknown> }>)
+            : [];
+
+          if (payloadBindings.length > 0) {
+            const entries = payloadBindings
+              .filter((pb) => pb.argName?.trim() && pb.source)
+              .map((pb) => {
+                const expr = resolveActionFieldSourceExpr(pb.source, stepOutputMap, hasApiCall);
+                return `${pb.argName!.trim()}: ${expr}`;
+              });
+            if (entries.length > 0) {
+              lines.push(`${indent}__stores.${storeMeta.varName}.${methodName}({ ${entries.join(", ")} });`);
+            }
+          } else if (isValueless) {
+            lines.push(`${indent}__stores.${storeMeta.varName}.${methodName}();`);
+          } else {
+            const src = step.stateValueSource as Record<string, unknown> | undefined;
+            const kind = typeof src?.kind === "string" ? src.kind : "";
+            if (kind === "literal") {
+              const rawVal = src?.value !== undefined && src?.value !== null ? String(src.value).trim() : "";
+              let parsed = "undefined";
+              if (rawVal) {
+                try {
+                  JSON.parse(rawVal);
+                  parsed = rawVal;
+                } catch {
+                  parsed = JSON.stringify(rawVal);
+                }
+              }
+              lines.push(`${indent}__stores.${storeMeta.varName}.${methodName}(${parsed});`);
+            } else if (kind === "state_var") {
+              const expr = resolveActionFieldSourceExpr(src, stepOutputMap, hasApiCall);
+              if (typeof src?.storeName === "string" && src.storeName.trim()) {
+                lines.push(`${indent}__stores.${storeMeta.varName}.${methodName}(${expr});`);
+              } else {
+                const tmpVar = `_sv_${i}`;
+                const narrowed = formatNarrowedPayloadArgForTsc(
+                  tmpVar,
+                  methodMeta.fieldType,
+                  methodMeta.isArray,
+                  methodName,
+                );
+                lines.push(`${indent}const ${tmpVar} = ${expr};`);
+                lines.push(`${indent}__stores.${storeMeta.varName}.${methodName}(${narrowed});`);
+              }
+            } else if (kind === "user_input" || kind === "route_param" || kind === "query_param") {
+              const expr = resolveActionFieldSourceExpr(src, stepOutputMap, hasApiCall);
+              const tmpVar = `_sv_${i}`;
+              const narrowed = formatNarrowedPayloadArgForTsc(
+                tmpVar,
+                methodMeta.fieldType,
+                methodMeta.isArray,
+                methodName,
+              );
+              lines.push(`${indent}const ${tmpVar} = ${expr};`);
+              lines.push(`${indent}__stores.${storeMeta.varName}.${methodName}(${narrowed});`);
+            } else if (kind === "prev_response") {
+              const expr = resolveActionFieldSourceExpr(src, stepOutputMap, hasApiCall);
+              const tmpVar = `_sv_${i}`;
+              lines.push(`${indent}const ${tmpVar} = ${expr};`);
+              lines.push(
+                `${indent}if (${tmpVar} !== null && ${tmpVar} !== undefined) { __stores.${storeMeta.varName}.${methodName}(${tmpVar}); }`,
+              );
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (stepType === "hook_call" && hookSetterNames) {
+      const mode = typeof step.hookCallMode === "string" ? step.hookCallMode : "call";
+      const hookName = toVarName(typeof step.hookName === "string" ? step.hookName.trim() || "hook" : "hook");
+      const setterName = toVarName(
+        (typeof step.hookSetterName === "string" && step.hookSetterName.trim()) ||
+          `set${hookName.charAt(0).toUpperCase()}${hookName.slice(1)}`,
+      );
+      if (mode === "setter" && hookSetterNames.has(setterName)) {
+        const src = step.hookValueSource as Record<string, unknown> | undefined;
+        const kind = typeof src?.kind === "string" ? src.kind : "";
+        if (kind === "state_var" && typeof src?.storeName === "string" && src.storeName.trim()) {
+          hasVariableSteps = true;
+          const expr = resolveActionFieldSourceExpr(src, stepOutputMap, hasApiCall);
+          lines.push(`${indent}__hooks.${setterName}(${expr});`);
+        }
+      }
+      continue;
+    }
+
     if (stepType === "condition") {
       const thenSteps = Array.isArray(step.thenSteps) ? (step.thenSteps as Array<Record<string, unknown>>) : [];
       const elseSteps = Array.isArray(step.elseSteps) ? (step.elseSteps as Array<Record<string, unknown>>) : [];
-      const thenRes = collectActionVariableStepLines(thenSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `);
-      const elseRes = collectActionVariableStepLines(elseSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `);
+      const thenRes = collectActionVariableStepLines(thenSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `, storeMetasByRef, hookSetterNames);
+      const elseRes = collectActionVariableStepLines(elseSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `, storeMetasByRef, hookSetterNames);
       if (thenRes.hasVariableSteps || elseRes.hasVariableSteps) {
         hasVariableSteps = true;
         lines.push(`${indent}if (Boolean(true)) {`);
@@ -1257,8 +1470,8 @@ function collectActionVariableStepLines(
     if (stepType === "try_catch") {
       const trySteps = Array.isArray(step.trySteps) ? (step.trySteps as Array<Record<string, unknown>>) : [];
       const catchSteps = Array.isArray(step.catchSteps) ? (step.catchSteps as Array<Record<string, unknown>>) : [];
-      const tryRes = collectActionVariableStepLines(trySteps, new Map(stepOutputMap), hasApiCall, `${indent}  `);
-      const catchRes = collectActionVariableStepLines(catchSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `);
+      const tryRes = collectActionVariableStepLines(trySteps, new Map(stepOutputMap), hasApiCall, `${indent}  `, storeMetasByRef, hookSetterNames);
+      const catchRes = collectActionVariableStepLines(catchSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `, storeMetasByRef, hookSetterNames);
       if (tryRes.hasVariableSteps || catchRes.hasVariableSteps) {
         hasVariableSteps = true;
         lines.push(`${indent}try {`);
@@ -1272,7 +1485,7 @@ function collectActionVariableStepLines(
 
     if (stepType === "loop") {
       const loopSteps = Array.isArray(step.loopSteps) ? (step.loopSteps as Array<Record<string, unknown>>) : [];
-      const loopRes = collectActionVariableStepLines(loopSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `);
+      const loopRes = collectActionVariableStepLines(loopSteps, new Map(stepOutputMap), hasApiCall, `${indent}  `, storeMetasByRef, hookSetterNames);
       if (loopRes.hasVariableSteps) {
         hasVariableSteps = true;
         lines.push(`${indent}{`);
@@ -1287,7 +1500,7 @@ function collectActionVariableStepLines(
 
 /**
  * Type-checks `webPage` `visibilityRule` expressions (as emitted in `useStudioPageViewController`)
- * and `actionSteps` `variable` steps (as emitted in `*Action.tsx`) using `tsc --noEmit`.
+ * and `actionSteps` (`variable`, `state_mutation`, and `hook_call` steps as emitted in `*Action.tsx`) using `tsc --noEmit`.
  */
 export async function checkWebPagesWithTsc(
   webPageNodes: TransformerNodeLike[],
@@ -1297,28 +1510,114 @@ export async function checkWebPagesWithTsc(
 
   const storeFieldTypes = new Map<string, string>();
   const storeVarDecls: string[] = [];
+  const storeMetasByRef = new Map<string, StoreCheckMeta>();
   for (const n of allNodes) {
     if (n.type !== "state_store") continue;
     const storeName = typeof n.data?.storeName === "string" ? n.data.storeName.trim() : "";
+    const storeLabel = typeof n.data?.label === "string" ? n.data.label.trim() : "";
     const fields = Array.isArray(n.data?.fields)
       ? (n.data.fields as Array<Record<string, unknown>>)
       : [];
-    const fieldProps: string[] = [];
+    const actions = Array.isArray(n.data?.actions)
+      ? (n.data.actions as Array<Record<string, unknown>>)
+      : [];
+    const memberDecls: string[] = [];
+    const methodMap = new Map<string, { fieldType?: string; isArray?: boolean }>();
+    const fieldById = new Map<string, Record<string, unknown>>();
+
     for (const f of fields) {
       const fName = typeof f.name === "string" ? f.name.trim() : "";
       const fId = typeof f.id === "string" ? f.id.trim() : "";
+      const isArr = Boolean(f.isArray || (typeof f.type === "string" && f.type.trim().endsWith("[]")));
       const tsType = mapStoreOrHookTsType(
         typeof f.type === "string" ? f.type : undefined,
-        Boolean(f.isArray),
+        isArr,
       );
-      if (fName) {
-        storeFieldTypes.set(`${n.nodeId}:${fName}`, tsType);
-        fieldProps.push(`${fName}: unknown;`);
+      if (fId) {
+        storeFieldTypes.set(`${n.nodeId}:${fId}`, tsType);
+        fieldById.set(fId, f);
       }
-      if (fId) storeFieldTypes.set(`${n.nodeId}:${fId}`, tsType);
+      if (fName && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(fName)) {
+        storeFieldTypes.set(`${n.nodeId}:${fName}`, tsType);
+        memberDecls.push(`${fName}: ${tsType};`);
+      }
     }
-    if (storeName) {
-      storeVarDecls.push(`${toVarName(storeName)}: { ${fieldProps.join(" ")} };`);
+
+    const declaredActions = new Set<string>();
+    for (const act of actions) {
+      const actName = typeof act.name === "string" ? act.name.trim() : "";
+      if (!actName || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(actName)) continue;
+      declaredActions.add(actName);
+      const targetFieldId = typeof act.targetFieldId === "string" ? act.targetFieldId : "";
+      const targetField =
+        (targetFieldId ? fieldById.get(targetFieldId) : undefined) ||
+        fields.find((f) => f.name === act.targetFieldName) ||
+        fields[0];
+      const fTypeStr = typeof targetField?.type === "string" ? targetField.type : undefined;
+      const fIsArr = Boolean(targetField?.isArray || (fTypeStr && fTypeStr.trim().endsWith("[]")));
+      methodMap.set(actName, { fieldType: fTypeStr, isArray: fIsArr });
+
+      const paramsList = Array.isArray(act.parameters)
+        ? (act.parameters as Array<{ name?: string; type?: string; required?: boolean }>)
+        : [];
+      if (paramsList.length > 0) {
+        const sig = paramsList
+          .filter((p) => p.name?.trim())
+          .map((p) => `${p.name!.trim()}: ${p.type?.trim() || "unknown"}${p.required === false ? " | undefined" : ""}`)
+          .join(", ");
+        memberDecls.push(`${actName}: (${sig}) => void;`);
+      } else {
+        const actType = typeof act.actionType === "string" ? act.actionType : "set";
+        const fTsType = mapStoreOrHookTsType(fTypeStr, fIsArr);
+        if (actType === "reset" || actType === "toggle" || actType === "pop") {
+          memberDecls.push(`${actName}: () => void;`);
+        } else if (actType === "append" || actType === "prepend") {
+          const itemType = fIsArr && fTsType.endsWith("[]") ? fTsType.slice(0, -2) : fTsType;
+          memberDecls.push(`${actName}: (item: ${itemType}) => void;`);
+        } else if (actType === "remove") {
+          memberDecls.push(`${actName}: (indexOrId: string | number) => void;`);
+        } else {
+          memberDecls.push(`${actName}: (value: ${fTsType}) => void;`);
+        }
+      }
+    }
+
+    for (const f of fields) {
+      const fName = typeof f.name === "string" ? f.name.trim() : "";
+      if (!fName || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(fName)) continue;
+      const fTypeStr = typeof f.type === "string" ? f.type : undefined;
+      const fIsArr = Boolean(f.isArray || (fTypeStr && fTypeStr.trim().endsWith("[]")));
+      const fTsType = mapStoreOrHookTsType(fTypeStr, fIsArr);
+      const fPascal = toPascalCase(fName);
+      const registerDefault = (mName: string, sig: string) => {
+        if (declaredActions.has(mName)) return;
+        declaredActions.add(mName);
+        methodMap.set(mName, { fieldType: fTypeStr, isArray: fIsArr });
+        memberDecls.push(`${mName}: ${sig};`);
+      };
+      registerDefault(`set${fPascal}`, `(value: ${fTsType}) => void`);
+      registerDefault(`reset${fPascal}`, `() => void`);
+      if (fIsArr) {
+        const itemType = fTsType.endsWith("[]") ? fTsType.slice(0, -2) : fTsType;
+        registerDefault(`append${fPascal}`, `(item?: ${itemType}) => void`);
+        registerDefault(`prepend${fPascal}`, `(item?: ${itemType}) => void`);
+        registerDefault(`pop${fPascal}`, `() => void`);
+        registerDefault(`remove${fPascal}`, `(indexOrId: string | number) => void`);
+      } else if (fTsType === "boolean") {
+        registerDefault(`toggle${fPascal}`, `() => void`);
+      } else if (fTsType === "number") {
+        registerDefault(`increment${fPascal}`, `(amount?: number) => void`);
+        registerDefault(`decrement${fPascal}`, `(amount?: number) => void`);
+      }
+    }
+
+    const safeStoreName = toVarName(storeName || storeLabel || n.nodeId);
+    if (safeStoreName) {
+      const meta: StoreCheckMeta = { varName: safeStoreName, methods: methodMap };
+      storeMetasByRef.set(n.nodeId, meta);
+      if (storeName) storeMetasByRef.set(storeName.toLowerCase(), meta);
+      if (storeLabel) storeMetasByRef.set(storeLabel.toLowerCase(), meta);
+      storeVarDecls.push(`${safeStoreName}: { ${memberDecls.join(" ")} };`);
     }
   }
 
@@ -1443,7 +1742,29 @@ export async function checkWebPagesWithTsc(
       walkElements(data.studioNodes);
     }
 
-    // 2. Check actionSteps variable declarations/assignments (matching *Action.tsx)
+    // 2. Check actionSteps variable, state_mutation, and hook_call steps (matching *Action.tsx)
+    const hookSetterDecls: string[] = [];
+    const hookSetterNames = new Set<string>();
+    const addHookSetter = (h: Record<string, unknown>) => {
+      const hookName = typeof h.name === "string" ? h.name.trim() : "";
+      if (!hookName) return;
+      const setterName = toVarName(
+        (typeof h.setterName === "string" && h.setterName.trim()) ||
+          `set${toPascalCase(hookName)}`,
+      );
+      if (hookSetterNames.has(setterName)) return;
+      hookSetterNames.add(setterName);
+      const valType = mapStoreOrHookTsType(typeof h.valueType === "string" ? h.valueType : undefined);
+      hookSetterDecls.push(`${setterName}: (value: ${valType}) => void;`);
+    };
+    pageLocalHooks.forEach(addHookSetter);
+    for (const sec of sections) {
+      const secHooks = Array.isArray(sec.localHooks)
+        ? (sec.localHooks as Array<Record<string, unknown>>)
+        : [];
+      secHooks.forEach(addHookSetter);
+    }
+
     for (const sec of sections) {
       const actions = Array.isArray(sec.actions)
         ? (sec.actions as Array<Record<string, unknown>>)
@@ -1453,20 +1774,29 @@ export async function checkWebPagesWithTsc(
           ? (act.actionSteps as Array<Record<string, unknown>>)
           : [];
         if (actionSteps.length === 0) continue;
-        const compiled = collectActionVariableStepLines(actionSteps, new Map(), false);
+        const compiled = collectActionVariableStepLines(
+          actionSteps,
+          new Map(),
+          false,
+          "  ",
+          storeMetasByRef,
+          hookSetterNames,
+        );
         if (!compiled.hasVariableSteps) continue;
 
         const actionName =
           (typeof act.name === "string" && act.name.trim()) ||
           (typeof act.id === "string" && act.id.trim()) ||
           "action";
+        const resDataType = buildEndpointResDataType(actionSteps, allNodes);
         const headerLines = [
           ...typesDecls,
           `declare const bodyFields: Record<string, string | number | boolean | null | undefined>;`,
           `declare const eventTarget: Record<string, string | undefined>;`,
           `declare const routeParams: Record<string, string | string[] | undefined>;`,
-          `declare const resData: Record<string, unknown>;`,
+          `declare const resData: ${resDataType};`,
           `declare const __stores: { ${storeVarDecls.join(" ")} };`,
+          `declare const __hooks: { ${hookSetterDecls.join(" ")} };`,
           `async function __actionCheck() {`,
         ];
         const header = `${headerLines.join("\n")}\n`;

@@ -1300,6 +1300,7 @@ export function getActionStepTypeMismatches(
 
       let targetFieldType: string | undefined;
       let matchedStoreField: GlobalStoreField | undefined;
+      let matchedStoreActionParams: Array<{ name?: string; type?: string; required?: boolean }> = [];
       if (targetKind === "store") {
         const storeRef =
           typeof step.stateStoreNodeId === "string" ? step.stateStoreNodeId.trim() : "";
@@ -1314,7 +1315,19 @@ export function getActionStepTypeMismatches(
             })
           : undefined;
 
-        if (storeRef && !matchedStore) {
+        if (!storeRef) {
+          mismatches.push({
+            sectionId,
+            sectionName,
+            kind: "action",
+            itemId: actionId,
+            itemName: actionName,
+            stepId,
+            expected: "Existing StateStoreNode",
+            actual: "undefined",
+            message: `Action "${actionName}" state mutation "${stateKey || "state"}" is missing a target StateStoreNode.`,
+          });
+        } else if (!matchedStore) {
           mismatches.push({
             sectionId,
             sectionName,
@@ -1362,12 +1375,25 @@ export function getActionStepTypeMismatches(
                   targetFieldId?: string;
                   targetFieldName?: string;
                   actionType?: string;
+                  parameters?: Array<{ name?: string; type?: string; required?: boolean }>;
                 }>)
               : undefined;
             const { actions: validActions } = resolveStateStoreFieldActions(
               matchedField,
               storeActions,
             );
+            const matchedActionObj = op
+              ? storeActions?.find(
+                  (a) =>
+                    (a.name || "").trim().toLowerCase() === op.toLowerCase() &&
+                    (!a.targetFieldId || a.targetFieldId === matchedField.id),
+                )
+              : undefined;
+            if (Array.isArray(matchedActionObj?.parameters)) {
+              matchedStoreActionParams = matchedActionObj.parameters.filter((p) =>
+                Boolean(p?.name?.trim()),
+              );
+            }
             if (!op) {
               mismatches.push({
                 sectionId,
@@ -1671,10 +1697,14 @@ export function getActionStepTypeMismatches(
           message: `Action "${actionName}" state mutation "${stateKey || "state"}" (${effectiveOp}) has no value source configured.`,
         });
       } else if (!isValueless) {
+        const singleActionParamType =
+          targetKind === "store" && matchedStoreActionParams.length === 1
+            ? matchedStoreActionParams[0]?.type?.trim() || undefined
+            : undefined;
         validateStateSource(
           src,
-          targetKind === "store" ? undefined : targetFieldType,
-          effectiveOp,
+          targetKind === "store" ? singleActionParamType : targetFieldType,
+          singleActionParamType ? "set" : effectiveOp,
           "",
         );
       }

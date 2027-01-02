@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   buildBrowserStorageData,
   buildStateStoreData,
+  describeStoreFieldActions,
   generateCanvasId,
   getBrowserStorageKeyInHandle,
   getBrowserStorageKeyOutHandle,
@@ -234,6 +235,13 @@ export const upsertStateStoreTool = tool(
         ...(f.customTypeGroupId ? { customTypeGroupId: f.customTypeGroupId } : {}),
         inHandle: getStateStoreFieldInHandle(f.id),
         outHandle: getStateStoreFieldOutHandle(f.id),
+        availableActions: describeStoreFieldActions(f, built.actions).map((a) => ({
+          action: a.action,
+          ...(a.aliases.length > 1 ? { aliases: a.aliases } : {}),
+          description: a.description,
+          valueless: a.valueless,
+          ...(a.inputFields ? { inputFields: a.inputFields } : {}),
+        })),
       })),
       bindings: bindingResults,
       ...(untypedFieldWarnings.length > 0 ? { warnings: untypedFieldWarnings } : {}),

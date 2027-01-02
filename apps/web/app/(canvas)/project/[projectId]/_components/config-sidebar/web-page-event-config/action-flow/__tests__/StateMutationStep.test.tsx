@@ -11,8 +11,14 @@ vi.mock("@workspace/ui/components/select", () => ({
       {children}
     </div>
   ),
-  SelectTrigger: ({ children }: { children?: React.ReactNode }) => (
-    <button type="button">{children}</button>
+  SelectTrigger: ({
+    children,
+    className,
+    ...rest
+  }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
+    <button type="button" className={className} {...rest}>
+      {children}
+    </button>
   ),
   SelectValue: ({ placeholder }: { placeholder?: string }) => <span>{placeholder}</span>,
   SelectContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
@@ -117,5 +123,92 @@ describe("StateMutationStep reducerInputFields & reducerActions", () => {
         ],
       }),
     );
+    expect(screen.getByText("ChatMessage[]")).toBeTruthy();
+    expect(screen.queryByText("ChatMessage[][]")).toBeNull();
+  });
+
+  it("includes matching store.actions in the selector and shows inline error for missing/unsupported actions", () => {
+    const storeWithStoreActions: BackendNode = {
+      id: "store-app",
+      type: "state_store",
+      fractionalIndex: "a0",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "useAppStore",
+        storeName: "useAppStore",
+        fields: [
+          {
+            id: "f-sending",
+            name: "isSending",
+            type: "boolean",
+            reducer: "isSending_reducer",
+            actions: ["set", "toggle", "reset"],
+          },
+        ],
+        actions: [
+          {
+            id: "act-set-sending",
+            name: "setIsSending",
+            targetFieldId: "f-sending",
+            targetFieldName: "isSending",
+            actionType: "set",
+          },
+        ],
+      },
+    };
+
+    const validDraft: FrontendActionStepDraft = {
+      id: "step-valid",
+      order: 1,
+      type: "state_mutation",
+      stateTargetKind: "store",
+      stateStoreNodeId: "store-app",
+      stateTargetFieldId: "f-sending",
+      stateKey: "isSending",
+      stateActionName: "setIsSending",
+      stateUpdateType: "setIsSending",
+    };
+
+    const { rerender } = render(
+      <StateMutationStep
+        draft={validDraft}
+        allSteps={[validDraft]}
+        stepIndex={0}
+        allNodes={[storeWithStoreActions]}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("setIsSending")).toBeTruthy();
+    expect(screen.queryByText(/Unsupported action/i)).toBeNull();
+    expect(screen.queryByText(/Missing action mapping/i)).toBeNull();
+
+    // Missing action
+    rerender(
+      <StateMutationStep
+        draft={{ ...validDraft, stateActionName: "", stateUpdateType: "" }}
+        allSteps={[validDraft]}
+        stepIndex={0}
+        allNodes={[storeWithStoreActions]}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Missing action mapping. Select a valid reducer action.")).toBeTruthy();
+
+    // Unsupported action
+    rerender(
+      <StateMutationStep
+        draft={{ ...validDraft, stateActionName: "badAction", stateUpdateType: "badAction" }}
+        allSteps={[validDraft]}
+        stepIndex={0}
+        allNodes={[storeWithStoreActions]}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(
+        'Unsupported action "badAction" for "isSending". Select a valid action.',
+      ),
+    ).toBeTruthy();
   });
 });

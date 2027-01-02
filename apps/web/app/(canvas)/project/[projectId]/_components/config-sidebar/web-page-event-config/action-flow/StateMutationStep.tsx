@@ -1,5 +1,5 @@
 import React from "react";
-import { Sliders, Database, ArrowRight, Info, Sparkles } from "lucide-react";
+import { Sliders, Database, ArrowRight, Info, Sparkles, AlertCircle } from "lucide-react";
 import { Input } from "@workspace/ui/components/input";
 import { Label } from "@workspace/ui/components/label";
 import { Badge } from "@workspace/ui/components/badge";
@@ -96,25 +96,34 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
   const selectedField = React.useMemo(() => {
     if (!selectedTargetStore) return undefined;
     const fields = selectedTargetStore.data?.fields || [];
-    return (
-      fields.find((f) => f.id === draft.stateTargetFieldId) ||
-      fields.find((f) => f.name === draft.stateKey) ||
-      fields[0]
-    );
+    const byId = draft.stateTargetFieldId
+      ? fields.find((f) => f.id === draft.stateTargetFieldId)
+      : undefined;
+    if (byId) return byId;
+    const byName = draft.stateKey
+      ? fields.find((f) => f.name === draft.stateKey)
+      : undefined;
+    if (byName) return byName;
+    return !draft.stateTargetFieldId && !draft.stateKey ? fields[0] : undefined;
   }, [selectedTargetStore, draft.stateTargetFieldId, draft.stateKey]);
 
   const targetStoreFieldOptions = React.useMemo(() => {
     if (!selectedTargetStore) return [];
-    return (selectedTargetStore.data?.fields || []).map((f) => ({
-      value: f.name,
-      label: `${f.name} (${f.type || "string"}${f.isArray ? "[]" : ""})`,
-      type: f.type || "string",
-    }));
+    return (selectedTargetStore.data?.fields || []).map((f) => {
+      const baseType = f.type || "string";
+      const displayType = f.isArray && !baseType.endsWith("[]") ? `${baseType}[]` : baseType;
+      return {
+        value: f.name,
+        label: `${f.name} (${displayType})`,
+        type: baseType,
+      };
+    });
   }, [selectedTargetStore]);
 
   const targetKind = draft.stateTargetKind || "local";
   const stateKey = draft.stateKey || "";
-  const currentAction = draft.stateActionName || draft.stateUpdateType || "set";
+  const rawConfiguredAction = (draft.stateActionName || draft.stateUpdateType || "").trim();
+  const currentAction = rawConfiguredAction || (targetKind === "store" ? "" : "set");
   const isValueless = isValuelessAction(currentAction);
 
   const availableFieldActions: ReducerActionMeta[] = React.useMemo(() => {
@@ -136,31 +145,63 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
       Array.isArray(selectedField.reducerActions) &&
       selectedField.reducerActions.length > 0;
 
+    let actions: ReducerActionMeta[];
     if (!hasCustomCode && hasExplicitReducerActions) {
-      return [
+      actions = [
         getActionMetadata("default", selectedField.type),
         ...selectedField.reducerActions!.map((actName) =>
           getActionMetadata(actName, selectedField.type),
         ),
       ];
+    } else {
+      actions = getActionsForReducer(
+        selectedField.type,
+        selectedField.reducer,
+        selectedField.customReducerCode,
+      );
+
+      const explicitFieldActions = [
+        ...(Array.isArray(selectedField.actions) ? selectedField.actions : []),
+        ...(Array.isArray(selectedField.reducerActions) ? selectedField.reducerActions : []),
+      ];
+      if (explicitFieldActions.length > 0) {
+        explicitFieldActions.forEach((actName) => {
+          if (
+            !actions.some(
+              (a) =>
+                a.action.toLowerCase() === actName.toLowerCase() ||
+                a.aliases?.some((al) => al.toLowerCase() === actName.toLowerCase()),
+            )
+          ) {
+            actions.push(getActionMetadata(actName, selectedField.type));
+          }
+        });
+      }
     }
 
-    const actions = getActionsForReducer(
-      selectedField.type,
-      selectedField.reducer,
-      selectedField.customReducerCode,
-    );
-
-    const explicitFieldActions = [
-      ...(Array.isArray(selectedField.actions) ? selectedField.actions : []),
-      ...(Array.isArray(selectedField.reducerActions) ? selectedField.reducerActions : []),
-    ];
-    if (explicitFieldActions.length > 0) {
-      explicitFieldActions.forEach((actName) => {
-        if (!actions.some((a) => a.action === actName || a.aliases?.includes(actName))) {
-          actions.push(getActionMetadata(actName, selectedField.type));
-        }
-      });
+    const storeActions = Array.isArray(selectedTargetStore?.data?.actions)
+      ? selectedTargetStore.data.actions
+      : [];
+    const fieldNameKey = (selectedField.name || "").trim().toLowerCase();
+    for (const sa of storeActions) {
+      const saName = (sa?.name || "").trim();
+      if (!saName) continue;
+      const matchesField =
+        (selectedField.id && sa.targetFieldId === selectedField.id) ||
+        (fieldNameKey && (sa.targetFieldName || "").trim().toLowerCase() === fieldNameKey);
+      if (!matchesField) continue;
+      const alreadyExists = actions.some(
+        (a) =>
+          a.action.toLowerCase() === saName.toLowerCase() ||
+          a.aliases?.some((al) => al.toLowerCase() === saName.toLowerCase()),
+      );
+      if (!alreadyExists) {
+        const meta = getActionMetadata(saName, selectedField.type);
+        actions.push({
+          ...meta,
+          description: sa.description?.trim() || meta.description,
+        });
+      }
     }
 
     return actions.length > 0
@@ -169,7 +210,23 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
           { action: "set", label: "set", description: "Direct assignment", requiresValue: true },
           { action: "reset", label: "reset", description: "Resets value", requiresValue: false },
         ];
-  }, [targetKind, selectedField]);
+  }, [targetKind, selectedField, selectedTargetStore]);
+
+  const matchedActionOption = React.useMemo(() => {
+    if (!currentAction) return undefined;
+    const lower = currentAction.toLowerCase();
+    return availableFieldActions.find(
+      (act) =>
+        act.action.toLowerCase() === lower ||
+        act.aliases?.some((al) => al.toLowerCase() === lower),
+    );
+  }, [availableFieldActions, currentAction]);
+
+  const isStoreMissing = targetKind === "store" && !selectedTargetStore;
+  const isFieldMissing = targetKind === "store" && Boolean(selectedTargetStore) && !selectedField;
+  const isActionMissing = targetKind === "store" && !currentAction;
+  const isActionInvalid = Boolean(currentAction) && !matchedActionOption;
+  const hasActionError = isActionMissing || isActionInvalid;
 
   const handleScopeChange = (val: "local" | "store") => {
     if (val === "local") {
@@ -434,7 +491,8 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
             {selectedField && (
               <div className="flex items-center gap-1.5 text-[10px] font-mono">
                 <Badge variant="outline" className="text-[9px] h-4 px-1 font-normal">
-                  {selectedField.type || "string"}{selectedField.isArray ? "[]" : ""}
+                  {selectedField.type || "string"}
+                  {selectedField.isArray && !String(selectedField.type || "").endsWith("[]") ? "[]" : ""}
                 </Badge>
                 <Badge variant="secondary" className="text-[9px] h-4 px-1.5 font-normal text-purple-400 bg-purple-500/10 border border-purple-500/20">
                   {selectedField.reducer || (selectedField.customReducerCode ? "custom" : "replace")}
@@ -449,6 +507,18 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
             headerLabel="Fields in Selected Store"
             options={targetStoreFieldOptions}
           />
+          {isStoreMissing && (
+            <div className="flex items-center gap-1 text-[10px] text-destructive">
+              <AlertCircle className="w-3 h-3 shrink-0" />
+              <span>No target State Store selected or store no longer exists.</span>
+            </div>
+          )}
+          {isFieldMissing && (
+            <div className="flex items-center gap-1 text-[10px] text-destructive">
+              <AlertCircle className="w-3 h-3 shrink-0" />
+              <span>Target field &ldquo;{stateKey || "unknown"}&rdquo; was not found in this store.</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -458,15 +528,24 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
             {targetKind === "store" ? "Reducer Action to Dispatch" : "Operation Type"}
           </Label>
           <Select
-            value={
-              availableFieldActions.find(
-                (act) => act.action === currentAction || act.aliases?.includes(currentAction)
-              )?.action || currentAction
-            }
+            value={matchedActionOption?.action ?? ""}
             onValueChange={handleActionSelect}
           >
-            <SelectTrigger className="h-7 text-xs bg-background font-mono">
-              <SelectValue />
+            <SelectTrigger
+              aria-invalid={hasActionError}
+              className={`h-7 text-xs bg-background font-mono ${
+                hasActionError
+                  ? "border-destructive text-destructive ring-1 ring-destructive/25 focus:ring-destructive"
+                  : ""
+              }`}
+            >
+              <SelectValue
+                placeholder={
+                  isActionInvalid
+                    ? `Invalid: ${currentAction}`
+                    : "Select action..."
+                }
+              />
             </SelectTrigger>
             <SelectContent>
               {availableFieldActions.map((act) => (
@@ -481,6 +560,16 @@ export const StateMutationStep: React.FC<StateMutationStepProps> = ({
               ))}
             </SelectContent>
           </Select>
+          {hasActionError && (
+            <div className="flex items-start gap-1 text-[10px] text-destructive leading-tight">
+              <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
+              <span>
+                {isActionMissing
+                  ? "Missing action mapping. Select a valid reducer action."
+                  : `Unsupported action "${currentAction}" for "${selectedField?.name || stateKey || "state"}". Select a valid action.`}
+              </span>
+            </div>
+          )}
         </div>
 
         {!isValueless && !hasReducerPayloadSchema && (
