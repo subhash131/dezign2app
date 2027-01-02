@@ -7,6 +7,7 @@ import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
 import {
   findSectionAndActionInPage,
+  hydrateTargetWebPageNode,
   resolveTargetWebPage,
 } from "./sectionHelpers";
 import { pickNonEmptyString, stripNullishFields } from "./sectionInputNormalization";
@@ -146,7 +147,12 @@ export const renameWebPageActionTool = tool(
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
     const webPages = nodes.filter((n) => n.type === "webPage");
-    const page = resolveTargetWebPage(webPages, input.webPageNodeId);
+    const page = await hydrateTargetWebPageNode({
+      convex,
+      projectId,
+      nodes,
+      page: resolveTargetWebPage(webPages, input.webPageNodeId),
+    });
     if (!page) {
       const available = webPages
         .slice(0, 12)

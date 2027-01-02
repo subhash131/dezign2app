@@ -4,11 +4,13 @@ import React from "react";
 import {
   NONE_VALUE,
   STUDIO_EVENT_TARGET_OPTIONS,
+  STUDIO_EXTRA_DOM_EVENTS,
   STUDIO_PRIMARY_TRIGGER_EVENTS,
   type StudioComponentNode,
   type StudioEventBinding,
   type StudioFrameNode,
 } from "@workspace/canvas";
+import { Trash2 } from "lucide-react";
 import { Label } from "@workspace/ui/components/label";
 import {
   Select,
@@ -30,9 +32,21 @@ export function EventsAndFunctionsSection({
   onUpdateNode,
 }: EventsAndFunctionsSectionProps) {
   const isComponent = selectedNode.nodeType === "component";
-  if (schema.events.length === 0 && (!isComponent || selectedNode.componentType !== "chat")) {
-    return null;
-  }
+  const schemaEventNames = new Set(schema.events.map((e) => e.event));
+  const extraConfiguredEvents = Object.keys(selectedNode.eventBindings || {})
+    .filter((evName) => !schemaEventNames.has(evName))
+    .map((evName) => {
+      const meta = STUDIO_EXTRA_DOM_EVENTS.find((d) => d.event === evName);
+      return { event: evName, label: meta?.label || evName, isExtra: true as const };
+    });
+  const displayEvents = [
+    ...schema.events.map((e) => ({ ...e, isExtra: false as const })),
+    ...extraConfiguredEvents,
+  ];
+  const configuredEventSet = new Set(displayEvents.map((e) => e.event));
+  const addableDomEvents = STUDIO_EXTRA_DOM_EVENTS.filter(
+    (d) => !configuredEventSet.has(d.event),
+  );
 
   const updateEventBinding = (
     eventName: string,
@@ -59,10 +73,36 @@ export function EventsAndFunctionsSection({
 
   return (
     <div className="space-y-2 pt-2 border-t border-border/50">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
           Events &amp; Functions
         </span>
+        {addableDomEvents.length > 0 && (
+          <Select
+            value={NONE_VALUE}
+            onValueChange={(evName) => {
+              if (!evName || evName === NONE_VALUE) return;
+              updateEventBinding(evName, {
+                event: evName,
+                targetKind: "action",
+              });
+            }}
+          >
+            <SelectTrigger className="h-6 w-auto min-w-[100px] px-2 text-[10px] bg-background">
+              <SelectValue placeholder="+ Add Event" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NONE_VALUE} className="text-xs">
+                + Add Event
+              </SelectItem>
+              {addableDomEvents.map((ev) => (
+                <SelectItem key={ev.event} value={ev.event} className="text-xs">
+                  {ev.label} ({ev.reactProp})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
       </div>
 
       {isComponent && selectedNode.componentType === "chat" && (
@@ -184,7 +224,7 @@ export function EventsAndFunctionsSection({
         </div>
       )}
 
-      {schema.events.map((ev) => {
+      {displayEvents.map((ev) => {
         const existing = selectedNode.eventBindings?.[ev.event];
         const compActionId = isComponent ? selectedNode.actionId : undefined;
         const activeTargetKind: StudioEventBinding["targetKind"] =
@@ -214,7 +254,19 @@ export function EventsAndFunctionsSection({
             className="space-y-1.5 rounded-md border border-border/50 bg-background/40 p-2"
           >
             <div className="flex items-center justify-between gap-1">
-              <Label className="text-[11px] font-medium">{ev.label}</Label>
+              <div className="flex items-center gap-1">
+                <Label className="text-[11px] font-medium">{ev.label}</Label>
+                {ev.isExtra && (
+                  <button
+                    type="button"
+                    title={`Remove ${ev.event}`}
+                    onClick={() => updateEventBinding(ev.event, undefined)}
+                    className="text-muted-foreground hover:text-destructive p-0.5 rounded cursor-pointer"
+                  >
+                    <Trash2 className="size-3" />
+                  </button>
+                )}
+              </div>
               <div className="flex items-center rounded border border-border/70 bg-background p-0.5 gap-0.5">
                 {STUDIO_EVENT_TARGET_OPTIONS.filter(
                   (k) =>

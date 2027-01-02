@@ -4,6 +4,7 @@ import {
   StudioComponentNode,
   StudioFrameNode,
   StudioNode,
+  type EventHandlerConfig,
 } from "@workspace/canvas";
 import { EventComponentMeta } from "../eventGenerators";
 import { collectHookCallCallbacks } from "../event-generators/hookCallStepResolver";
@@ -20,6 +21,7 @@ import {
   collectStudioFrameNodes,
   findMatchingEventComponent,
   formatStateDefaultValue,
+  hasEventHandlerDomGuards,
   mapStateTypeToTs,
   resolveActionTriggerUrl,
   toCamelCase,
@@ -337,6 +339,9 @@ export function generateStudioController(
       const hookArg = hookKeys.length > 0 ? `, hooks: { ${hookKeys.join(", ")} }` : "";
       const eventTargetRefs = collectEventTargetRefs(matchedAct.eventItem?.actionSteps || act?.actionSteps);
       const hasEventTarget = eventTargetRefs.length > 0;
+      const handlerCfg: EventHandlerConfig | undefined =
+        matchedAct.eventItem?.eventHandlerConfig || act?.eventHandlerConfig;
+      const hasHandlerGuards = hasEventHandlerDomGuards(handlerCfg);
       const rawCall = `handle${matchedAct.componentName}({ onTrigger, payload: ${payloadExpr}${hookArg} })`;
       if (timing) {
         const wrapped = timingEmitter.wrapCall(act?.id || handlerKey, act, rawCall);
@@ -350,20 +355,50 @@ export function generateStudioController(
       }
 
       const eventHandlerKey = `${handlerKey}_event`;
-      if (hasEventTarget && !emittedActionKeys.has(eventHandlerKey)) {
+      if ((hasEventTarget || hasHandlerGuards) && !emittedActionKeys.has(eventHandlerKey)) {
         emittedActionKeys.add(eventHandlerKey);
         needsSyntheticEventType = true;
+        const guardLines: string[] = [];
+        if (handlerCfg) {
+          if (handlerCfg.onlySelf) guardLines.push("        if (e.target !== e.currentTarget) return;");
+          if (handlerCfg.primaryButtonOnly) guardLines.push('        if ("button" in e && e.button !== 0) return;');
+          if (handlerCfg.ignoreComposing) guardLines.push('        if ("nativeEvent" in e && (e.nativeEvent as { isComposing?: boolean })?.isComposing) return;');
+          if (handlerCfg.keyFilter && handlerCfg.keyFilter.length > 0) {
+            guardLines.push(`        if ("key" in e && !${JSON.stringify(handlerCfg.keyFilter)}.includes(String(e.key))) return;`);
+          }
+          if (handlerCfg.modifiers) {
+            const m = handlerCfg.modifiers;
+            const checks: string[] = [];
+            if (m.ctrl) checks.push('!("ctrlKey" in e && e.ctrlKey)');
+            else if (m.exact) checks.push('("ctrlKey" in e && e.ctrlKey)');
+            if (m.meta) checks.push('!("metaKey" in e && e.metaKey)');
+            else if (m.exact) checks.push('("metaKey" in e && e.metaKey)');
+            if (m.shift) checks.push('!("shiftKey" in e && e.shiftKey)');
+            else if (m.exact) checks.push('("shiftKey" in e && e.shiftKey)');
+            if (m.alt) checks.push('!("altKey" in e && e.altKey)');
+            else if (m.exact) checks.push('("altKey" in e && e.altKey)');
+            if (checks.length > 0) guardLines.push(`        if (${checks.join(" || ")}) return;`);
+          }
+          if (handlerCfg.preventDefault && !handlerCfg.passive) guardLines.push("        e.preventDefault();");
+          if (handlerCfg.stopPropagation) guardLines.push("        e.stopPropagation();");
+          if (handlerCfg.stopImmediatePropagation) guardLines.push("        e.nativeEvent?.stopImmediatePropagation?.();");
+        }
+        const guardBlock = guardLines.length > 0 ? `${guardLines.join("\n")}\n` : "";
         const evTargetType = buildEventTargetType(eventTargetRefs, "        ");
-        const snapshotCode = buildEventTargetSnapshotCode(eventTargetRefs, "        ");
-        const eventRawCall = `handle${matchedAct.componentName}({ onTrigger, eventTarget, payload: ${payloadExpr}${hookArg} })`;
+        const snapshotCode = hasEventTarget
+          ? buildEventTargetSnapshotCode(eventTargetRefs, "        ")
+          : "";
+        const eventRawCall = hasEventTarget
+          ? `handle${matchedAct.componentName}({ onTrigger, eventTarget, payload: ${payloadExpr}${hookArg} })`
+          : rawCall;
         if (timing) {
           const wrapped = timingEmitter.wrapCall(act?.id || eventHandlerKey, act, eventRawCall);
           actionEntries.push(
-            `      ${eventHandlerKey}: (e: SyntheticEvent, extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n${snapshotCode}        ${wrapped}\n      },`,
+            `      ${eventHandlerKey}: (e: SyntheticEvent, extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n${guardBlock}${snapshotCode}        ${wrapped}\n      },`,
           );
         } else {
           actionEntries.push(
-            `      ${eventHandlerKey}: async (e: SyntheticEvent, extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n${snapshotCode}        await ${eventRawCall};\n      },`,
+            `      ${eventHandlerKey}: async (e: SyntheticEvent, extraPayload?: Record<string, string | number | boolean | null | undefined>) => {\n${guardBlock}${snapshotCode}        await ${eventRawCall};\n      },`,
           );
         }
         void evTargetType;

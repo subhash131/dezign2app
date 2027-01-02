@@ -13,6 +13,38 @@ export const STUDIO_PRIMARY_TRIGGER_EVENTS: ReadonlySet<string> = new Set([
   "change",
 ]);
 
+export const STUDIO_DOM_EVENT_TO_REACT_PROP: Record<string, string> = {
+  click: "onClick",
+  dblclick: "onDoubleClick",
+  keydown: "onKeyDown",
+  keyup: "onKeyUp",
+  focus: "onFocus",
+  blur: "onBlur",
+  mouseenter: "onMouseEnter",
+  mouseleave: "onMouseLeave",
+  contextmenu: "onContextMenu",
+  change: "onChange",
+  submit: "onSubmit",
+};
+
+export const STUDIO_EXTRA_DOM_EVENTS: readonly {
+  event: string;
+  label: string;
+  reactProp: string;
+}[] = [
+  { event: "click", label: "On Click", reactProp: "onClick" },
+  { event: "dblclick", label: "On Double Click", reactProp: "onDoubleClick" },
+  { event: "keydown", label: "On Key Down", reactProp: "onKeyDown" },
+  { event: "keyup", label: "On Key Up", reactProp: "onKeyUp" },
+  { event: "focus", label: "On Focus", reactProp: "onFocus" },
+  { event: "blur", label: "On Blur", reactProp: "onBlur" },
+  { event: "mouseenter", label: "On Mouse Enter", reactProp: "onMouseEnter" },
+  { event: "mouseleave", label: "On Mouse Leave", reactProp: "onMouseLeave" },
+  { event: "contextmenu", label: "On Context Menu", reactProp: "onContextMenu" },
+  { event: "submit", label: "On Submit / Enter", reactProp: "onSubmit" },
+  { event: "change", label: "On Change", reactProp: "onChange" },
+];
+
 export const STUDIO_BINDING_MODES: readonly StudioBindingModeOption[] = [
   { id: "static", label: "Val" },
   { id: "state", label: "State" },

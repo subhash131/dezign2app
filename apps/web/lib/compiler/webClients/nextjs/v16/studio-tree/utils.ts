@@ -1,4 +1,12 @@
-import { MotionPreset, PageSection, StudioComponentNode, StudioFrameNode, VisibilityRule } from "@workspace/canvas";
+import {
+  MotionPreset,
+  PageSection,
+  STUDIO_DOM_EVENT_TO_REACT_PROP,
+  StudioComponentNode,
+  StudioFrameNode,
+  VisibilityRule,
+  type EventHandlerConfig,
+} from "@workspace/canvas";
 import { toEnvVarName, toServiceBaseUrlEnvName } from "@/lib/compiler/utils";
 import { EventComponentMeta } from "../eventGenerators";
 import { collectEventTargetRefs } from "../event-generators/transformerStepResolver";
@@ -193,6 +201,27 @@ export function buildDatasetAttrString(dataset?: Record<string, string>): string
   return parts.length > 0 ? ` ${parts.join(" ")}` : "";
 }
 
+export { STUDIO_DOM_EVENT_TO_REACT_PROP };
+
+export function hasEventHandlerDomGuards(cfg?: EventHandlerConfig): boolean {
+  if (!cfg) return false;
+  return Boolean(
+    cfg.preventDefault ||
+      cfg.stopPropagation ||
+      cfg.stopImmediatePropagation ||
+      cfg.onlySelf ||
+      cfg.primaryButtonOnly ||
+      cfg.ignoreComposing ||
+      (cfg.keyFilter && cfg.keyFilter.length > 0) ||
+      (cfg.modifiers &&
+        (cfg.modifiers.alt ||
+          cfg.modifiers.ctrl ||
+          cfg.modifiers.meta ||
+          cfg.modifiers.shift ||
+          cfg.modifiers.exact)),
+  );
+}
+
 export function collectDomEventKeys(
   nodes: readonly (StudioFrameNode | StudioComponentNode)[],
   sections: readonly PageSection[],
@@ -200,22 +229,23 @@ export function collectDomEventKeys(
 ): Set<string> {
   const keys = new Set<string>();
   const allActions = sections.flatMap((s) => s.actions || []);
-  const actionNeedsEventTarget = (actionId?: string, actionName?: string): boolean => {
+  const actionNeedsDomEvent = (actionId?: string, actionName?: string): boolean => {
     const matched = findMatchingEventComponent(eventComponents, actionId, actionName);
     const act = allActions.find((a) => a.id === actionId || a.name === actionName);
     const steps = matched?.eventItem?.actionSteps || act?.actionSteps;
-    return collectEventTargetRefs(steps).length > 0;
+    const cfg = matched?.eventItem?.eventHandlerConfig || act?.eventHandlerConfig;
+    return collectEventTargetRefs(steps).length > 0 || hasEventHandlerDomGuards(cfg);
   };
   for (const node of nodes) {
     if (node.nodeType === "component" && (node.actionId || node.actionName)) {
       const ev = node.triggerEvent || "click";
-      if (actionNeedsEventTarget(node.actionId, node.actionName)) {
+      if (actionNeedsDomEvent(node.actionId, node.actionName)) {
         keys.add(`${node.id}:${ev}`);
       }
     }
     if (node.eventBindings) {
       for (const [evName, ev] of Object.entries(node.eventBindings)) {
-        if (ev.targetKind === "action" && actionNeedsEventTarget(ev.actionId, ev.actionName)) {
+        if (ev.targetKind === "action" && actionNeedsDomEvent(ev.actionId, ev.actionName)) {
           keys.add(`${node.id}:${evName}`);
         }
       }

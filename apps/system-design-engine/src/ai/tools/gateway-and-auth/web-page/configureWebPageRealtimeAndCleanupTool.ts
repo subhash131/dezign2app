@@ -20,7 +20,7 @@ import {
   snapshotToCanvasRecords,
 } from "../../shared";
 import { isPlainObject, readOptionalString, readPlainObjectArray } from "../helpers";
-import { resolveTargetWebPage } from "./sectionHelpers";
+import { hydrateTargetWebPageNode, resolveTargetWebPage } from "./sectionHelpers";
 import {
   normalizeActionStepItem,
   sanitizeFrontendActionStepForConvex,
@@ -142,7 +142,12 @@ export const configureWebPageRealtimeAndCleanupTool = tool(
     const { nodes, edges } = snapshotToCanvasRecords(snapshot);
 
     const webPages = nodes.filter((n) => n.type === "webPage");
-    const page = resolveTargetWebPage(webPages, input.webPageNodeId);
+    const page = await hydrateTargetWebPageNode({
+      convex,
+      projectId,
+      nodes,
+      page: resolveTargetWebPage(webPages, input.webPageNodeId),
+    });
     if (!page) {
       const available = webPages
         .slice(0, 12)

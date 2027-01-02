@@ -465,6 +465,46 @@ export function resolvePagesInfo(
       }
     });
 
+    // Preserve manual storeActionBindings / actionSteps / param bindings onto matching derived connections
+    for (const derived of derivedConnections) {
+      const matchingRaw = rawConnections.find(
+        (c) =>
+          c.id === derived.id ||
+          (c.sourceServiceNodeId &&
+            c.sourceServiceNodeId === derived.sourceServiceNodeId &&
+            String(c.protocol || "SSE").toUpperCase() === derived.protocol),
+      );
+      if (matchingRaw) {
+        if (!derived.storeActionBinding && matchingRaw.storeActionBinding) {
+          derived.storeActionBinding = matchingRaw.storeActionBinding;
+        }
+        if (
+          (!derived.storeActionBindings || derived.storeActionBindings.length === 0) &&
+          matchingRaw.storeActionBindings?.length
+        ) {
+          derived.storeActionBindings = matchingRaw.storeActionBindings;
+        }
+        if (
+          (!derived.actionSteps || derived.actionSteps.length === 0) &&
+          matchingRaw.actionSteps?.length
+        ) {
+          derived.actionSteps = matchingRaw.actionSteps;
+        }
+        if (!derived.pathParamBindings && matchingRaw.pathParamBindings) {
+          derived.pathParamBindings = matchingRaw.pathParamBindings;
+        }
+        if (!derived.queryParamBindings && matchingRaw.queryParamBindings) {
+          derived.queryParamBindings = matchingRaw.queryParamBindings;
+        }
+        if (
+          matchingRaw.eventName &&
+          (!derived.eventName || derived.eventName === derived.sourceItemName)
+        ) {
+          derived.eventName = matchingRaw.eventName;
+        }
+      }
+    }
+
     // Merge manual and derived connections, avoiding duplicate IDs or duplicate service assignments
     const derivedIds = new Set(derivedConnections.map((d) => d.id));
     const derivedServiceIds = new Set(
@@ -722,6 +762,54 @@ export function resolvePagesInfo(
             : "video")
         : undefined;
 
+      const resolvedStoreBindings = (() => {
+        if (conn.storeActionBindings && conn.storeActionBindings.length > 0) {
+          return conn.storeActionBindings;
+        }
+        if (conn.storeActionBinding) {
+          return undefined;
+        }
+        if (!Array.isArray(conn.actionSteps) || conn.actionSteps.length === 0) {
+          return undefined;
+        }
+        const derivedBindings = conn.actionSteps
+          .filter((s) => s.type === "state_mutation" && s.stateTargetKind !== "local")
+          .map((s) => {
+            const storeNode = s.stateStoreNodeId
+              ? allNodes.find(
+                  (n) =>
+                    n.type === "state_store" &&
+                    (n.id === s.stateStoreNodeId || n.data?.storeName === s.stateStoreNodeId),
+                )
+              : undefined;
+            const storeName = storeNode?.data?.storeName || storeNode?.data?.label || s.stateStoreNodeId;
+            if (!storeName) return null;
+            const actionName = s.stateActionName || s.stateUpdateType || "set";
+            const isStreamAction =
+              s.stateUpdateType === "stream" || actionName.toLowerCase().startsWith("stream");
+            const fieldPath =
+              !isStreamAction &&
+              s.stateValueSource?.kind === "realtime_payload" &&
+              s.stateValueSource.fieldPath
+                ? s.stateValueSource.fieldPath
+                : undefined;
+            return {
+              id: `bnd-${s.id}`,
+              storeNodeId: storeNode?.id || s.stateStoreNodeId || "",
+              storeName,
+              actionId: s.id,
+              actionName,
+              actionType: (s.stateUpdateType || "custom") as "set" | "append" | "prepend" | "pop" | "remove" | "toggle" | "increment" | "decrement" | "update" | "reset" | "populate" | "custom" | "mutate" | "stream",
+              targetFieldId: s.stateTargetFieldId,
+              targetFieldName: s.stateKey,
+              updateSource: fieldPath ? ("nested_property" as const) : ("full_message" as const),
+              valuePath: fieldPath,
+            };
+          })
+          .filter((b): b is NonNullable<typeof b> => Boolean(b));
+        return derivedBindings.length > 0 ? derivedBindings : undefined;
+      })();
+
       return {
         id: conn.id,
         connectionId: conn.id,
@@ -779,7 +867,7 @@ export function resolvePagesInfo(
         sourceServicePort: port,
         streamUrl,
         storeActionBinding: conn.storeActionBinding,
-        storeActionBindings: conn.storeActionBindings,
+        storeActionBindings: resolvedStoreBindings,
         actionSteps: conn.actionSteps,
         isLangGraph: conn.isLangGraph,
         langGraphStreamModes: conn.langGraphStreamModes,
