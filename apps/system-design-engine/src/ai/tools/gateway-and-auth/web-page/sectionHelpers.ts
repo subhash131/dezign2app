@@ -8,12 +8,14 @@ import {
   type NodeLike,
 } from "@workspace/canvas";
 import type { FrontendActionStepLike } from "@workspace/types";
+import type { ConvexHttpClient } from "convex/browser";
 import {
   applyConnectionWithEffects,
   findMatchingServiceEndpointForApiCall,
 } from "../../shared";
 
 import { isPlainObject, readPlainObjectArray } from "../helpers";
+import { loadHydratedWebPageData, type WebPageSliceKind } from "./webPageReadHelpers";
 
 export interface WiredEndpointSummary {
   actionId: string;
@@ -82,6 +84,46 @@ export function resolveTargetWebPage(
     if (byStrippedSlug.length === 1) return byStrippedSlug[0];
   }
   return undefined;
+}
+
+/**
+ * Hydrates a resolved `WebPage` node from normalized Convex slice tables
+ * (`canvas_webpage_sections`, `actions`, `componentBindings`, `localHooks`, `realtimeConnections`)
+ * so write tools never read unhydrated `page.data` and accidentally wipe existing items.
+ */
+export async function hydrateTargetWebPageNode(params: {
+  convex: ConvexHttpClient | null;
+  projectId?: string;
+  nodes?: NodeLike[];
+  page: NodeLike | undefined;
+  include?: WebPageSliceKind[];
+  sectionId?: string;
+}): Promise<NodeLike | undefined> {
+  const { convex, projectId, nodes, page, include, sectionId } = params;
+  if (!page) return undefined;
+
+  const existingData = isPlainObject(page.data) ? page.data : {};
+  const hydratedData = await loadHydratedWebPageData({
+    convex,
+    projectId,
+    node: {
+      nodeId: page.id,
+      type: page.type,
+      data: existingData,
+    },
+    ...(include ? { include } : {}),
+    ...(sectionId ? { sectionId } : {}),
+  });
+
+  page.data = hydratedData;
+  if (nodes) {
+    const idx = nodes.findIndex((n) => n.id === page.id);
+    const existingNode = idx >= 0 ? nodes[idx] : undefined;
+    if (existingNode && existingNode !== page) {
+      nodes[idx] = { ...existingNode, data: hydratedData };
+    }
+  }
+  return page;
 }
 
 /**

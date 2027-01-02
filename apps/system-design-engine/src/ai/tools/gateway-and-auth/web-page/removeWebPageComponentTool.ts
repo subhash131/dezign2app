@@ -5,7 +5,11 @@ import { fetchCanvasElements } from "../../../utils";
 import { patchWebPageSectionsWithStudioSync } from "./studioHelpers";
 import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
-import { normalizePageLookupKey, resolveTargetWebPage } from "./sectionHelpers";
+import {
+  hydrateTargetWebPageNode,
+  normalizePageLookupKey,
+  resolveTargetWebPage,
+} from "./sectionHelpers";
 import { pickNonEmptyString, stripNullishFields } from "./sectionInputNormalization";
 
 function normalizeRemoveWebPageComponentInput(raw: unknown): unknown {
@@ -182,7 +186,12 @@ export const removeWebPageComponentTool = tool(
     const { nodes } = snapshotToCanvasRecords(snapshot);
 
     const webPages = nodes.filter((n) => n.type === "webPage");
-    const page = resolveTargetWebPage(webPages, input.webPageNodeId);
+    const page = await hydrateTargetWebPageNode({
+      convex,
+      projectId,
+      nodes,
+      page: resolveTargetWebPage(webPages, input.webPageNodeId),
+    });
     if (!page) {
       const available = webPages
         .slice(0, 12)

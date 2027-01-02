@@ -6,7 +6,7 @@ import { extractHumanConversationText } from "../../routeNaming";
 import { resolveToolContext, snapshotToCanvasRecords } from "../../shared";
 import { isPlainObject, readPlainObjectArray } from "../helpers";
 import { detectAuthPageDomainPollution } from "./authPageGuard";
-import { resolveTargetWebPage } from "./sectionHelpers";
+import { hydrateTargetWebPageNode, resolveTargetWebPage } from "./sectionHelpers";
 import {
   COMPONENT_TYPE_ALIASES,
   pickNonEmptyString,
@@ -63,7 +63,12 @@ export const upsertWebPageComponentTool = tool(
     const userText = extractHumanConversationText(state);
 
     const webPages = nodes.filter((n) => n.type === "webPage");
-    const page = resolveTargetWebPage(webPages, input.webPageNodeId);
+    const page = await hydrateTargetWebPageNode({
+      convex,
+      projectId,
+      nodes,
+      page: resolveTargetWebPage(webPages, input.webPageNodeId),
+    });
     if (!page) {
       return `Error: webPage "${input.webPageNodeId}" not found.`;
     }

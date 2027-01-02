@@ -58,6 +58,7 @@ import {
   sanitizeWebPageSectionForConvex,
 } from "./sectionInputNormalization";
 import { isAuthRoutePage } from "./authPageGuard";
+import { hydrateTargetWebPageNode } from "./sectionHelpers";
 import { waitForInFlightAuth } from "../authAndPluginsTools";
 
 function resolveAuthNodeForWebApp(
@@ -217,19 +218,24 @@ export const upsertWebPageTool = tool(
       !input.isLayout && effectiveInputRoute
         ? normalizePageRoute(effectiveInputRoute)
         : undefined;
-    const existing =
-      (input.nodeId
-        ? nodes.find((n) => n.id === input.nodeId && n.type === "webPage")
-        : undefined) ??
-      (!input.isLayout && normalizedInputRoute
-        ? nodes.find((n) => {
-          if (n.type !== "webPage" || n.data?.isLayout) return false;
-          const nRoute = normalizePageRoute(
-            readOptionalString(n.data, "route") || readOptionalString(n.data, "label") || "/",
-          );
-          return nRoute === normalizedInputRoute;
-        })
-        : undefined);
+    const existing = await hydrateTargetWebPageNode({
+      convex,
+      projectId,
+      nodes,
+      page:
+        (input.nodeId
+          ? nodes.find((n) => n.id === input.nodeId && n.type === "webPage")
+          : undefined) ??
+        (!input.isLayout && normalizedInputRoute
+          ? nodes.find((n) => {
+            if (n.type !== "webPage" || n.data?.isLayout) return false;
+            const nRoute = normalizePageRoute(
+              readOptionalString(n.data, "route") || readOptionalString(n.data, "label") || "/",
+            );
+            return nRoute === normalizedInputRoute;
+          })
+          : undefined),
+    });
     const nodeId = existing?.id || generateCanvasId("page");
 
     const webAppZones = readPlainObjectArray(targetWebApp?.data?.zones).map((z) => ({
