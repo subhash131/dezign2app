@@ -114,6 +114,8 @@ export interface NodeCodeSnippet {
   availableCustomTypes?: CustomTypeItem[];
   importedTransformers?: ImportedTransformerItem[];
   isDbOp?: boolean;
+  isTsx?: boolean;
+  extraAmbientDts?: string;
 }
 
 /**
@@ -132,7 +134,7 @@ export function useNodeCodeDiagnostics(params: {
       const customSig = (s.availableCustomTypes || [])
         .map((ct) => `${ct.name}:${(ct.fields || []).map((f) => `${f.name}:${f.type}:${f.isArray ? "1" : "0"}:${f.required === false ? "?" : ""}`).join(",")}`)
         .join("|");
-      return `${s.key}:${typeNames}:${customSig}:${s.fullFileContent}`;
+      return `${s.key}:${s.isTsx ? "tsx" : "ts"}:${typeNames}:${customSig}:${s.extraAmbientDts || ""}:${s.fullFileContent}`;
     })
     .join("\n---\n");
 
@@ -157,6 +159,8 @@ export function useNodeCodeDiagnostics(params: {
             availableCustomTypes: s.availableCustomTypes,
             importedTransformers: s.importedTransformers,
             isDbOp: s.isDbOp,
+            isTsx: s.isTsx,
+            extraAmbientDts: s.extraAmbientDts,
           })
             .then((items) => items.map((item) => ({ ...item, snippetKey: s.key })))
             .catch(() => [] as TsDiagnosticItem[]),

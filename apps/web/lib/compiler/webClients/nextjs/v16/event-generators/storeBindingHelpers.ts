@@ -253,6 +253,54 @@ function formatTypedValueExpr(
 }
 
 /**
+ * Narrows a dynamic `bodyFields` / `payloadBody` lookup (`string | number | boolean | null | undefined`)
+ * to the target store action's expected scalar/item/array type so strict TS checks (e.g. TS2345 on `null`)
+ * never reject local-state or form-payload mutations.
+ */
+function renderNarrowedPayloadStoreCall(
+  rawExpr: string,
+  storeHookName: string,
+  storeActionName: string,
+  targetFieldType: string | undefined,
+  targetFieldName: string | undefined,
+): string {
+  const isArrayTarget = isArrayTargetField(targetFieldType, targetFieldName, storeActionName);
+  const isNumberTarget = isNumberTargetField(targetFieldType, targetFieldName);
+  const isBooleanTarget = isBooleanTargetField(targetFieldType, targetFieldName, storeActionName);
+  const isObjectTarget = isObjectTargetField(targetFieldType, targetFieldName);
+
+  let coercedArg: string;
+  if (isNumberTarget) {
+    coercedArg = `typeof _storeVal === "number" ? _storeVal : (Number(_storeVal) || 0)`;
+  } else if (isBooleanTarget) {
+    coercedArg = `typeof _storeVal === "boolean" ? _storeVal : Boolean(_storeVal)`;
+  } else if (isObjectTarget) {
+    coercedArg = `typeof _storeVal === "object" && _storeVal !== null ? _storeVal : {}`;
+  } else if (isArrayTarget) {
+    const itemBase = (targetFieldType || "").replace(/\[\]$/, "").trim().toLowerCase();
+    const isNumItem = ["number", "int", "integer", "float", "double"].includes(itemBase);
+    const isBoolItem = ["boolean", "bool"].includes(itemBase);
+    const itemExpr = isNumItem
+      ? `typeof _storeVal === "number" ? _storeVal : (Number(_storeVal) || 0)`
+      : isBoolItem
+        ? `typeof _storeVal === "boolean" ? _storeVal : Boolean(_storeVal)`
+        : `typeof _storeVal === "string" ? _storeVal : (_storeVal !== null && _storeVal !== undefined ? String(_storeVal) : "")`;
+    coercedArg = isSingleItemCollectionAction(storeActionName)
+      ? itemExpr
+      : `_storeVal !== null && _storeVal !== undefined ? [${itemExpr}] : []`;
+  } else {
+    coercedArg = `typeof _storeVal === "string" ? _storeVal : (_storeVal !== null && _storeVal !== undefined ? String(_storeVal) : "")`;
+  }
+
+  return (
+    `      {\n` +
+    `        const _storeVal = ${rawExpr};\n` +
+    `        ${storeHookName}.getState().${storeActionName}(${coercedArg});\n` +
+    `      }\n`
+  );
+}
+
+/**
  * Generates pre-trigger and post-trigger Zustand store update statements,
  * guaranteeing that `resData` is only referenced when declared in scope.
  */
@@ -390,27 +438,46 @@ export function generateStoreUpdatesCode({
         continue;
       }
       if (vPath) {
-        const matchedPayloadSrcStep = Array.isArray(actionSteps)
-          ? actionSteps.find(
-              (s) =>
-                s.type === "state_mutation" &&
-                s.stateValueSource?.kind === "state_var" &&
-                ((b.targetFieldId && s.stateTargetFieldId === b.targetFieldId) ||
-                  (b.targetFieldName && s.stateKey === b.targetFieldName) ||
-                  s.id === b.actionId ||
-                  (b.id && b.id.endsWith(`-${s.id}`))),
+        const stateVarSteps = Array.isArray(actionSteps)
+          ? actionSteps.filter(
+              (s) => s.type === "state_mutation" && s.stateValueSource?.kind === "state_var",
             )
-          : undefined;
+          : [];
+        const matchedPayloadSrcStep =
+          stateVarSteps.find(
+            (s) => s.id === b.actionId || (b.id && b.id.endsWith(`-${s.id}`)),
+          ) ||
+          stateVarSteps.find(
+            (s) =>
+              (b.targetFieldId && s.stateTargetFieldId === b.targetFieldId) ||
+              (b.targetFieldName && s.stateKey === b.targetFieldName),
+          );
         if (matchedPayloadSrcStep?.stateValueSource?.kind === "state_var") {
           const srcExpr = resolveFieldSourceExpression(matchedPayloadSrcStep.stateValueSource, {
             stepOutputMap: new Map(),
             hasTriggerResult: false,
             payloadVar: "bodyFields",
           });
-          preTrigger += `      ${storeHookName}.getState().${storeActionName}(${srcExpr});\n`;
+          if (matchedPayloadSrcStep.stateValueSource.storeName) {
+            preTrigger += `      ${storeHookName}.getState().${storeActionName}(${srcExpr});\n`;
+          } else {
+            preTrigger += renderNarrowedPayloadStoreCall(
+              srcExpr,
+              storeHookName,
+              storeActionName,
+              b.targetFieldType,
+              b.targetFieldName,
+            );
+          }
           continue;
         }
-        preTrigger += `      ${storeHookName}.getState().${storeActionName}(${buildDotAccessChain(vPath, payloadVar)});\n`;
+        preTrigger += renderNarrowedPayloadStoreCall(
+          buildDotAccessChain(vPath, payloadVar),
+          storeHookName,
+          storeActionName,
+          b.targetFieldType,
+          b.targetFieldName,
+        );
         continue;
       }
       preTrigger += `      ${storeHookName}.getState().${storeActionName}(${payloadVar});\n`;

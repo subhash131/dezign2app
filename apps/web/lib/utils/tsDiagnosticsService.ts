@@ -131,6 +131,7 @@ async function getConfiguredMonaco(): Promise<Monaco> {
           module: monacoInstance.languages.typescript.ModuleKind.ESNext,
           moduleResolution:
             monacoInstance.languages.typescript.ModuleResolutionKind.NodeJs,
+          jsx: monacoInstance.languages.typescript.JsxEmit.ReactJSX,
           strict: true,
           noUncheckedIndexedAccess: true,
           esModuleInterop: true,
@@ -360,6 +361,8 @@ export interface CheckTypeScriptOptions {
   availableCustomTypes?: CustomTypeItem[];
   importedTransformers?: ImportedTransformerItem[];
   isDbOp?: boolean;
+  isTsx?: boolean;
+  extraAmbientDts?: string;
 }
 
 /**
@@ -378,13 +381,17 @@ export async function checkTypeScriptDiagnostics(
     availableCustomTypes,
     importedTransformers,
     isDbOp,
+    isTsx,
+    extraAmbientDts,
   } = options;
 
   if (!fullFileContent.trim()) return [];
 
   const monaco = await getConfiguredMonaco();
   const safeKey = modelKey.replace(/[^A-Za-z0-9_-]/g, "_");
-  const fileUri = monaco.Uri.parse(`file:///virtual-${safeKey}.ts`);
+  const fileUri = monaco.Uri.parse(
+    `file:///virtual-${safeKey}.${isTsx ? "tsx" : "ts"}`,
+  );
   const libUri = `file:///virtual-${safeKey}-env.d.ts`;
 
   syncWorkspaceTypesExtraLib(monaco, {
@@ -398,11 +405,14 @@ export async function checkTypeScriptDiagnostics(
     prevLib.dispose();
     extraLibDisposables.delete(libUri);
   }
-  const ambientContent = buildAmbientDeclarations({
+  const baseAmbient = buildAmbientDeclarations({
     packageImports,
     importedTransformers,
     isDbOp,
   });
+  const ambientContent = [baseAmbient, extraAmbientDts?.trim()]
+    .filter(Boolean)
+    .join("\n\n");
   if (ambientContent) {
     const disposable =
       monaco.languages.typescript.typescriptDefaults.addExtraLib(

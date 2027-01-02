@@ -973,4 +973,78 @@ describe("state_mutation reducer action & value mapping validation", () => {
     );
     expect(mismatches).toEqual([]);
   });
+
+  it("validates state_mutation state_var against explicit StateStore action parameters", () => {
+    const storeWithTypedAction: BackendNode = {
+      id: "store-app",
+      type: "state_store",
+      fractionalIndex: "a0",
+      position: { x: 0, y: 0 },
+      data: {
+        label: "useAppStore",
+        storeName: "useAppStore",
+        fields: [
+          { id: "f-messages", name: "messages", type: "ChatMessage[]", isArray: true },
+          { id: "f-count", name: "count", type: "number" },
+        ],
+        actions: [
+          {
+            id: "act-append-user",
+            name: "appendUserMessage",
+            actionType: "append",
+            targetFieldId: "f-messages",
+            targetFieldName: "messages",
+            parameters: [
+              {
+                id: "p1",
+                name: "payload",
+                type: "string | { content?: string; id?: string; role?: string }",
+                required: false,
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const validMismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "step-ok",
+          order: 1,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-app",
+          stateKey: "messages",
+          stateActionName: "appendUserMessage",
+          stateValueSource: { kind: "state_var", sourceType: "local", stateKey: "chatInput" },
+        },
+      ],
+      [storeWithTypedAction],
+      {
+        actionName: "handleChatSubmit",
+        localHooks: [{ name: "chatInput", hookType: "useState", valueType: "string" }],
+      },
+    );
+    expect(validMismatches).toEqual([]);
+
+    const badMismatches = getActionStepTypeMismatches(
+      [
+        {
+          id: "step-bad",
+          order: 1,
+          type: "state_mutation",
+          stateTargetKind: "store",
+          stateStoreNodeId: "store-app",
+          stateKey: "messages",
+          stateActionName: "appendUserMessage",
+          stateValueSource: { kind: "state_var", sourceType: "store", storeNodeId: "store-app", stateKey: "count" },
+        },
+      ],
+      [storeWithTypedAction],
+      { actionName: "handleChatSubmit" },
+    );
+    expect(badMismatches).toHaveLength(1);
+    expect(badMismatches[0]!.message).toContain("incompatible target type");
+  });
 });
